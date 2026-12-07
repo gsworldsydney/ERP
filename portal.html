@@ -1,0 +1,1393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GSWORLD Online Customer Order & Live Factory Tracking Portal</title>
+    <!-- Pretendard & JetBrains Mono Fonts -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&display=swap">
+    <script>(function(){try{var t=localStorage.getItem('gsworld_erp_theme_v2');document.documentElement.setAttribute('data-theme',t==='dark-glass'?'dark-glass':'light-glass');}catch(e){document.documentElement.setAttribute('data-theme','light-glass');}})();</script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Supabase JS CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <!-- Shared ERP Base Styles & Dark Glass Theme -->
+    <link rel="stylesheet" href="css/style.css?v=89">
+    <link rel="stylesheet" href="css/dark-glass-theme.css?v=100">
+    <style>
+        :root {
+            --portal-bg: #f1f5f9;
+            --portal-surface: #ffffff;
+            --portal-navy: #0f172a;
+            --portal-navy-light: #1e293b;
+            --portal-primary: #2563eb;
+            --portal-primary-hover: #1d4ed8;
+            --portal-accent: #0ea5e9;
+            --portal-success: #10b981;
+            --portal-warning: #f59e0b;
+            --portal-danger: #ef4444;
+            --portal-border: #cbd5e1;
+            --portal-border-light: #e2e8f0;
+            --portal-text: #0f172a;
+            --portal-text-sub: #334155;
+            --portal-text-muted: #64748b;
+        }
+
+        body.portal-body {
+            background-color: var(--portal-bg);
+            color: var(--portal-text);
+            font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            margin: 0;
+            padding: 0;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            font-size: 13px;
+        }
+
+        /* Top Navigation Bar */
+        .portal-topbar {
+            background: linear-gradient(90deg, #0f172a 0%, #1e293b 100%);
+            color: #fff;
+            padding: 10px 20px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 14px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+            position: sticky;
+            top: 0;
+            z-index: 100;
+            box-shadow: 0 2px 10px rgba(15, 23, 42, 0.18);
+        }
+
+        .portal-brand-wrap {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+        }
+
+        .portal-brand {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            text-decoration: none;
+            color: #fff;
+        }
+
+        .portal-logo {
+            width: 36px;
+            height: 36px;
+            border-radius: 8px;
+            background: linear-gradient(135deg, #3b82f6, #0ea5e9);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 800;
+            font-size: 15px;
+            color: #fff;
+            box-shadow: 0 2px 6px rgba(59, 130, 246, 0.4);
+        }
+
+        .portal-brand-text h1 {
+            font-size: 15px;
+            font-weight: 800;
+            letter-spacing: 0.4px;
+            margin: 0;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .portal-badge-pill {
+            background: rgba(14, 165, 233, 0.22);
+            border: 1px solid rgba(56, 189, 248, 0.45);
+            color: #7dd3fc;
+            font-size: 10.5px;
+            font-weight: 700;
+            padding: 2px 8px;
+            border-radius: 99px;
+            letter-spacing: 0.3px;
+        }
+
+        .portal-brand-text span.portal-subtitle {
+            font-size: 11px;
+            color: #94a3b8;
+            display: block;
+        }
+
+        .portal-erp-link {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 6px 12px;
+            border-radius: 6px;
+            background: rgba(255, 255, 255, 0.09);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            color: #e2e8f0;
+            text-decoration: none;
+            font-size: 12px;
+            font-weight: 600;
+            transition: all 0.15s ease;
+        }
+
+        .portal-erp-link:hover {
+            background: rgba(255, 255, 255, 0.18);
+            color: #fff;
+        }
+
+        .portal-erp-link svg {
+            width: 14px;
+            height: 14px;
+        }
+
+        /* Topbar Auth & Quick Switcher */
+        .portal-auth-controls {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .quick-switcher-box {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            background: rgba(15, 23, 42, 0.65);
+            border: 1px solid rgba(148, 163, 184, 0.3);
+            padding: 4px 10px;
+            border-radius: 7px;
+        }
+
+        .quick-switcher-box label {
+            font-size: 11px;
+            color: #94a3b8;
+            font-weight: 600;
+            white-space: nowrap;
+        }
+
+        .portal-select-dark {
+            background: #1e293b;
+            color: #f8fafc;
+            border: 1px solid #475569;
+            border-radius: 5px;
+            padding: 4px 8px;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            min-width: 220px;
+        }
+
+        .btn-portal-top {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 6px 11px;
+            border-radius: 6px;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            background: rgba(37, 99, 235, 0.85);
+            color: #fff;
+            transition: all 0.15s;
+        }
+
+        .btn-portal-top:hover {
+            background: #2563eb;
+        }
+
+        .btn-portal-top.secondary {
+            background: rgba(255, 255, 255, 0.08);
+            color: #e2e8f0;
+        }
+
+        .btn-portal-top.secondary:hover {
+            background: rgba(255, 255, 255, 0.16);
+        }
+
+        .btn-portal-top svg {
+            width: 14px;
+            height: 14px;
+        }
+
+        /* Main Container */
+        .portal-container {
+            max-width: 1440px;
+            width: 100%;
+            margin: 0 auto;
+            padding: 14px 20px 28px;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+            flex: 1;
+        }
+
+        /* Customer Account Summary & Personalized Discounts Banner */
+        .customer-profile-banner {
+            background: var(--portal-surface);
+            border: 1px solid var(--portal-border-light);
+            border-radius: 10px;
+            padding: 12px 16px;
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+            display: grid;
+            grid-template-columns: 1.15fr 1fr;
+            gap: 16px;
+            align-items: center;
+        }
+
+        .cust-info-left {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            flex-wrap: wrap;
+        }
+
+        .cust-avatar {
+            width: 44px;
+            height: 44px;
+            border-radius: 10px;
+            background: linear-gradient(135deg, #eff6ff, #dbeafe);
+            border: 1px solid #bfdbfe;
+            color: #1d4ed8;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 800;
+            font-size: 16px;
+            flex-shrink: 0;
+        }
+
+        .cust-meta-main {
+            flex: 1;
+            min-width: 220px;
+        }
+
+        .cust-title-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .cust-title-row h2 {
+            font-size: 16px;
+            font-weight: 800;
+            color: var(--portal-text);
+            margin: 0;
+        }
+
+        .cust-card-badge {
+            background: #1e293b;
+            color: #f8fafc;
+            font-size: 11px;
+            font-weight: 700;
+            padding: 2px 8px;
+            border-radius: 5px;
+            font-family: monospace;
+        }
+
+        .cust-type-badge {
+            background: #eff6ff;
+            color: #1d4ed8;
+            border: 1px solid #bfdbfe;
+            font-size: 11px;
+            font-weight: 700;
+            padding: 2px 8px;
+            border-radius: 99px;
+        }
+
+        .cust-sub-details {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            flex-wrap: wrap;
+            margin-top: 5px;
+            font-size: 12px;
+            color: var(--portal-text-sub);
+        }
+
+        .cust-sub-details span {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+        }
+
+        .cust-sub-details strong {
+            color: var(--portal-text);
+        }
+
+        /* Personalized 6-Product Discount Strip */
+        .cust-discounts-right {
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            padding: 8px 12px;
+        }
+
+        .cust-discounts-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 6px;
+            font-size: 11px;
+            font-weight: 700;
+            color: #475569;
+            text-transform: uppercase;
+            letter-spacing: 0.4px;
+        }
+
+        .portal-discount-grid {
+            display: grid;
+            grid-template-columns: repeat(6, 1fr);
+            gap: 6px;
+        }
+
+        .portal-disc-box {
+            background: #ffffff;
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            padding: 5px 6px;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+
+        .portal-disc-box:hover {
+            border-color: #2563eb;
+            transform: translateY(-1px);
+        }
+
+        .portal-disc-box.has-value {
+            background: #eff6ff;
+            border-color: #3b82f6;
+            box-shadow: 0 1px 2px rgba(37, 99, 235, 0.12);
+        }
+
+        .portal-disc-box.selected-product {
+            outline: 2px solid #1d4ed8;
+            outline-offset: 1px;
+        }
+
+        .portal-disc-box .p-name {
+            display: block;
+            font-size: 10.5px;
+            font-weight: 700;
+            color: #475569;
+        }
+
+        .portal-disc-box.has-value .p-name {
+            color: #1e40af;
+        }
+
+        .portal-disc-box .p-rate {
+            display: block;
+            font-size: 13px;
+            font-weight: 800;
+            color: #64748b;
+            margin-top: 1px;
+        }
+
+        .portal-disc-box.has-value .p-rate {
+            color: #2563eb;
+        }
+
+        /* Workspace Mode Switcher Bar */
+        .portal-mode-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+
+        .portal-view-tabs {
+            display: inline-flex;
+            background: #e2e8f0;
+            padding: 3px;
+            border-radius: 8px;
+            gap: 3px;
+        }
+
+        .portal-tab-btn {
+            border: none;
+            background: transparent;
+            color: #475569;
+            font-size: 12.5px;
+            font-weight: 700;
+            padding: 6px 13px;
+            border-radius: 6px;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            transition: all 0.15s;
+        }
+
+        .portal-tab-btn svg {
+            width: 14px;
+            height: 14px;
+        }
+
+        .portal-tab-btn.active {
+            background: #ffffff;
+            color: #0f172a;
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+        }
+
+        .portal-sync-status {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 12px;
+            color: var(--portal-text-muted);
+        }
+
+        .live-pulse-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #10b981;
+            display: inline-block;
+            box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22);
+        }
+
+        /* Main Two-Column Grid (1280x720 Optimized) */
+        .portal-workspace-grid {
+            display: grid;
+            grid-template-columns: 470px 1fr;
+            gap: 16px;
+            align-items: start;
+        }
+
+        .portal-workspace-grid.mode-configurator {
+            grid-template-columns: 1fr;
+        }
+
+        .portal-workspace-grid.mode-tracker {
+            grid-template-columns: 1fr;
+        }
+
+        .portal-card {
+            background: var(--portal-surface);
+            border: 1px solid var(--portal-border-light);
+            border-radius: 10px;
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+            overflow: hidden;
+        }
+
+        .portal-card-header {
+            padding: 12px 16px;
+            background: #f8fafc;
+            border-bottom: 1px solid var(--portal-border-light);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+        }
+
+        .portal-card-header h3 {
+            font-size: 14.5px;
+            font-weight: 800;
+            color: var(--portal-text);
+            margin: 0;
+            display: flex;
+            align-items: center;
+            gap: 7px;
+        }
+
+        .portal-card-header h3 svg {
+            width: 17px;
+            height: 17px;
+            color: var(--portal-primary);
+        }
+
+        .portal-card-body {
+            padding: 14px 16px;
+        }
+
+        /* Product Selector Pills inside Configurator */
+        .product-selector-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 7px;
+            margin-bottom: 12px;
+        }
+
+        .prod-Option-card {
+            border: 1px solid #cbd5e1;
+            border-radius: 7px;
+            padding: 7px 9px;
+            background: #fff;
+            cursor: pointer;
+            transition: all 0.15s ease;
+            position: relative;
+        }
+
+        .prod-Option-card:hover {
+            border-color: #3b82f6;
+            background: #f8fafc;
+        }
+
+        .prod-Option-card.active {
+            border-color: #2563eb;
+            background: #eff6ff;
+            box-shadow: 0 0 0 1px #2563eb;
+        }
+
+        .prod-Option-top {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 4px;
+        }
+
+        .prod-Option-code {
+            font-weight: 800;
+            font-size: 12.5px;
+            color: #0f172a;
+        }
+
+        .prod-Option-card.active .prod-Option-code {
+            color: #1d4ed8;
+        }
+
+        .prod-Option-disc-tag {
+            font-size: 10px;
+            font-weight: 700;
+            padding: 1px 5px;
+            border-radius: 4px;
+            background: #dbeafe;
+            color: #1e40af;
+        }
+
+        .prod-Option-desc {
+            font-size: 10.5px;
+            color: #64748b;
+            margin-top: 2px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        /* Form Grid */
+        .config-form-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px 12px;
+        }
+
+        .config-field {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        .config-field.full-width {
+            grid-column: 1 / -1;
+        }
+
+        .config-field label {
+            font-size: 11.5px;
+            font-weight: 700;
+            color: #334155;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .config-field label .unit-hint {
+            font-weight: 500;
+            color: #64748b;
+            font-size: 10.5px;
+        }
+
+        .config-field input,
+        .config-field select,
+        .config-field textarea {
+            padding: 7px 10px;
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            font-size: 12.5px;
+            font-family: inherit;
+            color: #0f172a;
+            background: #fff;
+        }
+
+        .config-field input:focus,
+        .config-field select:focus,
+        .config-field textarea:focus {
+            outline: none;
+            border-color: #2563eb;
+            box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.14);
+        }
+
+        /* Real-Time Price Estimator Panel */
+        .price-estimator-box {
+            margin-top: 12px;
+            background: linear-gradient(180deg, #f8fafc 0%, #eff6ff 100%);
+            border: 1px solid #bfdbfe;
+            border-radius: 8px;
+            padding: 11px 14px;
+        }
+
+        .estimator-title-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 8px;
+            padding-bottom: 6px;
+            border-bottom: 1px dashed #cbd5e1;
+        }
+
+        .estimator-title-row strong {
+            font-size: 12px;
+            color: #1e3a8a;
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+
+        .estimator-disc-pill {
+            background: #2563eb;
+            color: #fff;
+            font-size: 11px;
+            font-weight: 700;
+            padding: 2px 8px;
+            border-radius: 99px;
+        }
+
+        .estimator-line {
+            display: flex;
+            justify-content: space-between;
+            font-size: 12px;
+            color: #334155;
+            margin-bottom: 4px;
+        }
+
+        .estimator-line.discount-row {
+            color: #1d4ed8;
+            font-weight: 700;
+        }
+
+        .estimator-line.total-row {
+            margin-top: 6px;
+            padding-top: 6px;
+            border-top: 1px solid #93c5fd;
+            font-size: 14.5px;
+            font-weight: 800;
+            color: #0f172a;
+        }
+
+        .btn-submit-order {
+            width: 100%;
+            margin-top: 12px;
+            padding: 10px 16px;
+            background: linear-gradient(135deg, #2563eb, #1d4ed8);
+            color: #fff;
+            border: none;
+            border-radius: 7px;
+            font-size: 13.5px;
+            font-weight: 700;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25);
+            transition: all 0.15s;
+        }
+
+        .btn-submit-order:hover {
+            background: linear-gradient(135deg, #1d4ed8, #1e40af);
+            transform: translateY(-1px);
+        }
+
+        /* Right Column: Live Order & Factory Stage Tracker */
+        .tracker-toolbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            flex-wrap: wrap;
+            margin-bottom: 12px;
+        }
+
+        .tracker-filter-pills {
+            display: flex;
+            gap: 5px;
+            flex-wrap: wrap;
+        }
+
+        .tracker-pill {
+            padding: 5px 10px;
+            border-radius: 99px;
+            border: 1px solid #cbd5e1;
+            background: #fff;
+            color: #475569;
+            font-size: 11.5px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .tracker-pill.active {
+            background: #0f172a;
+            color: #fff;
+            border-color: #0f172a;
+        }
+
+        .tracker-orders-list {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .order-track-card {
+            border: 1px solid #cbd5e1;
+            border-radius: 9px;
+            background: #fff;
+            padding: 13px 15px;
+            transition: all 0.15s;
+            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+        }
+
+        .order-track-card:hover {
+            border-color: #94a3b8;
+            box-shadow: 0 3px 8px rgba(15, 23, 42, 0.07);
+        }
+
+        .order-track-top {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 10px;
+            flex-wrap: wrap;
+            margin-bottom: 10px;
+        }
+
+        .order-id-group {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            flex-wrap: wrap;
+        }
+
+        .order-no-badge {
+            font-size: 13.5px;
+            font-weight: 800;
+            color: #0f172a;
+            font-family: monospace;
+        }
+
+        .job-no-badge {
+            font-size: 11px;
+            font-weight: 700;
+            padding: 2px 7px;
+            border-radius: 5px;
+            background: #f1f5f9;
+            color: #334155;
+            border: 1px solid #cbd5e1;
+            font-family: monospace;
+        }
+
+        .job-no-badge.active-job {
+            background: #ecfdf5;
+            color: #047857;
+            border-color: #6ee7b7;
+        }
+
+        .portal-status-tag {
+            font-size: 11px;
+            font-weight: 700;
+            padding: 2px 8px;
+            border-radius: 99px;
+        }
+
+        .portal-status-tag.pending {
+            background: #fef3c7;
+            color: #b45309;
+            border: 1px solid #fde68a;
+        }
+
+        .portal-status-tag.approved {
+            background: #dbeafe;
+            color: #1d4ed8;
+            border: 1px solid #bfdbfe;
+        }
+
+        .portal-status-tag.dispatched {
+            background: #d1fae5;
+            color: #065f46;
+            border: 1px solid #6ee7b7;
+        }
+
+        .order-price-summary {
+            text-align: right;
+        }
+
+        .order-price-summary .total-aud {
+            font-size: 14px;
+            font-weight: 800;
+            color: #0f172a;
+        }
+
+        .order-price-summary .disc-meta {
+            font-size: 11px;
+            color: #2563eb;
+            font-weight: 600;
+        }
+
+        .order-specs-bar {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 6px;
+            padding: 7px 10px;
+            font-size: 11.5px;
+            color: #334155;
+            margin-bottom: 12px;
+        }
+
+        .spec-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+        }
+
+        .spec-chip strong {
+            color: #0f172a;
+        }
+
+        /* 8-Stage Visual Progress Pipeline */
+        .stage-stepper-wrap {
+            margin-top: 6px;
+        }
+
+        .stage-stepper-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            font-size: 11px;
+            color: #64748b;
+            margin-bottom: 7px;
+        }
+
+        .stage-stepper-header strong {
+            color: #1d4ed8;
+            font-weight: 700;
+        }
+
+        .stage-stepper-grid {
+            display: grid;
+            grid-template-columns: repeat(8, 1fr);
+            gap: 4px;
+            position: relative;
+        }
+
+        .stage-step-item {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            text-align: center;
+            position: relative;
+            padding: 6px 2px;
+            border-radius: 6px;
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            transition: all 0.2s;
+        }
+
+        .stage-step-item.done {
+            background: #ecfdf5;
+            border-color: #6ee7b7;
+        }
+
+        .stage-step-item.current {
+            background: #eff6ff;
+            border-color: #2563eb;
+            box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.18);
+        }
+
+        .stage-dot {
+            width: 22px;
+            height: 22px;
+            border-radius: 50%;
+            font-size: 10.5px;
+            font-weight: 800;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin-bottom: 4px;
+            background: #e2e8f0;
+            color: #64748b;
+        }
+
+        .stage-step-item.done .stage-dot {
+            background: #10b981;
+            color: #fff;
+        }
+
+        .stage-step-item.current .stage-dot {
+            background: #2563eb;
+            color: #fff;
+        }
+
+        .stage-label {
+            font-size: 10px;
+            font-weight: 700;
+            line-height: 1.2;
+            color: #64748b;
+        }
+
+        .stage-step-item.done .stage-label {
+            color: #065f46;
+        }
+
+        .stage-step-item.current .stage-label {
+            color: #1e40af;
+            font-weight: 800;
+        }
+
+        .issue-alert-strip {
+            margin-top: 8px;
+            padding: 6px 10px;
+            border-radius: 6px;
+            background: #fef2f2;
+            border: 1px solid #fecaca;
+            color: #b91c1c;
+            font-size: 11.5px;
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        /* Toast Banner */
+        .portal-toast {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            background: #0f172a;
+            color: #fff;
+            padding: 12px 18px;
+            border-radius: 8px;
+            box-shadow: 0 6px 20px rgba(15, 23, 42, 0.25);
+            border-left: 4px solid #10b981;
+            z-index: 9999;
+            font-size: 13px;
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            transition: all 0.2s ease;
+        }
+
+        .portal-toast.hidden {
+            opacity: 0;
+            pointer-events: none;
+            transform: translateY(10px);
+        }
+
+        @media (max-width: 1180px) {
+            .customer-profile-banner {
+                grid-template-columns: 1fr;
+            }
+            .portal-workspace-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+<body class="portal-body">
+    <!-- Top Bar -->
+    <header class="portal-topbar">
+        <div class="portal-brand-wrap">
+            <a href="portal.html" class="portal-brand">
+                <div class="portal-logo">GS</div>
+                <div class="portal-brand-text">
+                    <h1>
+                        <span data-en="GSWORLD CUSTOMER PORTAL" data-ko="GSWORLD 고객 온라인 주문 포탈">GSWORLD CUSTOMER PORTAL</span>
+                        <span class="portal-badge-pill" data-en="LIVE FACTORY SYNC" data-ko="실시간 공장 연동">LIVE FACTORY SYNC</span>
+                    </h1>
+                    <span class="portal-subtitle" data-en="Australian Motorized Awning · Pergola · ZipScreen · Louvre Online Ordering" data-ko="호주 전동 어닝 · 파고라 · 집스크린 · 루버 온라인 발주 및 실시간 생산 조회">Australian Motorized Awning · Pergola · ZipScreen · Louvre Online Ordering</span>
+                </div>
+            </a>
+            <a href="index.html" class="portal-erp-link" id="linkBackToErp" title="Return to Internal GSWORLD ERP System">
+                <i data-lucide="arrow-left"></i>
+                <span data-en="Internal ERP System (index.html)" data-ko="내부 통합 ERP 시스템으로 이동">Internal ERP System (index.html)</span>
+            </a>
+        </div>
+
+        <div class="portal-auth-controls">
+            <select id="portalQuickCustomerSelect" style="display:none;" aria-hidden="true"></select>
+            <div class="quick-switcher-box" id="portalTopAuthStatusBox" style="display:none;">
+                <i data-lucide="shield-check" style="width:15px;height:15px;color:#38bdf8;"></i>
+                <span id="portalTopAuthUserText" style="font-size:12px;font-weight:700;color:#f8fafc;">-</span>
+            </div>
+            <button type="button" class="btn-portal-top secondary" id="btnOpenPortalLoginModal" title="Login with Contact Card ID & Password">
+                <i data-lucide="key-round"></i>
+                <span id="btnOpenPortalLoginText" data-en="Switch ID" data-ko="계정 전환">Switch ID</span>
+            </button>
+            <button type="button" class="btn-portal-top secondary" id="btnPortalLogout" style="display:none;border-color:rgba(248,113,113,0.45);color:#fca5a5;" title="Sign Out of Portal">
+                <i data-lucide="log-out"></i>
+                <span data-en="Logout" data-ko="로그아웃">Logout</span>
+            </button>
+            <button type="button" class="btn-portal-top secondary" id="btnPortalToggleLang" title="Toggle Language (EN / KR)">
+                EN / KR
+            </button>
+            <button type="button" class="btn-portal-top" id="btnRefreshPortalTracker" title="Sync latest factory stage from ERP">
+                <i data-lucide="refresh-cw"></i>
+                <span data-en="Live Sync" data-ko="실시간 동기화">Live Sync</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- Main Content Container -->
+    <main class="portal-container" id="portalMainContainer" style="display:none;">
+        <!-- 1. Logged-In Customer Info & Personalized 6-Product Discounts Banner -->
+        <section class="customer-profile-banner" id="portalCustomerBanner">
+            <div class="cust-info-left">
+                <div class="cust-avatar" id="portalCustomerAvatar">GS</div>
+                <div class="cust-meta-main">
+                    <div class="cust-title-row">
+                        <h2 id="portalCustomerName">Direct Portal Customer</h2>
+                        <span class="cust-card-badge" id="portalCustomerCardId">CF-PORTAL</span>
+                        <span class="cust-type-badge" id="portalCustomerType">Trade Customer</span>
+                    </div>
+                    <div class="cust-sub-details">
+                        <span><span data-en="Login ID:" data-ko="로그인 ID:">Login ID:</span> <strong id="portalCustomerLoginId">guest</strong></span>
+                        <span>·</span>
+                        <span><span data-en="Contact:" data-ko="담당자:">Contact:</span> <strong id="portalCustomerContact">-</strong></span>
+                        <span>·</span>
+                        <span><span data-en="Credit Term:" data-ko="결제 조건:">Credit Term:</span> <strong id="portalCreditTerm">0 Days</strong></span>
+                        <span>·</span>
+                        <span><span data-en="Credit Limit:" data-ko="여신 한도:">Credit Limit:</span> <strong id="portalCreditLimit">$0.00</strong></span>
+                        <span>·</span>
+                        <span><span data-en="A/R Balance:" data-ko="미수금 잔액:">A/R Balance:</span> <strong id="portalArBalance">$0.00</strong></span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="cust-discounts-right">
+                <div class="cust-discounts-header">
+                    <span data-en="Your Personalized Trade Discounts (Auto-Applied to Orders)" data-ko="고객사별 품목 자동 적용 할인율 (Product Discounts)">Your Personalized Trade Discounts (Auto-Applied to Orders)</span>
+                    <span id="portalDiscountNote" style="color:#2563eb;font-weight:700;" data-en="Click a product to configure" data-ko="품목 클릭 시 자동 선택">Click a product to configure</span>
+                </div>
+                <div class="portal-discount-grid" id="portalDiscountStrip">
+                    <!-- Rendered dynamically for FAA, WA, OZTECH, Genius, TruScreen, Louvre -->
+                </div>
+            </div>
+        </section>
+
+        <!-- Mode & Sync Status Bar -->
+        <div class="portal-mode-bar">
+            <div class="portal-view-tabs" role="tablist">
+                <button type="button" class="portal-tab-btn active" data-portal-view="split" id="tabPortalSplit">
+                    <i data-lucide="layout-grid"></i>
+                    <span data-en="Split View (Configurator + Live Tracker)" data-ko="통합 분할 화면 (주문 설정 + 실시간 추적)">Split View (Configurator + Live Tracker)</span>
+                </button>
+                <button type="button" class="portal-tab-btn" data-portal-view="configurator" id="tabPortalConfig">
+                    <i data-lucide="sliders"></i>
+                    <span data-en="1. Online Product Configurator" data-ko="1. 온라인 제품 주문 설정기">1. Online Product Configurator</span>
+                </button>
+                <button type="button" class="portal-tab-btn" data-portal-view="tracker" id="tabPortalTracker">
+                    <i data-lucide="activity"></i>
+                    <span><span data-en="2. Live Factory Production Tracker" data-ko="2. 실시간 공장 생산 단계 추적">2. Live Factory Production Tracker</span> (<span id="portalOrderCountBadge">0</span>)</span>
+                </button>
+            </div>
+
+            <div class="portal-sync-status">
+                <span class="live-pulse-dot"></span>
+                <span id="portalSyncStatusText" data-en="Connected to GSWORLD ERP Store · Real-time Factory Stage Sync Active" data-ko="GSWORLD ERP 데이터 스토어 연동 중 · 실시간 공장 6단계 공정 동기화">Connected to GSWORLD ERP Store · Real-time Factory Stage Sync Active</span>
+            </div>
+        </div>
+
+        <!-- 2. Main Workspace: Left = Product Configurator, Right = Live Order & Factory Stage Tracker -->
+        <div class="portal-workspace-grid" id="portalWorkspaceGrid">
+            <!-- LEFT PANEL: Online Product Configurator & Order Submission -->
+            <section class="portal-card" id="portalConfiguratorSection">
+                <div class="portal-card-header">
+                    <h3>
+                        <i data-lucide="package-plus"></i>
+                        <span data-en="New Online Product Order Configurator" data-ko="신규 온라인 제품 맞춤 주문서 작성">New Online Product Order Configurator</span>
+                    </h3>
+                    <span style="font-size:11px;color:#64748b;font-weight:600;" data-en="Custom Made-to-Measure (mm)" data-ko="맞춤 치수 주문 제작 (mm)">Custom Made-to-Measure (mm)</span>
+                </div>
+
+                <div class="portal-card-body">
+                    <!-- Visual Product Cards -->
+                    <div class="product-selector-grid" id="portalProductCards">
+                        <!-- Dynamically rendered for FAA, WA, OZTECH, Genius, TruScreen, Louvre -->
+                    </div>
+
+                    <form id="portalOrderForm" autocomplete="off">
+                        <div class="config-form-grid">
+                            <div class="config-field">
+                                <label for="portalProduct">
+                                    <span data-en="1. Product Line *" data-ko="1. 제품군 선택 *">1. Product Line *</span>
+                                    <span class="unit-hint" data-en="6 Core Series" data-ko="6대 주력 품목">6 Core Series</span>
+                                </label>
+                                <select id="portalProduct" name="product_code" required>
+                                    <option value="FAA">FAA - Folding Arm Awning</option>
+                                    <option value="WA">WA - Window Drop Awning</option>
+                                    <option value="OZTECH">OZTECH - Retractable Pergola</option>
+                                    <option value="Genius">Genius - Architectural Pergola</option>
+                                    <option value="TruScreen">TruScreen - Zip Outdoor Blind</option>
+                                    <option value="Louvre" selected>Louvre - Opening Roof & Louvre</option>
+                                </select>
+                            </div>
+
+                            <div class="config-field">
+                                <label for="portalQty">
+                                    <span data-en="2. Quantity *" data-ko="2. 주문 수량 *">2. Quantity *</span>
+                                    <span class="unit-hint" data-en="Units / Bays" data-ko="수량 (EA)">Units / Bays</span>
+                                </label>
+                                <input type="number" id="portalQty" name="qty" min="1" max="100" value="1" required>
+                            </div>
+
+                            <div class="config-field">
+                                <label for="portalWidth">
+                                    <span data-en="3. Exact Width *" data-ko="3. 가로 폭 (Width) *">3. Exact Width *</span>
+                                    <span class="unit-hint">mm (500 - 12000)</span>
+                                </label>
+                                <input type="number" id="portalWidth" name="width_mm" min="500" max="12000" step="10" value="3600" required>
+                            </div>
+
+                            <div class="config-field">
+                                <label for="portalDrop">
+                                    <span data-en="4. Projection / Drop *" data-ko="4. 돌출 / 세로 길이 (Drop) *">4. Projection / Drop *</span>
+                                    <span class="unit-hint">mm (500 - 8000)</span>
+                                </label>
+                                <input type="number" id="portalDrop" name="drop_mm" min="500" max="8000" step="10" value="2500" required>
+                            </div>
+
+                            <div class="config-field">
+                                <label for="portalFrameColor">
+                                    <span data-en="5. Frame / Powder Coat Color" data-ko="5. 프레임 / 파우더 코팅 색상">5. Frame / Powder Coat Color</span>
+                                </label>
+                                <select id="portalFrameColor" name="frame_color">
+                                    <option value="Dulux Monument Matt">Dulux Monument Matt</option>
+                                    <option value="Dulux Satin Black">Dulux Satin Black</option>
+                                    <option value="Colorbond Surfmist">Colorbond Surfmist</option>
+                                    <option value="Colorbond Woodland Grey">Colorbond Woodland Grey</option>
+                                    <option value="Colorbond Paperbark">Colorbond Paperbark</option>
+                                    <option value="Clear Anodised Silver">Clear Anodised Silver</option>
+                                    <option value="Custom Dulux / RAL Powder Coat">Custom Dulux / RAL Powder Coat</option>
+                                </select>
+                            </div>
+
+                            <div class="config-field">
+                                <label for="portalFabricSpec">
+                                    <span data-en="6. Fabric / Blade Specification" data-ko="6. 원단 / 루버 블레이드 사양">6. Fabric / Blade Specification</span>
+                                </label>
+                                <select id="portalFabricSpec" name="fabric_spec">
+                                    <option value="200mm Heavy Extruded Aluminium Louvre Blade">200mm Heavy Extruded Aluminium Louvre Blade</option>
+                                    <option value="Ferrari Precontraint 502 Waterproof PVC">Ferrari Precontraint 502 Waterproof PVC</option>
+                                    <option value="Dickson Orchestra Acrylic Canvas (France)">Dickson Orchestra Acrylic Canvas (France)</option>
+                                    <option value="Visiontex Plus 94% UV Outdoor Mesh">Visiontex Plus 94% UV Outdoor Mesh</option>
+                                    <option value="Outlook Mode 95% Charcoal Mesh">Outlook Mode 95% Charcoal Mesh</option>
+                                    <option value="Ferrari Soltis 86 Micro-Perforated">Ferrari Soltis 86 Micro-Perforated</option>
+                                </select>
+                            </div>
+
+                            <div class="config-field">
+                                <label for="portalMotorType">
+                                    <span data-en="7. Motor & Automation Type" data-ko="7. 모터 및 구동 방식">7. Motor & Automation Type</span>
+                                </label>
+                                <select id="portalMotorType" name="motor_type">
+                                    <option value="Somfy RTS 50Nm + Situo 1 Remote">Somfy RTS 50Nm + Situo 1 Remote</option>
+                                    <option value="Somfy IO 85Nm Heavy Duty + Wind Sensor">Somfy IO 85Nm Heavy Duty + Wind Sensor</option>
+                                    <option value="Alpha Tubular 35Nm RTS + 1ch Remote">Alpha Tubular 35Nm RTS + 1ch Remote</option>
+                                    <option value="Linak 24V Waterproof Louvre Actuator">Linak 24V Waterproof Louvre Actuator</option>
+                                    <option value="Manual Heavy-Duty Gearbox + Crank Handle">Manual Heavy-Duty Gearbox + Crank Handle</option>
+                                </select>
+                            </div>
+
+                            <div class="config-field">
+                                <label for="portalControlSide">
+                                    <span data-en="8. Control Side (L/R)" data-ko="8. 모터/컨트롤 위치 (좌/우)">8. Control Side (L/R)</span>
+                                    <span class="unit-hint" data-en="Viewed Outside" data-ko="외부 정면 기준">Viewed Outside</span>
+                                </label>
+                                <select id="portalControlSide" name="control_side">
+                                    <option value="Right">Right Hand Side (RHS)</option>
+                                    <option value="Left">Left Hand Side (LHS)</option>
+                                </select>
+                            </div>
+
+                            <div class="config-field">
+                                <label for="portalBracket">
+                                    <span data-en="9. Installation Bracket" data-ko="9. 시공 브라켓 타입">9. Installation Bracket</span>
+                                </label>
+                                <select id="portalBracket" name="bracket_type">
+                                    <option value="Wall Face Mount (Standard)">Wall Face Mount (Standard)</option>
+                                    <option value="Ceiling / Eave Top Fix">Ceiling / Eave Top Fix</option>
+                                    <option value="Custom Fascia Roof Bracket">Custom Fascia Roof Bracket</option>
+                                    <option value="Freestanding Post Kit (150x150)">Freestanding Post Kit (150x150)</option>
+                                    <option value="Recess Channel Reveal Fit">Recess Channel Reveal Fit</option>
+                                </select>
+                            </div>
+
+                            <div class="config-field">
+                                <label for="portalPoRef">
+                                    <span data-en="10. Customer PO Reference *" data-ko="10. 고객사 발주번호 (PO Ref) *">10. Customer PO Reference *</span>
+                                </label>
+                                <input type="text" id="portalPoRef" name="po_reference" placeholder="e.g. PO-2026-101" value="PO-2026-101" required>
+                            </div>
+
+                            <div class="config-field full-width">
+                                <label for="portalNotes">
+                                    <span data-en="11. Delivery / Factory Pickup & Special Fabrication Notes" data-ko="11. 배송 / 픽업 요청사항 및 제작 특이사항">11. Delivery / Factory Pickup & Special Fabrication Notes</span>
+                                </label>
+                                <input type="text" id="portalNotes" name="notes" placeholder="e.g. Factory Pickup or Site Delivery instructions..." value="">
+                            </div>
+                        </div>
+
+                        <!-- Live Price Estimator -->
+                        <div class="price-estimator-box" id="portalPriceEstimator">
+                            <div class="estimator-title-row">
+                                <strong>
+                                    <i data-lucide="calculator" style="width:14px;height:14px;"></i>
+                                    <span data-en="Real-Time Trade Price Estimator (AUD)" data-ko="실시간 자동 견적 계산기 (AUD 호주 달러)">Real-Time Trade Price Estimator (AUD)</span>
+                                </strong>
+                                <span class="estimator-disc-pill" id="estDiscountBadge">Louvre: 0% OFF Applied</span>
+                            </div>
+
+                            <div class="estimator-line">
+                                <span id="estBaseFormulaText">Unit Base Price (3600 × 2500mm):</span>
+                                <strong id="estUnitPrice">$0.00</strong>
+                            </div>
+                            <div class="estimator-line">
+                                <span id="estGrossText">Gross Retail Subtotal (× 1 unit):</span>
+                                <span id="estGrossSubtotal">$0.00</span>
+                            </div>
+                            <div class="estimator-line discount-row">
+                                <span id="estDiscountLabel">Customer Trade Discount:</span>
+                                <span id="estDiscountAmount">-$0.00</span>
+                            </div>
+                            <div class="estimator-line">
+                                <span data-en="Net Trade Price (Excl. GST):" data-ko="할인 적용 공급가액 (GST 별도):">Net Trade Price (Excl. GST):</span>
+                                <strong id="estNetSubtotal">$0.00</strong>
+                            </div>
+                            <div class="estimator-line">
+                                <span data-en="Australian GST (10%):" data-ko="호주 부가세 GST (10%):">Australian GST (10%):</span>
+                                <span id="estGstAmount">$0.00</span>
+                            </div>
+                            <div class="estimator-line total-row">
+                                <span data-en="Total Estimated Order (Incl. 10% GST):" data-ko="최종 예상 결제 금액 (10% GST 포함):">Total Estimated Order (Incl. 10% GST):</span>
+                                <span id="estTotalPayable" style="color:#1d4ed8;">$0.00 AUD</span>
+                            </div>
+                        </div>
+
+                        <button type="submit" class="btn-submit-order" id="btnSubmitPortalOrder">
+                            <i data-lucide="send"></i>
+                            <span data-en="Submit Online Order to GSWORLD ERP" data-ko="GSWORLD ERP로 온라인 주문서 전송">Submit Online Order to GSWORLD ERP</span>
+                        </button>
+                    </form>
+                </div>
+            </section>
+
+            <!-- RIGHT PANEL: Real-Time Order & Factory Production Status Tracker -->
+            <section class="portal-card" id="portalTrackerSection">
+                <div class="portal-card-header">
+                    <h3>
+                        <i data-lucide="factory"></i>
+                        <span data-en="Real-Time Order & 8-Stage Factory Production Tracker" data-ko="실시간 주문 및 8단계 공장 생산 진행 현황">Real-Time Order & 8-Stage Factory Production Tracker</span>
+                    </h3>
+                    <div style="display:flex;align-items:center;gap:8px;" id="portalShowAllOrdersWrap">
+                        <label style="font-size:11.5px;color:#475569;display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
+                            <input type="checkbox" id="chkShowAllCustomerOrders">
+                            <span data-en="Show All Portal & Customer Orders" data-ko="전체 고객 주문 표시">Show All Portal & Customer Orders</span>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="portal-card-body">
+                    <div class="tracker-toolbar">
+                        <div class="tracker-filter-pills" id="portalTrackerFilters">
+                            <button type="button" class="tracker-pill active" data-track-filter="ALL" data-en="All Orders" data-ko="전체 주문">All Orders</button>
+                            <button type="button" class="tracker-pill" data-track-filter="Pending Approval" data-en="Order Submitted (Pending Office)" data-ko="접수 대기 (승인 전)">Order Submitted (Pending Office)</button>
+                            <button type="button" class="tracker-pill" data-track-filter="In Production" data-en="In Factory Production (6 Stages)" data-ko="공장 제작 중 (6단계)">In Factory Production (6 Stages)</button>
+                            <button type="button" class="tracker-pill" data-track-filter="Dispatch" data-en="Dispatch / Ready" data-ko="출고 / 픽업 준비 완료">Dispatch / Ready</button>
+                        </div>
+
+                        <div style="font-size:11.5px;color:#64748b;" id="portalTrackerSummaryText" data-en="Showing live status synced with Factory Work Status Board" data-ko="공장 작업현황(Work Status) 보드와 실시간 연동됨">
+                            Showing live status synced with Factory Work Status Board
+                        </div>
+                    </div>
+
+                    <div class="tracker-orders-list" id="portalOrdersTrackerList">
+                        <!-- Dynamically populated by js/portal.js -->
+                    </div>
+                </div>
+            </section>
+        </div>
+    </main>
+
+    <!-- Modal / Gate: Customer Portal Login by Contact Card ID & Password -->
+    <div class="modal-backdrop" id="portalLoginModal" style="background:rgba(15, 23, 42, 0.82);backdrop-filter:blur(6px);z-index:2000;">
+        <div class="modal" style="max-width:440px;width:94%;border-radius:12px;box-shadow:0 20px 50px rgba(15,23,42,0.45);border:1px solid #cbd5e1;">
+            <div class="modal-header" style="background:#0f172a;color:#fff;border-radius:11px 11px 0 0;padding:16px 20px;">
+                <div class="modal-title-wrap" style="display:flex;align-items:center;gap:10px;">
+                    <div style="width:30px;height:30px;border-radius:7px;background:linear-gradient(135deg,#3b82f6,#0ea5e9);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:13px;color:#fff;">GS</div>
+                    <div>
+                        <h3 style="color:#fff;margin:0;font-size:15px;" data-en="GSWORLD Portal System Sign In" data-ko="GSWORLD 포탈 시스템 로그인">GSWORLD Portal System Sign In</h3>
+                        <span style="font-size:11px;color:#94a3b8;display:block;margin-top:2px;" data-en="Contact Card ID & Password Authentication" data-ko="Contact Card ID / Password 인증">Contact Card ID & Password Authentication</span>
+                    </div>
+                </div>
+                <button type="button" class="btn-close hidden" id="btnClosePortalLoginModal" style="color:#cbd5e1;"><i data-lucide="x"></i></button>
+            </div>
+
+            <form id="portalLoginForm" style="padding:20px 22px;display:flex;flex-direction:column;gap:14px;" autocomplete="off">
+                <p style="font-size:12.5px;color:#334155;margin:0;line-height:1.45;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px 12px;" data-en="Please enter the Login ID and Password registered in your GSWORLD Contact Card to access the Online Customer Portal." data-ko="온라인 포탈 시스템에 접속하려면 Contact Card에 등록된 ID와 Password를 입력해주세요.">
+                    Please enter the Login ID and Password registered in your GSWORLD Contact Card to access the Online Customer Portal.
+                </p>
+
+                <div class="config-field">
+                    <label for="portalLoginIdInput" style="font-weight:700;color:#0f172a;" data-en="Portal Login ID *" data-ko="포탈 로그인 ID (Contact Card ID) *">Portal Login ID *</label>
+                    <input type="text" id="portalLoginIdInput" placeholder="Enter Contact Card ID (e.g. JUN)" data-en-placeholder="Enter Contact Card ID (e.g. JUN)" data-ko-placeholder="Contact Card에 설정한 ID 입력 (예: JUN)" value="" required style="padding:9px 11px;font-size:13.5px;">
+                </div>
+
+                <div class="config-field">
+                    <label for="portalLoginPasswordInput" style="font-weight:700;color:#0f172a;" data-en="Password *" data-ko="비밀번호 (Password) *">Password *</label>
+                    <div style="display:flex;gap:6px;">
+                        <input type="password" id="portalLoginPasswordInput" placeholder="Enter Password" data-en-placeholder="Enter Password" data-ko-placeholder="Contact Card 비밀번호 입력" value="" required style="flex:1;padding:9px 11px;font-size:13.5px;">
+                        <button type="button" class="btn btn-secondary" id="btnTogglePortalLoginPw" style="padding:0 12px;font-size:12px;white-space:nowrap;" data-en="Show" data-ko="표시">Show</button>
+                    </div>
+                </div>
+
+                <div id="portalLoginError" class="hidden" style="background:#fef2f2;border:1px solid #fecaca;color:#dc2626;font-size:12px;font-weight:700;padding:9px 12px;border-radius:7px;"></div>
+
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;padding-top:10px;border-top:1px solid #e2e8f0;">
+                    <a href="index.html" id="portalLoginBackErpLink" style="font-size:12px;font-weight:600;color:#64748b;text-decoration:none;" data-en="← Back to Internal ERP" data-ko="← 내부 ERP로 돌아가기">← Back to Internal ERP</a>
+                    <div style="display:flex;gap:8px;margin-left:auto;">
+                        <button type="button" class="btn btn-secondary hidden" id="btnCancelPortalLogin" data-en="Cancel" data-ko="취소">Cancel</button>
+                        <button type="submit" class="btn btn-primary" style="background:#2563eb;color:#fff;padding:9px 18px;font-weight:700;border-radius:7px;border:none;cursor:pointer;display:inline-flex;align-items:center;gap:6px;">
+                            <i data-lucide="log-in" style="width:15px;height:15px;"></i>
+                            <span data-en="Sign In to Portal" data-ko="포탈 로그인">Sign In to Portal</span>
+                        </button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Notification Toast -->
+    <div id="portalToast" class="portal-toast hidden">
+        <i data-lucide="check-circle-2" style="color:#10b981;width:18px;height:18px;"></i>
+        <span id="portalToastText">Order submitted successfully!</span>
+    </div>
+
+    <!-- Scripts: Config, Bilingual i18n, Shared ERP State, Portal Logic & Theme Motion -->
+    <script src="js/config.js?v=89"></script>
+    <script src="js/i18n.js?v=89"></script>
+    <script src="js/state.js?v=89"></script>
+    <script src="js/portal.js?v=89"></script>
+    <script src="js/theme-motion.js?v=100"></script>
+</body>
+</html>

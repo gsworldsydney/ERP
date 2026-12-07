@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sign in — GSWORLD ERP</title>
+    <!-- Pretendard & JetBrains Mono Fonts -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&display=swap">
+    <script>(function(){try{var t=localStorage.getItem('gsworld_erp_theme_v2');document.documentElement.setAttribute('data-theme',t==='dark-glass'?'dark-glass':'light-glass');}catch(e){document.documentElement.setAttribute('data-theme','light-glass');}})();</script>
+    <!-- Supabase JS CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <link rel="stylesheet" href="css/dark-glass-theme.css?v=100">
+    <style>
+        *, *::before, *::after {
+            box-sizing: border-box;
+        }
+
+        html, body {
+            margin: 0;
+            padding: 0;
+            min-height: 100vh;
+            background-color: var(--bg);
+            color: var(--text);
+            font-family: var(--font-sans);
+            -webkit-font-smoothing: antialiased;
+        }
+
+        .login-topbar {
+            position: fixed;
+            top: 20px;
+            right: 24px;
+            z-index: 20;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 7px 12px 7px 14px;
+            border-radius: 999px;
+            background: var(--surface);
+            backdrop-filter: blur(18px) saturate(135%);
+            -webkit-backdrop-filter: blur(18px) saturate(135%);
+            border: 1px solid var(--border);
+            box-shadow: var(--shadow-card);
+            font-size: 12px;
+            font-weight: 700;
+            color: var(--text-secondary);
+        }
+
+        .login-viewport {
+            position: relative;
+            z-index: 1;
+            min-height: 100vh;
+            width: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 48px 24px;
+            overflow: hidden;
+        }
+
+        /* Frosted Dark Glass Card */
+        .login-grid-frame {
+            position: relative;
+            width: 100%;
+            max-width: 440px;
+            padding: 42px 38px 38px;
+            background: var(--surface);
+            backdrop-filter: blur(22px) saturate(135%);
+            -webkit-backdrop-filter: blur(22px) saturate(135%);
+            border: 1px solid var(--border-strong);
+            border-radius: 24px;
+            box-shadow: var(--shadow-card), var(--shadow-lg);
+            animation: pageReveal 0.55s var(--ease-out-expo) both;
+        }
+
+        /* Brand Header */
+        .login-brand {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            margin-bottom: 30px;
+            user-select: none;
+            text-align: center;
+        }
+
+        .login-brand-row {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .login-brand-icon {
+            width: 42px;
+            height: 42px;
+            border-radius: 13px;
+            background: linear-gradient(135deg, var(--primary-bright) 0%, var(--primary) 100%);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 10px 26px var(--primary-glow), inset 0 1px 0 rgba(255, 255, 255, 0.34);
+            flex-shrink: 0;
+        }
+
+        .login-brand-icon svg {
+            width: 22px;
+            height: 22px;
+            display: block;
+        }
+
+        .login-brand-name {
+            font-size: 23px;
+            font-weight: 800;
+            letter-spacing: -0.03em;
+            color: var(--text);
+        }
+
+        .login-brand-sub {
+            font-family: var(--font-mono);
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 0.12em;
+            text-transform: uppercase;
+            color: var(--primary-light);
+            background: var(--primary-soft);
+            border: 1px solid rgba(59, 130, 246, 0.28);
+            padding: 3px 11px;
+            border-radius: 999px;
+        }
+
+        /* Form Controls */
+        .login-form {
+            display: flex;
+            flex-direction: column;
+            gap: 18px;
+        }
+
+        .login-field {
+            display: flex;
+            flex-direction: column;
+            gap: 7px;
+        }
+
+        .login-field label {
+            font-size: 13px;
+            font-weight: 700;
+            color: var(--text-secondary);
+            letter-spacing: -0.01em;
+        }
+
+        .login-input {
+            width: 100%;
+            height: 44px;
+            padding: 0 14px;
+            font-size: 14px;
+            font-family: var(--font-sans);
+            color: var(--text);
+            background: var(--surface-input);
+            border: 1px solid var(--border-strong);
+            border-radius: 12px;
+            outline: none;
+            transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
+        }
+
+        .login-input::placeholder {
+            color: var(--text-muted);
+            font-weight: 400;
+        }
+
+        .login-input:focus {
+            border-color: var(--primary-bright);
+            box-shadow: 0 0 0 3px var(--primary-soft);
+        }
+
+        .login-error {
+            display: none;
+            background: var(--rose-soft);
+            border: 1px solid rgba(244, 63, 94, 0.36);
+            color: var(--rose);
+            font-size: 12.5px;
+            font-weight: 700;
+            padding: 10px 13px;
+            border-radius: 12px;
+            line-height: 1.4;
+        }
+
+        .login-error.visible {
+            display: block;
+        }
+
+        .login-submit-btn {
+            margin-top: 6px;
+            width: 100%;
+            height: 46px;
+            border: none;
+            border-radius: 999px;
+            background: linear-gradient(135deg, var(--primary-bright) 0%, var(--primary) 100%);
+            box-shadow:
+                0 10px 24px var(--primary-glow),
+                inset 0 1px 0 rgba(255, 255, 255, 0.28);
+            color: #ffffff;
+            font-family: var(--font-sans);
+            font-size: 14.5px;
+            font-weight: 700;
+            letter-spacing: -0.01em;
+            cursor: pointer;
+            transition: transform 0.18s var(--spring), box-shadow 0.2s ease, background 0.2s ease;
+        }
+
+        .login-submit-btn:hover:not(:disabled) {
+            background: linear-gradient(135deg, #60a5fa 0%, var(--primary-bright) 100%);
+            transform: translateY(-1px);
+            box-shadow:
+                0 14px 30px rgba(59, 130, 246, 0.5),
+                inset 0 1px 0 rgba(255, 255, 255, 0.34);
+        }
+
+        .login-submit-btn:active:not(:disabled) {
+            transform: scale(0.97);
+        }
+
+        .login-submit-btn:disabled {
+            opacity: 0.65;
+            cursor: wait;
+        }
+
+        @media (max-width: 520px) {
+            .login-grid-frame {
+                padding: 34px 24px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="ambient-bg" aria-hidden="true">
+        <span class="ambient-orb orb-1"></span>
+        <span class="ambient-orb orb-2"></span>
+    </div>
+
+    <div class="login-topbar">
+        <span data-theme-label="true">Dark glass</span>
+        <label class="toggle-switch" title="Toggle Dark Glass / Light Glass">
+            <input type="checkbox" data-theme-toggle="true" checked aria-label="Toggle Dark Glass theme">
+            <span class="toggle-slider"></span>
+        </label>
+    </div>
+
+    <main class="login-viewport">
+        <div class="login-grid-frame">
+            <div class="login-brand">
+                <div class="login-brand-row">
+                    <div class="login-brand-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none">
+                            <path d="M9.4 4.5H14.6L20 19.5H15.8L12 8.7L8.2 19.5H4L9.4 4.5Z" fill="#FFFFFF"/>
+                            <path d="M12 12.6L14.3 19.5H9.7L12 12.6Z" fill="#FFFFFF" opacity="0.88"/>
+                        </svg>
+                    </div>
+                    <span class="login-brand-name">GSWORLD</span>
+                </div>
+                <span class="login-brand-sub">TOTAL ERP SYSTEM</span>
+            </div>
+
+            <form class="login-form" id="erpStandaloneLoginForm" autocomplete="off">
+                <div class="login-field">
+                    <label for="loginIdentifierInput">Account</label>
+                    <input
+                        type="text"
+                        id="loginIdentifierInput"
+                        class="login-input"
+                        placeholder="Enter your account"
+                        autocomplete="username"
+                        required
+                        autofocus
+                    >
+                </div>
+
+                <div class="login-field">
+                    <label for="loginPasswordInput">Password</label>
+                    <input
+                        type="password"
+                        id="loginPasswordInput"
+                        class="login-input"
+                        placeholder="••••••••"
+                        autocomplete="current-password"
+                        required
+                    >
+                </div>
+
+                <div id="loginErrorBox" class="login-error" role="alert"></div>
+
+                <button type="submit" class="login-submit-btn" id="loginSubmitBtn">Sign in</button>
+            </form>
+        </div>
+    </main>
+
+    <script src="js/config.js?v=89"></script>
+    <script src="js/i18n.js?v=89"></script>
+    <script src="js/theme-motion.js?v=91"></script>
+    <script>
+        (function () {
+            'use strict';
+
+            const STORAGE_KEY_EMPLOYEE_AUTH = 'gsworld_erp_employee_auth_v1';
+            const STORAGE_KEY_SUPABASE = 'gsworld_erp_supabase_config';
+            const MODULE_PAGES = {
+                dashboard: 'index.html',
+                contacts: 'contacts.html',
+                orders: 'orders.html',
+                workstatus: 'workstatus.html',
+                inventory: 'inventory.html',
+                accounting: 'accounting.html',
+                settings: 'settings.html'
+            };
+
+            const params = new URLSearchParams(window.location.search);
+            if (params.get('logout') === '1') {
+                sessionStorage.removeItem(STORAGE_KEY_EMPLOYEE_AUTH);
+            } else {
+                try {
+                    const existing = JSON.parse(sessionStorage.getItem(STORAGE_KEY_EMPLOYEE_AUTH) || 'null');
+                    if (existing && (existing.login_id || existing.card_id)) {
+                        const nextTarget = params.get('next') || 'index.html';
+                        window.location.replace(nextTarget);
+                        return;
+                    }
+                } catch (_) {}
+            }
+
+            function getSupabaseClient() {
+                let cfg = null;
+                try {
+                    const raw = localStorage.getItem(STORAGE_KEY_SUPABASE);
+                    if (raw) cfg = JSON.parse(raw);
+                } catch (_) {}
+                if ((!cfg || !cfg.url || !cfg.key) && typeof DEFAULT_SUPABASE_CONFIG !== 'undefined') {
+                    cfg = {
+                        url: DEFAULT_SUPABASE_CONFIG.url.trim().replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, ''),
+                        key: DEFAULT_SUPABASE_CONFIG.key.trim()
+                    };
+                }
+                if (cfg && cfg.url && cfg.key && window.supabase) {
+                    return window.supabase.createClient(cfg.url, cfg.key);
+                }
+                return null;
+            }
+
+            function getStoredContacts() {
+                try {
+                    const raw = localStorage.getItem('gsworld_erp_contacts_v2') || localStorage.getItem('gsworld_erp_contacts');
+                    const parsed = raw ? JSON.parse(raw) : [];
+                    return Array.isArray(parsed) ? parsed : [];
+                } catch (_) {
+                    return [];
+                }
+            }
+
+            async function syncContactsFromSupabase() {
+                const sb = getSupabaseClient();
+                if (!sb) return getStoredContacts();
+                try {
+                    const { data, error } = await sb.from('contacts').select('*');
+                    if (!error && Array.isArray(data) && data.length > 0) {
+                        const map = new Map();
+                        getStoredContacts().forEach(c => { if (c && c.card_id) map.set(c.card_id, c); });
+                        data.forEach(c => { if (c && c.card_id) map.set(c.card_id, { ...(map.get(c.card_id) || {}), ...c }); });
+                        const merged = Array.from(map.values());
+                        localStorage.setItem('gsworld_erp_contacts_v2', JSON.stringify(merged));
+                        return merged;
+                    }
+                } catch (_) {}
+                return getStoredContacts();
+            }
+
+            function resolveDefaultPageForEmployee(empCard) {
+                const validLevels = ['Level A', 'Level B', 'Level C', 'Level D', 'Level E', 'Level F'];
+                let level = 'Level C';
+                for (const c of [empCard?.employee_level, empCard?.role, empCard?.discount_note]) {
+                    const clean = String(c || '').trim();
+                    if (validLevels.includes(clean)) { level = clean; break; }
+                }
+                const cardTypeStr = String(empCard?.card_type || '').toLowerCase();
+                if (!validLevels.includes(level)) {
+                    if (Boolean(empCard?.is_admin) || cardTypeStr.includes('admin') || cardTypeStr.includes('management')) level = 'Level A';
+                    else if (cardTypeStr.includes('accounting')) level = 'Level B';
+                    else if (cardTypeStr.includes('factory')) level = 'Level F';
+                }
+                const levelMeta = (typeof ERP_EMPLOYEE_LEVELS !== 'undefined' && ERP_EMPLOYEE_LEVELS[level])
+                    ? ERP_EMPLOYEE_LEVELS[level]
+                    : null;
+                const defMod = (levelMeta && levelMeta.default_view) || 'dashboard';
+                return MODULE_PAGES[defMod] || 'index.html';
+            }
+
+            const form = document.getElementById('erpStandaloneLoginForm');
+            const idInput = document.getElementById('loginIdentifierInput');
+            const pwInput = document.getElementById('loginPasswordInput');
+            const errBox = document.getElementById('loginErrorBox');
+            const submitBtn = document.getElementById('loginSubmitBtn');
+
+            function showError(msg) {
+                errBox.textContent = msg;
+                errBox.classList.add('visible');
+            }
+
+            form.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                errBox.classList.remove('visible');
+
+                const rawId = String(idInput.value || '').trim();
+                const rawPw = String(pwInput.value ?? '');
+                if (!rawId || !rawPw) {
+                    showError('Please enter your Account and Password.');
+                    return;
+                }
+
+                submitBtn.disabled = true;
+                submitBtn.textContent = 'Signing in...';
+
+                try {
+                    const allContacts = await syncContactsFromSupabase();
+                    const empCards = allContacts.filter(
+                        c => c && (c.category === 'Employee' || String(c.card_id || '').toUpperCase().startsWith('EM'))
+                    );
+                    const lowerId = rawId.toLowerCase();
+
+                    const matchedCard = empCards.find(c => {
+                        const cEmail = String(c.email || '').trim().toLowerCase();
+                        const cLoginId = String(c.login_id || '').trim().toLowerCase();
+                        const cCardId = String(c.card_id || '').trim().toLowerCase();
+                        return (cEmail && cEmail === lowerId)
+                            || (cLoginId && cLoginId === lowerId)
+                            || (cCardId && cCardId === lowerId);
+                    });
+
+                    if (matchedCard) {
+                        const savedPw = String(matchedCard.login_password ?? matchedCard.password_plain ?? matchedCard.password ?? '');
+                        if (!savedPw) {
+                            showError(`Employee "${matchedCard.name}" does not have a password configured yet.`);
+                            submitBtn.disabled = false;
+                            submitBtn.textContent = 'Sign in';
+                            return;
+                        }
+                        const isMatch = (rawPw === savedPw) || (savedPw === '••••' && rawPw === '1234');
+                        if (!isMatch) {
+                            showError('Invalid password. Please check your credentials and try again.');
+                            submitBtn.disabled = false;
+                            submitBtn.textContent = 'Sign in';
+                            return;
+                        }
+
+                        sessionStorage.setItem(STORAGE_KEY_EMPLOYEE_AUTH, JSON.stringify({
+                            login_id: matchedCard.login_id || matchedCard.card_id,
+                            card_id: matchedCard.card_id || '',
+                            email: matchedCard.email || ''
+                        }));
+
+                        const nextUrl = params.get('next') || resolveDefaultPageForEmployee(matchedCard);
+                        window.location.replace(nextUrl);
+                        return;
+                    }
+
+                    // Fallback to preset accounts if no Employee Contact Cards with login_id exist yet
+                    const hasConfiguredEmployeeCards = empCards.some(c => String(c.login_id || '').trim());
+                    if (!hasConfiguredEmployeeCards && Array.isArray(ERP_EMPLOYEE_ACCOUNTS)) {
+                        const preset = ERP_EMPLOYEE_ACCOUNTS.find(acc =>
+                            acc.login_id.toLowerCase() === lowerId ||
+                            `${acc.login_id.toLowerCase()}@gsworld.com.au` === lowerId ||
+                            (lowerId === 'admin' && acc.role === 'Admin')
+                        );
+                        if (preset && (rawPw === (preset.password_plain || '1234') || rawPw === 'admin')) {
+                            sessionStorage.setItem(STORAGE_KEY_EMPLOYEE_AUTH, JSON.stringify({
+                                login_id: preset.login_id,
+                                card_id: preset.card_id || ''
+                            }));
+                            const nextUrl = params.get('next') || MODULE_PAGES[preset.default_view] || 'index.html';
+                            window.location.replace(nextUrl);
+                            return;
+                        }
+                    }
+
+                    showError('Account not found. Please enter your registered Account ID.');
+                } catch (err) {
+                    showError('Unable to sign in right now. Please try again.');
+                } finally {
+                    submitBtn.disabled = false;
+                    submitBtn.textContent = 'Sign in';
+                }
+            });
+        })();
+    </script>
+</body>
+</html>

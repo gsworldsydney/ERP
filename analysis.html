@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Analysis &amp; Statistics — GSWORLD TOTAL ERP SYSTEM</title>
+    <!-- Pretendard & JetBrains Mono Fonts -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&display=swap">
+    <script>(function(){try{var t=localStorage.getItem('gsworld_erp_theme_v2');document.documentElement.setAttribute('data-theme',t==='dark-glass'?'dark-glass':'light-glass');if(sessionStorage.getItem('gsworld_erp_nav_pill_prev_v1')){document.documentElement.classList.add('nav-pill-pending');}}catch(e){document.documentElement.setAttribute('data-theme','light-glass');}})();</script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Supabase JS CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <link rel="stylesheet" href="css/style.css?v=89">
+    <link rel="stylesheet" href="css/dark-glass-theme.css?v=109">
+</head>
+<body data-page="analysis">
+    <div class="erp-layout">
+        <!-- Sidebar Navigation -->
+        <aside class="sidebar">
+            <div class="brand">
+                <div class="brand-logo">GS</div>
+                <div class="brand-text">
+                    <h1>GSWORLD</h1>
+                    <span>TOTAL ERP SYSTEM</span>
+                </div>
+            </div>
+
+            <!-- User Profile Card -->
+            <div class="sidebar-user-card" id="sidebarUserCard">
+                <div class="sidebar-user-avatar" id="erpSidebarUserAvatar">GS</div>
+                <div class="sidebar-user-meta">
+                    <div class="sidebar-user-name" id="erpSidebarUserName">-</div>
+                    <div class="sidebar-user-level" id="activeRoleBadge">LEVEL A</div>
+                </div>
+                <button type="button" class="sidebar-logout-btn" id="btnErpStaffLogout" title="Logout" data-en-title="Logout" data-ko-title="로그아웃">
+                    <i data-lucide="log-out"></i>
+                    <span data-en="Logout" data-ko="로그아웃">Logout</span>
+                </button>
+            </div>
+
+            <nav class="nav-menu" id="sidebarNavMenu">
+                <div class="nav-section-title" data-en="ERP MODULES" data-ko="ERP 통합 모듈">ERP MODULES</div>
+                <a href="index.html" class="nav-item" data-module="dashboard" id="navItemDashboard">
+                    <i data-lucide="layout-dashboard"></i>
+                    <span data-en="Dashboard" data-ko="Dashboard (통합현황)">Dashboard</span>
+                    <span class="nav-badge badge-alert" id="navBadgeDashboard">0</span>
+                </a>
+                <a href="contacts.html" class="nav-item" data-module="contacts" id="navItemContacts">
+                    <i data-lucide="contact-2"></i>
+                    <span data-en="Contacts" data-ko="Contacts (거래처/직원)">Contacts</span>
+                    <span class="nav-badge" id="navTotalContacts">0</span>
+                </a>
+                <a href="orders.html" class="nav-item" data-module="orders" id="navItemOrders">
+                    <i data-lucide="shopping-cart"></i>
+                    <span data-en="Orders" data-ko="Orders">Orders</span>
+                    <span class="nav-badge" id="navBadgeOrders">0</span>
+                </a>
+                <div class="nav-submenu" id="navSubmenuOrders">
+                    <a href="orders.html?tab=new-order" class="nav-subitem" data-orders-tab="new-order" id="navSubNewOrder">
+                        <i data-lucide="file-plus-2"></i>
+                        <span data-en="New Order" data-ko="New Order">New Order</span>
+                    </a>
+                    <a href="orders.html?tab=order-list" class="nav-subitem" data-orders-tab="order-list" id="navSubSalesResister">
+                        <i data-lucide="list-ordered"></i>
+                        <span data-en="Sales Resister" data-ko="Sales Resister">Sales Resister</span>
+                        <span class="nav-badge" id="navBadgeSalesResister">0</span>
+                    </a>
+                    <a href="orders.html?tab=portal-orders" class="nav-subitem" data-orders-tab="portal-orders" id="navSubPortalOrders">
+                        <i data-lucide="globe"></i>
+                        <span data-en="Portal Orders" data-ko="Portal Orders">Portal Orders</span>
+                        <span class="nav-badge" id="navBadgePortalOrders">0</span>
+                    </a>
+                </div>
+                <a href="workstatus.html" class="nav-item" data-module="workstatus" id="navItemWorkstatus">
+                    <i data-lucide="clipboard-list"></i>
+                    <span data-en="Job Status" data-ko="Job Status">Job Status</span>
+                    <span class="nav-badge" id="navBadgeJobs">0</span>
+                </a>
+                <div class="nav-submenu" id="navSubmenuWorkstatus">
+                    <a href="workstatus.html?tab=board" class="nav-subitem" data-ws-tab="board" id="navSubWsBoard">
+                        <i data-lucide="layout-grid"></i>
+                        <span data-en="Work Board" data-ko="Work Board">Work Board</span>
+                        <span class="nav-badge" id="navBadgeWsBoard">0</span>
+                    </a>
+                    <a href="workstatus.html?tab=Fabric" class="nav-subitem" data-ws-tab="Fabric" id="navSubWsFabric">
+                        <i data-lucide="scissors"></i>
+                        <span data-en="1. Fabric" data-ko="1. Fabric">1. Fabric</span>
+                        <span class="nav-badge" id="navBadgeWsFabric">0</span>
+                    </a>
+                    <a href="workstatus.html?tab=Cutting" class="nav-subitem" data-ws-tab="Cutting" id="navSubWsCutting">
+                        <i data-lucide="ruler"></i>
+                        <span data-en="2. Cutting" data-ko="2. Cutting">2. Cutting</span>
+                        <span class="nav-badge" id="navBadgeWsCutting">0</span>
+                    </a>
+                    <a href="workstatus.html?tab=Coating" class="nav-subitem" data-ws-tab="Coating" id="navSubWsCoating">
+                        <i data-lucide="paint-bucket"></i>
+                        <span data-en="3. Coating" data-ko="3. Coating">3. Coating</span>
+                        <span class="nav-badge" id="navBadgeWsCoating">0</span>
+                    </a>
+                    <a href="workstatus.html?tab=Assemble" class="nav-subitem" data-ws-tab="Assemble" id="navSubWsAssemble">
+                        <i data-lucide="wrench"></i>
+                        <span data-en="4. Assemble" data-ko="4. Assemble">4. Assemble</span>
+                        <span class="nav-badge" id="navBadgeWsAssemble">0</span>
+                    </a>
+                    <a href="workstatus.html?tab=Packing" class="nav-subitem" data-ws-tab="Packing" id="navSubWsPacking">
+                        <i data-lucide="package-check"></i>
+                        <span data-en="5. Packing" data-ko="5. Packing">5. Packing</span>
+                        <span class="nav-badge" id="navBadgeWsPacking">0</span>
+                    </a>
+                    <a href="workstatus.html?tab=Dispatch" class="nav-subitem" data-ws-tab="Dispatch" id="navSubWsDispatch">
+                        <i data-lucide="truck"></i>
+                        <span data-en="6. Dispatch" data-ko="6. Dispatch">6. Dispatch</span>
+                        <span class="nav-badge" id="navBadgeWsDispatch">0</span>
+                    </a>
+                </div>
+                <a href="accounting.html" class="nav-item" data-module="accounting" id="navItemAccounting">
+                    <i data-lucide="receipt"></i>
+                    <span data-en="Accounting &amp; Sales" data-ko="Accounting (결제/매출)">Accounting &amp; Sales</span>
+                </a>
+                <a href="settings.html" class="nav-item" data-module="settings" id="navItemSettings">
+                    <i data-lucide="sliders"></i>
+                    <span data-en="Settings" data-ko="Settings (환경설정)">Settings</span>
+                </a>
+
+                <div class="nav-section-title" id="navSectionInventory" style="margin-top: 16px;" data-en="INVENTORY &amp; BOM" data-ko="재고 및 BOM 관리">INVENTORY &amp; BOM</div>
+                <a href="inventory.html" class="nav-item" data-module="inventory" id="navItemInventory">
+                    <i data-lucide="package"></i>
+                    <span data-en="Inventory / BOM" data-ko="Inventory / BOM">Inventory / BOM</span>
+                    <span class="nav-badge" id="navBadgeInventory">0</span>
+                </a>
+                <div class="nav-submenu" id="navSubmenuInventory">
+                    <a href="inventory.html?tab=profiles" class="nav-subitem" data-inv-tab="profiles" id="navSubInvProfiles">
+                        <i data-lucide="layers"></i>
+                        <span data-en="Profile DB" data-ko="Profile DB (프로파일)">Profile DB</span>
+                        <span class="nav-badge" id="navBadgeInvProfiles">0</span>
+                    </a>
+                    <a href="inventory.html?tab=parts" class="nav-subitem" data-inv-tab="parts" id="navSubInvParts">
+                        <i data-lucide="wrench"></i>
+                        <span data-en="Part DB" data-ko="Part DB (파트/부품)">Part DB</span>
+                        <span class="nav-badge" id="navBadgeInvParts">0</span>
+                    </a>
+                    <a href="inventory.html?tab=3d-map" class="nav-subitem" data-inv-tab="3d-map" id="navSubInv3dMap">
+                        <i data-lucide="box"></i>
+                        <span data-en="3D MAP" data-ko="3D MAP">3D MAP</span>
+                    </a>
+                </div>
+                <a href="analysis.html" class="nav-item active" data-module="analysis" id="navItemAnalysis">
+                    <i data-lucide="bar-chart-3"></i>
+                    <span data-en="Analysis" data-ko="Analysis (통계/분석)">Analysis</span>
+                </a>
+
+                <div class="nav-section-title" style="margin-top: 16px;" data-en="EXTERNAL PORTAL" data-ko="외부 고객 포탈">EXTERNAL PORTAL</div>
+                <a href="portal.html" class="nav-item portal-nav-link" id="navPortalLink">
+                    <i data-lucide="globe"></i>
+                    <span data-en="Customer Online Portal" data-ko="고객 온라인 주문 포탈">Customer Online Portal</span>
+                    <i data-lucide="external-link" style="margin-left:auto; width:14px; height:14px;"></i>
+                </a>
+            </nav>
+
+            <div class="sidebar-footer">
+                <div class="db-status" id="dbStatusBadge">
+                    <span class="status-dot local"></span>
+                    <div class="status-info">
+                        <strong id="dbModeText">Connecting...</strong>
+                        <small id="dbSubText">Click to configure DB</small>
+                    </div>
+                </div>
+                <button class="btn-icon-only" id="btnOpenDbConfig" title="Supabase DB Configuration" data-en-title="Supabase DB Configuration" data-ko-title="Supabase DB 연결 설정">
+                    <i data-lucide="settings"></i>
+                </button>
+            </div>
+        </aside>
+
+        <!-- Main Content -->
+        <main class="main-content">
+            <!-- VIEW: ANALYSIS & ORDER STATISTICS (#view-analysis) -->
+            <section id="view-analysis" class="erp-view">
+                <!-- Rendered by js/analysis.js -->
+            </section>
+        </main>
+    </div>
+
+    <!-- Modal: Supabase Settings -->
+    <div class="modal-backdrop hidden" id="dbConfigModal">
+        <div class="modal">
+            <div class="modal-header">
+                <h3 data-en="Supabase Database Connection Settings" data-ko="Supabase 데이터베이스 연결 설정">Supabase Database Connection Settings</h3>
+                <button class="btn-close" id="btnCloseDbModal"><i data-lucide="x"></i></button>
+            </div>
+            <form id="dbConfigForm" class="modal-body">
+                <p class="modal-hint" data-en="GSWORLD ERP (lrpmdelrvebjzuqaskni) is configured by default. Run supabase_schema.sql in the Supabase SQL Editor to enable live cloud sync." data-ko="현재 GSWORLD ERP (lrpmdelrvebjzuqaskni) 프로젝트가 기본 연결되어 있습니다. Supabase SQL Editor에서 supabase_schema.sql을 실행하면 클라우드 DB에 저장됩니다.">
+                    GSWORLD ERP (lrpmdelrvebjzuqaskni) is configured by default. Run supabase_schema.sql in the Supabase SQL Editor to enable live cloud sync.
+                </p>
+                <div class="form-group">
+                    <label for="supabaseUrl">Supabase Project URL</label>
+                    <input type="url" id="supabaseUrl" placeholder="https://lrpmdelrvebjzuqaskni.supabase.co">
+                </div>
+                <div class="form-group">
+                    <label for="supabaseKey">Supabase Publishable / Anon Key</label>
+                    <input type="text" id="supabaseKey" placeholder="sb_publishable_...">
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" id="btnDisconnectDb" data-en="Switch to Local Mode" data-ko="로컬 모드로 전환">Switch to Local Mode</button>
+                    <button type="submit" class="btn btn-primary" data-en="Connect &amp; Save" data-ko="연결 및 저장">Connect &amp; Save</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Core Scripts & Analysis Module -->
+    <script src="js/config.js?v=95"></script>
+    <script src="js/i18n.js?v=89"></script>
+    <script src="js/state.js?v=104"></script>
+    <script src="js/analysis.js?v=95"></script>
+    <script src="js/app.js?v=109"></script>
+    <script src="js/theme-motion.js?v=109"></script>
+</body>
+</html>

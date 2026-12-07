@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>1. Contacts — GSWORLD TOTAL ERP SYSTEM</title>
+    <!-- Pretendard & JetBrains Mono Fonts -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&display=swap">
+    <script>(function(){try{var t=localStorage.getItem('gsworld_erp_theme_v2');document.documentElement.setAttribute('data-theme',t==='dark-glass'?'dark-glass':'light-glass');if(sessionStorage.getItem('gsworld_erp_nav_pill_prev_v1')){document.documentElement.classList.add('nav-pill-pending');}}catch(e){document.documentElement.setAttribute('data-theme','light-glass');}})();</script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Supabase JS CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <link rel="stylesheet" href="css/style.css?v=89">
+    <link rel="stylesheet" href="css/dark-glass-theme.css?v=109">
+</head>
+<body data-page="contacts">
+    <div class="erp-layout">
+        <!-- Sidebar Navigation -->
+        <aside class="sidebar">
+            <div class="brand">
+                <div class="brand-logo">GS</div>
+                <div class="brand-text">
+                    <h1>GSWORLD</h1>
+                    <span>TOTAL ERP SYSTEM</span>
+                </div>
+            </div>
+
+            <!-- User Profile Card -->
+            <div class="sidebar-user-card" id="sidebarUserCard">
+                <div class="sidebar-user-avatar" id="erpSidebarUserAvatar">GS</div>
+                <div class="sidebar-user-meta">
+                    <div class="sidebar-user-name" id="erpSidebarUserName">-</div>
+                    <div class="sidebar-user-level" id="activeRoleBadge">LEVEL A</div>
+                </div>
+                <button type="button" class="sidebar-logout-btn" id="btnErpStaffLogout" title="Logout" data-en-title="Logout" data-ko-title="로그아웃">
+                    <i data-lucide="log-out"></i>
+                    <span data-en="Logout" data-ko="로그아웃">Logout</span>
+                </button>
+            </div>
+
+            <nav class="nav-menu" id="sidebarNavMenu">
+                <div class="nav-section-title" data-en="ERP MODULES" data-ko="ERP 통합 모듈">ERP MODULES</div>
+                <a href="index.html" class="nav-item" data-module="dashboard" id="navItemDashboard">
+                    <i data-lucide="layout-dashboard"></i>
+                    <span data-en="Dashboard" data-ko="Dashboard (통합현황)">Dashboard</span>
+                    <span class="nav-badge badge-alert" id="navBadgeDashboard">0</span>
+                </a>
+                <a href="contacts.html" class="nav-item active" data-module="contacts" id="navItemContacts">
+                    <i data-lucide="contact-2"></i>
+                    <span data-en="Contacts" data-ko="Contacts (거래처/직원)">Contacts</span>
+                    <span class="nav-badge" id="navTotalContacts">0</span>
+                </a>
+                <a href="orders.html" class="nav-item" data-module="orders" id="navItemOrders">
+                    <i data-lucide="shopping-cart"></i>
+                    <span data-en="Orders" data-ko="Orders">Orders</span>
+                    <span class="nav-badge" id="navBadgeOrders">0</span>
+                </a>
+                <div class="nav-submenu" id="navSubmenuOrders">
+                    <a href="orders.html?tab=new-order" class="nav-subitem" data-orders-tab="new-order" id="navSubNewOrder">
+                        <i data-lucide="file-plus-2"></i>
+                        <span data-en="New Order" data-ko="New Order">New Order</span>
+                    </a>
+                    <a href="orders.html?tab=order-list" class="nav-subitem" data-orders-tab="order-list" id="navSubSalesResister">
+                        <i data-lucide="list-ordered"></i>
+                        <span data-en="Sales Resister" data-ko="Sales Resister">Sales Resister</span>
+                        <span class="nav-badge" id="navBadgeSalesResister">0</span>
+                    </a>
+                    <a href="orders.html?tab=portal-orders" class="nav-subitem" data-orders-tab="portal-orders" id="navSubPortalOrders">
+                        <i data-lucide="globe"></i>
+                        <span data-en="Portal Orders" data-ko="Portal Orders">Portal Orders</span>
+                        <span class="nav-badge" id="navBadgePortalOrders">0</span>
+                    </a>
+                </div>
+                <a href="workstatus.html" class="nav-item" data-module="workstatus" id="navItemWorkstatus">
+                    <i data-lucide="clipboard-list"></i>
+                    <span data-en="Job Status" data-ko="Job Status">Job Status</span>
+                    <span class="nav-badge" id="navBadgeJobs">0</span>
+                </a>
+                <div class="nav-submenu" id="navSubmenuWorkstatus">
+                    <a href="workstatus.html?tab=board" class="nav-subitem" data-ws-tab="board" id="navSubWsBoard">
+                        <i data-lucide="layout-grid"></i>
+                        <span data-en="Work Board" data-ko="Work Board">Work Board</span>
+                        <span class="nav-badge" id="navBadgeWsBoard">0</span>
+                    </a>
+                    <a href="workstatus.html?tab=Fabric" class="nav-subitem" data-ws-tab="Fabric" id="navSubWsFabric">
+                        <i data-lucide="scissors"></i>
+                        <span data-en="1. Fabric" data-ko="1. Fabric">1. Fabric</span>
+                        <span class="nav-badge" id="navBadgeWsFabric">0</span>
+                    </a>
+                    <a href="workstatus.html?tab=Cutting" class="nav-subitem" data-ws-tab="Cutting" id="navSubWsCutting">
+                        <i data-lucide="ruler"></i>
+                        <span data-en="2. Cutting" data-ko="2. Cutting">2. Cutting</span>
+                        <span class="nav-badge" id="navBadgeWsCutting">0</span>
+                    </a>
+                    <a href="workstatus.html?tab=Coating" class="nav-subitem" data-ws-tab="Coating" id="navSubWsCoating">
+                        <i data-lucide="paint-bucket"></i>
+                        <span data-en="3. Coating" data-ko="3. Coating">3. Coating</span>
+                        <span class="nav-badge" id="navBadgeWsCoating">0</span>
+                    </a>
+                    <a href="workstatus.html?tab=Assemble" class="nav-subitem" data-ws-tab="Assemble" id="navSubWsAssemble">
+                        <i data-lucide="wrench"></i>
+                        <span data-en="4. Assemble" data-ko="4. Assemble">4. Assemble</span>
+                        <span class="nav-badge" id="navBadgeWsAssemble">0</span>
+                    </a>
+                    <a href="workstatus.html?tab=Packing" class="nav-subitem" data-ws-tab="Packing" id="navSubWsPacking">
+                        <i data-lucide="package-check"></i>
+                        <span data-en="5. Packing" data-ko="5. Packing">5. Packing</span>
+                        <span class="nav-badge" id="navBadgeWsPacking">0</span>
+                    </a>
+                    <a href="workstatus.html?tab=Dispatch" class="nav-subitem" data-ws-tab="Dispatch" id="navSubWsDispatch">
+                        <i data-lucide="truck"></i>
+                        <span data-en="6. Dispatch" data-ko="6. Dispatch">6. Dispatch</span>
+                        <span class="nav-badge" id="navBadgeWsDispatch">0</span>
+                    </a>
+                </div>
+                <a href="accounting.html" class="nav-item" data-module="accounting" id="navItemAccounting">
+                    <i data-lucide="receipt"></i>
+                    <span data-en="Accounting &amp; Sales" data-ko="Accounting (결제/매출)">Accounting &amp; Sales</span>
+                </a>
+                <a href="settings.html" class="nav-item" data-module="settings" id="navItemSettings">
+                    <i data-lucide="sliders"></i>
+                    <span data-en="Settings" data-ko="Settings (환경설정)">Settings</span>
+                </a>
+
+                <div class="nav-section-title" id="navSectionInventory" style="margin-top: 16px;" data-en="INVENTORY &amp; BOM" data-ko="재고 및 BOM 관리">INVENTORY &amp; BOM</div>
+                <a href="inventory.html" class="nav-item" data-module="inventory" id="navItemInventory">
+                    <i data-lucide="package"></i>
+                    <span data-en="Inventory / BOM" data-ko="Inventory / BOM">Inventory / BOM</span>
+                    <span class="nav-badge" id="navBadgeInventory">0</span>
+                </a>
+                <div class="nav-submenu" id="navSubmenuInventory">
+                    <a href="inventory.html?tab=profiles" class="nav-subitem" data-inv-tab="profiles" id="navSubInvProfiles">
+                        <i data-lucide="layers"></i>
+                        <span data-en="Profile DB" data-ko="Profile DB (프로파일)">Profile DB</span>
+                        <span class="nav-badge" id="navBadgeInvProfiles">0</span>
+                    </a>
+                    <a href="inventory.html?tab=parts" class="nav-subitem" data-inv-tab="parts" id="navSubInvParts">
+                        <i data-lucide="wrench"></i>
+                        <span data-en="Part DB" data-ko="Part DB (파트/부품)">Part DB</span>
+                        <span class="nav-badge" id="navBadgeInvParts">0</span>
+                    </a>
+                    <a href="inventory.html?tab=3d-map" class="nav-subitem" data-inv-tab="3d-map" id="navSubInv3dMap">
+                        <i data-lucide="box"></i>
+                        <span data-en="3D MAP" data-ko="3D MAP">3D MAP</span>
+                    </a>
+                </div>
+                <a href="analysis.html" class="nav-item" data-module="analysis" id="navItemAnalysis">
+                    <i data-lucide="bar-chart-3"></i>
+                    <span data-en="Analysis" data-ko="Analysis (통계/분석)">Analysis</span>
+                </a>
+
+                <div class="nav-section-title" style="margin-top: 16px;" data-en="EXTERNAL PORTAL" data-ko="외부 고객 포탈">EXTERNAL PORTAL</div>
+                <a href="portal.html" class="nav-item portal-nav-link" id="navPortalLink">
+                    <i data-lucide="globe"></i>
+                    <span data-en="Customer Online Portal" data-ko="고객 온라인 주문 포탈">Customer Online Portal</span>
+                    <i data-lucide="external-link" style="margin-left:auto; width:14px; height:14px;"></i>
+                </a>
+            </nav>
+
+            <div class="sidebar-footer">
+                <div class="db-status" id="dbStatusBadge">
+                    <span class="status-dot local"></span>
+                    <div class="status-info">
+                        <strong id="dbModeText">Connecting...</strong>
+                        <small id="dbSubText">Click to configure DB</small>
+                    </div>
+                </div>
+                <button class="btn-icon-only" id="btnOpenDbConfig" title="Supabase DB Configuration" data-en-title="Supabase DB Configuration" data-ko-title="Supabase DB 연결 설정">
+                    <i data-lucide="settings"></i>
+                </button>
+            </div>
+        </aside>
+
+        <!-- Main Content -->
+        <main class="main-content">
+            <!-- VIEW 1: CONTACTS (#view-contacts) -->
+            <section id="view-contacts" class="erp-view">
+                <header class="top-header">
+                    <div class="header-left">
+                        <h2 data-en="Contacts Management" data-ko="Contacts Management (통합 거래처·직원 카드 관리)">Contacts Management</h2>
+                        <p data-en="Integrated Card Management for Customer (Wholesale/Contractor/Retailer) · Supplier · Employee · Others &amp; Auto Product Discounts (%)" data-ko="Customer (Wholesale/Contractor/Retailer) · Supplier · Employee · Others 통합 카드 및 제품별 자동 할인율(%) 관리">Integrated Card Management for Customer (Wholesale/Contractor/Retailer) · Supplier · Employee · Others &amp; Auto Product Discounts (%)</p>
+                    </div>
+                    <div class="header-actions">
+                        <button class="btn btn-secondary" id="btnSeedSampleData" title="Load Demo Sample Contacts" data-en-title="Load Demo Sample Contacts" data-ko-title="샘플 데이터 적재">
+                            <i data-lucide="database"></i>
+                            <span data-en="Load Sample Data" data-ko="샘플 데이터 적재">Load Sample Data</span>
+                        </button>
+                        <button class="btn btn-secondary" id="btnExportCsv">
+                            <i data-lucide="download"></i>
+                            <span data-en="Export CSV" data-ko="CSV 내보내기">Export CSV</span>
+                        </button>
+                        <button class="btn btn-primary" id="btnAddContact">
+                            <i data-lucide="plus"></i>
+                            <span data-en="+ New Contact Card" data-ko="+ 새 연락처 카드">+ New Contact Card</span>
+                        </button>
+                    </div>
+                </header>
+
+                <!-- Summary Cards (5 Categories) -->
+                <section class="category-cards">
+                    <div class="cat-card active" data-category="ALL">
+                        <div class="cat-card-top">
+                            <span class="cat-label" data-en="All Contacts" data-ko="전체 연락처">All Contacts</span>
+                            <div class="cat-icon all"><i data-lucide="layers"></i></div>
+                        </div>
+                        <div class="cat-count" id="countAll">0</div>
+                        <div class="cat-desc" data-en="Total Registered Contacts" data-ko="전체 등록된 연락처">Total Registered Contacts</div>
+                    </div>
+
+                    <div class="cat-card" data-category="Customer">
+                        <div class="cat-card-top">
+                            <span class="cat-label">Customer</span>
+                            <div class="cat-icon customer"><i data-lucide="shopping-bag"></i></div>
+                        </div>
+                        <div class="cat-count" id="countCustomer">0</div>
+                        <div class="cat-desc">Wholesale · Contractor · Retailer</div>
+                    </div>
+
+                    <div class="cat-card" data-category="Supplier">
+                        <div class="cat-card-top">
+                            <span class="cat-label">Supplier</span>
+                            <div class="cat-icon supplier"><i data-lucide="truck"></i></div>
+                        </div>
+                        <div class="cat-count" id="countSupplier">0</div>
+                        <div class="cat-desc">Hardware · Motor · Powder Coat · Office</div>
+                    </div>
+
+                    <div class="cat-card" data-category="Employee">
+                        <div class="cat-card-top">
+                            <span class="cat-label">Employee</span>
+                            <div class="cat-icon employee"><i data-lucide="hard-hat"></i></div>
+                        </div>
+                        <div class="cat-count" id="countEmployee">0</div>
+                        <div class="cat-desc">Admin · Sales · Accounting · Factory</div>
+                    </div>
+
+                    <div class="cat-card" data-category="Others">
+                        <div class="cat-card-top">
+                            <span class="cat-label">Others</span>
+                            <div class="cat-icon others"><i data-lucide="briefcase"></i></div>
+                        </div>
+                        <div class="cat-count" id="countOthers">0</div>
+                        <div class="cat-desc" data-en="One-time Vendors · Maintenance · Misc" data-ko="1회성 거래업체 · 유지보수 · 기타">One-time Vendors · Maintenance · Misc</div>
+                    </div>
+                </section>
+
+                <!-- Filter & Search Bar -->
+                <section class="toolbar">
+                    <div class="search-box">
+                        <i data-lucide="search"></i>
+                        <input type="text" id="searchInput" placeholder="Search by Name, Contact Person, Contact Number, E-Mail, Suburb..." data-en-placeholder="Search by Name, Contact Person, Contact Number, E-Mail, Suburb..." data-ko-placeholder="업체명, 담당자명, 연락처, 이메일, 주소(Suburb) 검색...">
+                    </div>
+
+                    <div class="filter-group">
+                        <select id="cardTypeFilter" class="form-select hidden">
+                            <option value="ALL" data-en="All Card Types" data-ko="모든 카드 분류 (All Types)">All Card Types</option>
+                        </select>
+
+                        <select id="stateFilter" class="form-select">
+                            <option value="ALL" data-en="All States" data-ko="모든 주 (All States)">All States</option>
+                            <option value="NSW">NSW</option>
+                            <option value="VIC">VIC</option>
+                            <option value="QLD">QLD</option>
+                            <option value="WA">WA</option>
+                            <option value="SA">SA</option>
+                            <option value="ACT">ACT</option>
+                            <option value="TAS">TAS</option>
+                            <option value="NT">NT</option>
+                        </select>
+
+                        <select id="statusFilter" class="form-select">
+                            <option value="ALL" data-en="All Status" data-ko="모든 상태 (All Status)">All Status</option>
+                            <option value="Active">Active</option>
+                            <option value="Inactive">Inactive</option>
+                        </select>
+                    </div>
+                </section>
+
+                <!-- Contacts Table -->
+                <section class="table-container">
+                    <table class="erp-table">
+                        <thead>
+                            <tr>
+                                <th data-en="Category" data-ko="구분">Category</th>
+                                <th data-en="Name" data-ko="업체명 / 성명">Name</th>
+                                <th data-en="Address" data-ko="주소">Address</th>
+                                <th data-en="Contact Person" data-ko="담당자">Contact Person</th>
+                                <th data-en="Contact Number" data-ko="연락처">Contact Number</th>
+                                <th data-en="E-Mail" data-ko="이메일">E-Mail</th>
+                                <th class="text-right" data-en="A/R Balance" data-ko="미수금 잔액">A/R Balance</th>
+                                <th class="text-center" data-en="Credit Term" data-ko="결제 기한">Credit Term</th>
+                                <th class="text-right" data-en="Credit Limit" data-ko="여신 한도">Credit Limit</th>
+                                <th class="text-right" data-en="Action" data-ko="관리">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="contactsTableBody">
+                            <!-- Rendered by js/contacts.js -->
+                        </tbody>
+                    </table>
+                    <div id="emptyState" class="empty-state hidden">
+                        <i data-lucide="inbox"></i>
+                        <p data-en="No Contact Cards registered yet. Click '+ New Contact Card' to add one." data-ko="등록된 연락처(Contact Card)가 없습니다. '+ 새 연락처 카드'를 눌러 추가하세요.">No Contact Cards registered yet. Click '+ New Contact Card' to add one.</p>
+                    </div>
+                </section>
+            </section>
+        </main>
+    </div>
+
+    <!-- Modal: PERSONAL FORM / DETAIL FORM / LOG FORM (2-Column ERP Form) -->
+    <div class="modal-backdrop hidden" id="contactModal">
+        <div class="modal modal-xl">
+            <div class="modal-header">
+                <div class="modal-title-wrap">
+                    <h3 id="modalTitle">CONTACT CARD FORM</h3>
+                    <span class="card-id-pill" id="modalCardIdBadge">NEW</span>
+                </div>
+                <button class="btn-close" id="btnCloseModal"><i data-lucide="x"></i></button>
+            </div>
+
+            <form id="contactForm" class="modal-body-grid">
+                <input type="hidden" id="contactId">
+
+                <!-- LEFT COLUMN: PERSONAL FORM + ADDRESS + ACCOUNTING -->
+                <div class="form-panel">
+                    <div class="panel-header">PERSONAL FORM</div>
+
+                    <div class="field-row">
+                        <label for="cardId">Card ID <span class="req">*</span></label>
+                        <div class="input-with-btn">
+                            <input type="text" id="cardId" required placeholder="e.g. CF1900296" data-en-placeholder="e.g. CF1900296" data-ko-placeholder="예: CF1900296">
+                            <button type="button" class="btn-mini" id="btnGenCardId" title="Auto Generate Card ID">Auto ID</button>
+                        </div>
+                    </div>
+
+                    <div class="field-row">
+                        <label for="category">Category <span class="req">*</span></label>
+                        <select id="category" required>
+                            <option value="Customer" data-en="Customer (Wholesale/Contractor/Retail)" data-ko="Customer (고객사/구매자)">Customer (Wholesale/Contractor/Retail)</option>
+                            <option value="Supplier" data-en="Supplier (Parts/Material Vendor)" data-ko="Supplier (파트/자재 공급업체)">Supplier (Parts/Material Vendor)</option>
+                            <option value="Employee" data-en="Employee (Internal Staff)" data-ko="Employee (회사 내부 직원)">Employee (Internal Staff)</option>
+                            <option value="Others" data-en="Others (One-time Vendor/Misc)" data-ko="Others (기타 1회성 거래업체)">Others (One-time Vendor/Misc)</option>
+                        </select>
+                    </div>
+
+                    <div class="field-row">
+                        <label for="cardType">Card Type <span class="req">*</span></label>
+                        <select id="cardType" required>
+                            <!-- Populated dynamically -->
+                        </select>
+                    </div>
+
+                    <div class="field-row">
+                        <label for="name">Name <span class="req">*</span></label>
+                        <input type="text" id="name" required placeholder="Company or Person Name" data-en-placeholder="Company or Person Name" data-ko-placeholder="업체명 또는 직원 성명">
+                    </div>
+
+                    <div class="field-row">
+                        <label for="phone">Phone</label>
+                        <input type="text" id="phone" placeholder="e.g. 0418 436 963" data-en-placeholder="e.g. 0418 436 963" data-ko-placeholder="예: 0418 436 963">
+                    </div>
+
+                    <div class="field-row">
+                        <label for="fax">Fax</label>
+                        <input type="text" id="fax" placeholder="Fax Number" data-en-placeholder="Fax Number" data-ko-placeholder="팩스 번호">
+                    </div>
+
+                    <div class="field-row">
+                        <label for="loginId">ID</label>
+                        <div class="id-admin-group" style="display:flex;align-items:center;gap:6px;">
+                            <input type="text" id="loginId" placeholder="Portal Login ID (e.g. JUN)" data-en-placeholder="Portal Login ID (e.g. JUN)" data-ko-placeholder="포탈 시스템 로그인 ID (예: JUN)" style="flex:1;">
+                            <select id="employeeLevel" class="form-select" style="width:auto;min-width:178px;font-weight:700;color:#1d4ed8;border-color:#93c5fd;background:#eff6ff;padding:6px 8px;font-size:12px;" title="Employee Permission Level (Level A ~ Level F)">
+                                <option value="Level A" data-en="Level A (Full System Access)" data-ko="Level A (최고 권한 - 전체 접근)">Level A (Full System Access)</option>
+                                <option value="Level B" data-en="Level B (Accounting Access)" data-ko="Level B (회계 정보 열람 등급)">Level B (Accounting Access)</option>
+                                <option value="Level C" data-en="Level C (Order &amp; Work Direction)" data-ko="Level C (오더·작업지시서 생성)">Level C (Order &amp; Work Direction)</option>
+                                <option value="Level D" data-en="Level D (Custom Role - TBD)" data-ko="Level D (추후 기능·제한 설정)">Level D (Custom Role - TBD)</option>
+                                <option value="Level E" data-en="Level E (Custom Role - TBD)" data-ko="Level E (추후 기능·제한 설정)">Level E (Custom Role - TBD)</option>
+                                <option value="Level F" data-en="Level F (Work Direction Only)" data-ko="Level F (작업지시서 확인 전용)">Level F (Work Direction Only)</option>
+                            </select>
+                            <input type="checkbox" id="isAdmin" style="display:none;">
+                        </div>
+                    </div>
+
+                    <div class="field-row">
+                        <label for="loginPassword">Password</label>
+                        <div class="input-with-btn">
+                            <input type="password" id="loginPassword" placeholder="Portal Login Password" data-en-placeholder="Portal Login Password" data-ko-placeholder="포탈 시스템 로그인 비밀번호">
+                            <button type="button" class="btn-mini" id="btnTogglePassword">Show Password</button>
+                        </div>
+                    </div>
+
+                    <div class="field-row align-top">
+                        <label>Discount (%)</label>
+                        <div class="discount-panel-always">
+                            <div class="discount-items-grid" id="discountItemsGrid">
+                                <div class="disc-item" data-item-box="FAA">
+                                    <span class="disc-title">FAA</span>
+                                    <div class="disc-input-wrap">
+                                        <input type="number" step="0.1" min="0" max="100" class="disc-val-input" data-product="FAA" value="0">
+                                        <span>%</span>
+                                    </div>
+                                </div>
+                                <div class="disc-item" data-item-box="WA">
+                                    <span class="disc-title">WA</span>
+                                    <div class="disc-input-wrap">
+                                        <input type="number" step="0.1" min="0" max="100" class="disc-val-input" data-product="WA" value="0">
+                                        <span>%</span>
+                                    </div>
+                                </div>
+                                <div class="disc-item" data-item-box="OZTECH">
+                                    <span class="disc-title">OZTECH</span>
+                                    <div class="disc-input-wrap">
+                                        <input type="number" step="0.1" min="0" max="100" class="disc-val-input" data-product="OZTECH" value="0">
+                                        <span>%</span>
+                                    </div>
+                                </div>
+                                <div class="disc-item" data-item-box="Genius">
+                                    <span class="disc-title">Genius</span>
+                                    <div class="disc-input-wrap">
+                                        <input type="number" step="0.1" min="0" max="100" class="disc-val-input" data-product="Genius" value="0">
+                                        <span>%</span>
+                                    </div>
+                                </div>
+                                <div class="disc-item" data-item-box="TruScreen">
+                                    <span class="disc-title">TruScreen</span>
+                                    <div class="disc-input-wrap">
+                                        <input type="number" step="0.1" min="0" max="100" class="disc-val-input" data-product="TruScreen" value="0">
+                                        <span>%</span>
+                                    </div>
+                                </div>
+                                <div class="disc-item" data-item-box="Louvre">
+                                    <span class="disc-title">Louvre</span>
+                                    <div class="disc-input-wrap">
+                                        <input type="number" step="0.1" min="0" max="100" class="disc-val-input" data-product="Louvre" value="0">
+                                        <span>%</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <hr class="section-divider">
+
+                    <!-- ADDRESS SECTION -->
+                    <div class="field-row">
+                        <label for="addressType">Address Type</label>
+                        <select id="addressType">
+                            <option value="Office">Office</option>
+                            <option value="Delivery">Delivery</option>
+                            <option value="Site">Site</option>
+                            <option value="Home">Home</option>
+                            <option value="Postal">Postal</option>
+                        </select>
+                    </div>
+
+                    <div class="field-row">
+                        <label for="street">Street</label>
+                        <input type="text" id="street" placeholder="e.g. 104 Terrigal Esplanade" data-en-placeholder="e.g. 104 Terrigal Esplanade" data-ko-placeholder="예: 104 Terrigal Esplanade">
+                    </div>
+
+                    <div class="field-row">
+                        <label for="searchSuburb">Search Suburb</label>
+                        <input type="text" id="searchSuburb" list="auSuburbList" placeholder="Type Suburb to auto-fill Suburb / State / Post Code" data-en-placeholder="Type Suburb to auto-fill Suburb / State / Post Code" data-ko-placeholder="Suburb 입력 시 Suburb/State/Post Code 자동완성">
+                        <datalist id="auSuburbList">
+                            <option value="TERRIGAL | NSW | 2260">
+                            <option value="SILVERWATER | NSW | 2128">
+                            <option value="LIDCOMBE | NSW | 2141">
+                            <option value="STRATHFIELD | NSW | 2135">
+                            <option value="PARRAMATTA | NSW | 2150">
+                            <option value="SMITHFIELD | NSW | 2164">
+                            <option value="WETHERILL PARK | NSW | 2164">
+                            <option value="EASTERN CREEK | NSW | 2766">
+                            <option value="CASTLE HILL | NSW | 2154">
+                            <option value="BLACKTOWN | NSW | 2148">
+                            <option value="GOSFORD | NSW | 2250">
+                            <option value="SYDNEY | NSW | 2000">
+                        </datalist>
+                    </div>
+
+                    <div class="field-row">
+                        <label for="suburb">Suburb</label>
+                        <input type="text" id="suburb" placeholder="e.g. TERRIGAL">
+                    </div>
+
+                    <div class="field-row">
+                        <label for="state">State</label>
+                        <input type="text" id="state" value="NSW" placeholder="NSW">
+                    </div>
+
+                    <div class="field-row">
+                        <label for="postcode">Post Code</label>
+                        <input type="text" id="postcode" placeholder="e.g. 2260">
+                    </div>
+
+                    <div class="field-row">
+                        <label for="remark">Remark</label>
+                        <textarea id="remark" rows="3" placeholder="Delivery notes or account remarks" data-en-placeholder="Delivery notes or account remarks" data-ko-placeholder="주소/배송 메모 또는 거래처 비고"></textarea>
+                    </div>
+
+                    <hr class="section-divider">
+
+                    <!-- ACCOUNTING / CREDIT SECTION -->
+                    <div class="field-row">
+                        <label for="arBalance">A/R Balance</label>
+                        <input type="number" step="0.0001" id="arBalance" value="0.0000">
+                    </div>
+
+                    <div class="field-row">
+                        <label for="creditTerm">Credit Term</label>
+                        <input type="number" step="1" id="creditTerm" value="0" placeholder="Days (e.g. 0, 7, 14, 30)" data-en-placeholder="Days (e.g. 0, 7, 14, 30)" data-ko-placeholder="일수 (예: 0, 7, 14, 30)">
+                    </div>
+
+                    <div class="field-row">
+                        <label for="creditLimit">Credit Limit</label>
+                        <input type="number" step="0.0001" id="creditLimit" value="0.0000">
+                    </div>
+
+                    <div class="field-row">
+                        <label for="credit">Credit</label>
+                        <input type="number" step="0.0001" id="credit" value="0.0000">
+                    </div>
+                </div>
+
+                <!-- RIGHT COLUMN: DETAIL FORM + LOG FORM -->
+                <div class="form-panel">
+                    <div class="panel-header">DETAIL FORM</div>
+
+                    <div class="field-row">
+                        <label for="abn">ABN</label>
+                        <input type="text" id="abn" placeholder="e.g. 51 824 753 556">
+                    </div>
+
+                    <div class="field-row">
+                        <label for="contactName">Contact Name</label>
+                        <input type="text" id="contactName" placeholder="e.g. Paul Button">
+                    </div>
+
+                    <div class="field-row">
+                        <label for="contactPhone">Contact Phone</label>
+                        <input type="text" id="contactPhone" placeholder="e.g. 0418 436 963">
+                    </div>
+
+                    <div class="field-row">
+                        <label for="email">E-Mail</label>
+                        <input type="email" id="email" placeholder="e.g. paul@example.com.au">
+                    </div>
+
+                    <div class="field-row">
+                        <label for="web">Web</label>
+                        <input type="text" id="web" placeholder="e.g. www.example.com.au">
+                    </div>
+
+                    <div class="field-row">
+                        <label for="status">Card Status</label>
+                        <select id="status">
+                            <option value="Active" data-en="Active" data-ko="Active (정상 거래/재직)">Active</option>
+                            <option value="Inactive" data-en="Inactive" data-ko="Inactive (중지/퇴사)">Inactive</option>
+                        </select>
+                    </div>
+
+                    <!-- LOG FORM -->
+                    <div class="panel-header mt-24">LOG FORM</div>
+
+                    <div class="log-table-wrapper">
+                        <table class="log-table">
+                            <thead>
+                                <tr>
+                                    <th style="width: 65px;"></th>
+                                    <th>Log</th>
+                                    <th style="width: 90px;">ID</th>
+                                    <th style="width: 155px;">Date</th>
+                                </tr>
+                            </thead>
+                            <tbody id="logTableBody">
+                                <!-- Rendered by js/contacts.js -->
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div class="log-add-bar">
+                        <input type="text" id="newLogUserId" class="log-user-input" value="jun" placeholder="User ID" data-en-placeholder="User ID" data-ko-placeholder="작성자 ID">
+                        <input type="text" id="newLogText" class="log-text-input" placeholder="Enter log message..." data-en-placeholder="Enter log message..." data-ko-placeholder="추가할 로그 내용을 입력하세요...">
+                        <button type="button" class="btn-mini" id="btnAddLog">Add Log</button>
+                    </div>
+                </div>
+
+                <!-- MODAL FOOTER (Full Width) -->
+                <div class="modal-footer-full">
+                    <button type="button" class="btn btn-secondary" id="btnCancelModal" data-en="Cancel (Close)" data-ko="취소 (Close)">Cancel (Close)</button>
+                    <button type="submit" class="btn btn-primary" data-en="Save Card" data-ko="저장하기 (Save Card)">Save Card</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Modal: Supabase Settings -->
+    <div class="modal-backdrop hidden" id="dbConfigModal">
+        <div class="modal">
+            <div class="modal-header">
+                <h3 data-en="Supabase Database Connection Settings" data-ko="Supabase 데이터베이스 연결 설정">Supabase Database Connection Settings</h3>
+                <button class="btn-close" id="btnCloseDbModal"><i data-lucide="x"></i></button>
+            </div>
+            <form id="dbConfigForm" class="modal-body">
+                <p class="modal-hint" data-en="GSWORLD ERP (lrpmdelrvebjzuqaskni) is configured by default. Run supabase_schema.sql in the Supabase SQL Editor to enable live cloud sync." data-ko="현재 GSWORLD ERP (lrpmdelrvebjzuqaskni) 프로젝트가 기본 연결되어 있습니다. Supabase SQL Editor에서 supabase_schema.sql을 실행하면 클라우드 DB에 저장됩니다.">
+                    GSWORLD ERP (lrpmdelrvebjzuqaskni) is configured by default. Run supabase_schema.sql in the Supabase SQL Editor to enable live cloud sync.
+                </p>
+                <div class="form-group">
+                    <label for="supabaseUrl">Supabase Project URL</label>
+                    <input type="url" id="supabaseUrl" placeholder="https://lrpmdelrvebjzuqaskni.supabase.co">
+                </div>
+                <div class="form-group">
+                    <label for="supabaseKey">Supabase Publishable / Anon Key</label>
+                    <input type="text" id="supabaseKey" placeholder="sb_publishable_...">
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" id="btnDisconnectDb" data-en="Switch to Local Mode" data-ko="로컬 모드로 전환">Switch to Local Mode</button>
+                    <button type="submit" class="btn btn-primary" data-en="Connect &amp; Save" data-ko="연결 및 저장">Connect &amp; Save</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Core Scripts & Contacts Module -->
+    <script src="js/config.js?v=95"></script>
+    <script src="js/i18n.js?v=89"></script>
+    <script src="js/state.js?v=104"></script>
+    <script src="js/contacts.js?v=89"></script>
+    <script src="js/app.js?v=109"></script>
+    <script src="js/theme-motion.js?v=109"></script>
+</body>
+</html>
