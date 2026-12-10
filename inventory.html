@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&display=swap">
-    <script>(function(){try{var t=localStorage.getItem('gsworld_erp_theme_v2');document.documentElement.setAttribute('data-theme',t==='dark-glass'?'dark-glass':'light-glass');if(sessionStorage.getItem('gsworld_erp_nav_pill_prev_v1')){document.documentElement.classList.add('nav-pill-pending');}}catch(e){document.documentElement.setAttribute('data-theme','light-glass');}})();</script>
+    <script>(function(){try{var t=localStorage.getItem('gsworld_erp_theme_v2');document.documentElement.setAttribute('data-theme',t==='dark-glass'?'dark-glass':'light-glass');var q=new URLSearchParams(window.location.search);var isEmb=(window.name==='erpContentFrame')||(q.get('embed')==='1');if(!isEmb){q.delete('embed');q.set('page','inventory');window.location.replace('index.html?'+q.toString()+window.location.hash);return;}document.documentElement.classList.add('erp-embedded');}catch(e){document.documentElement.setAttribute('data-theme','light-glass');}})();</script>
     <!-- Lucide Icons -->
     <script src="https://unpkg.com/lucide@latest"></script>
     <!-- Supabase JS CDN -->
@@ -17,7 +17,7 @@
     <!-- SheetJS for Excel (.xlsx/.xls) & CSV Import -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <link rel="stylesheet" href="css/style.css?v=89">
-    <link rel="stylesheet" href="css/dark-glass-theme.css?v=109">
+    <link rel="stylesheet" href="css/dark-glass-theme.css?v=113">
 </head>
 <body data-page="inventory">
     <div class="erp-layout">
@@ -135,7 +135,12 @@
                     <span class="nav-badge" id="navBadgeInventory">0</span>
                 </a>
                 <div class="nav-submenu expanded" id="navSubmenuInventory">
-                    <a href="inventory.html?tab=profiles" class="nav-subitem active" data-inv-tab="profiles" id="navSubInvProfiles">
+                    <a href="inventory.html?tab=full-inventory" class="nav-subitem active" data-inv-tab="full-inventory" id="navSubInvFull">
+                        <i data-lucide="warehouse"></i>
+                        <span data-en="Inventory Status" data-ko="Inventory Status (재고현황)">Inventory Status</span>
+                        <span class="nav-badge" id="navBadgeInvFull">0</span>
+                    </a>
+                    <a href="inventory.html?tab=profiles" class="nav-subitem" data-inv-tab="profiles" id="navSubInvProfiles">
                         <i data-lucide="layers"></i>
                         <span data-en="Profile DB" data-ko="Profile DB (프로파일)">Profile DB</span>
                         <span class="nav-badge" id="navBadgeInvProfiles">0</span>
@@ -214,12 +219,12 @@
     </div>
 
     <!-- Core Scripts & Inventory Module -->
-    <script src="js/config.js?v=95"></script>
-    <script src="js/i18n.js?v=89"></script>
-    <script src="js/state.js?v=106"></script>
+    <script src="js/config.js?v=96"></script>
+    <script src="js/i18n.js?v=115"></script>
+    <script src="js/state.js?v=112"></script>
     <script src="js/parts-master-data.js?v=108"></script>
-    <script src="js/inventory.js?v=109"></script>
-    <script src="js/app.js?v=109"></script>
-    <script src="js/theme-motion.js?v=109"></script>
+    <script src="js/inventory.js?v=132"></script>
+    <script src="js/app.js?v=120"></script>
+    <script src="js/theme-motion.js?v=115"></script>
 </body>
 </html>

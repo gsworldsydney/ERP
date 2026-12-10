@@ -69,6 +69,7 @@ function getDashboardData() {
 }
 
 function renderDashboardModule() {
+    if (document.documentElement.classList.contains('erp-shell-host')) return;
     const container = document.getElementById('view-dashboard');
     if (!container) return;
 
@@ -376,9 +377,9 @@ function bindDashboardEvents() {
     const container = document.getElementById('view-dashboard');
     if (!container) return;
 
-    const goModule = (mod) => {
+    const goModule = (mod, params = {}) => {
         if (window.ERPApp && typeof window.ERPApp.switchModule === 'function') {
-            window.ERPApp.switchModule(mod);
+            window.ERPApp.switchModule(mod, params);
         }
     };
 
@@ -386,10 +387,7 @@ function bindDashboardEvents() {
         card.addEventListener('click', () => {
             const target = card.dataset.goto;
             if (target === 'orders-portal') {
-                goModule('orders');
-                if (window.OrdersModule && typeof window.OrdersModule.switchSubTab === 'function') {
-                    window.OrdersModule.switchSubTab('portal-orders');
-                }
+                goModule('orders', { tab: 'portal-orders' });
             } else if (target) {
                 goModule(target);
             }
@@ -399,10 +397,7 @@ function bindDashboardEvents() {
     container.querySelectorAll('.dash-jump-stage').forEach(box => {
         box.addEventListener('click', () => {
             const st = box.dataset.stage;
-            goModule('workstatus');
-            if (window.WorkStatusModule && typeof window.WorkStatusModule.filterByStage === 'function') {
-                window.WorkStatusModule.filterByStage(st);
-            }
+            goModule('workstatus', { tab: st });
         });
     });
 
@@ -413,20 +408,18 @@ function bindDashboardEvents() {
     const btnGoInventory = document.getElementById('btnDashGoInventory');
     const btnGoPortalOrders = document.getElementById('btnDashGoPortalOrders');
 
-    if (btnGoWorkStatus) btnGoWorkStatus.addEventListener('click', () => goModule('workstatus'));
-    if (btnOpenKanban) btnOpenKanban.addEventListener('click', () => goModule('workstatus'));
-    if (btnGoIssues) btnGoIssues.addEventListener('click', () => goModule('workstatus'));
-    if (btnGoInventory) btnGoInventory.addEventListener('click', () => goModule('inventory'));
+    if (btnGoWorkStatus) btnGoWorkStatus.addEventListener('click', () => goModule('workstatus', { tab: 'board' }));
+    if (btnOpenKanban) btnOpenKanban.addEventListener('click', () => goModule('workstatus', { tab: 'board' }));
+    if (btnGoIssues) btnGoIssues.addEventListener('click', () => goModule('workstatus', { tab: 'board' }));
+    if (btnGoInventory) btnGoInventory.addEventListener('click', () => goModule('inventory', { tab: 'profiles' }));
     if (btnGoNewOrder) {
         btnGoNewOrder.addEventListener('click', () => {
-            goModule('orders');
-            if (window.OrdersModule) window.OrdersModule.switchSubTab('new-order');
+            goModule('orders', { tab: 'new-order' });
         });
     }
     if (btnGoPortalOrders) {
         btnGoPortalOrders.addEventListener('click', () => {
-            goModule('orders');
-            if (window.OrdersModule) window.OrdersModule.switchSubTab('portal-orders');
+            goModule('orders', { tab: 'portal-orders' });
         });
     }
 
@@ -445,9 +438,16 @@ function bindDashboardEvents() {
     container.querySelectorAll('.btn-dash-view-job').forEach(btn => {
         btn.addEventListener('click', () => {
             const jobNo = btn.dataset.jobNo;
-            if (window.OrdersModule && typeof window.OrdersModule.openJobSheetModalByJobNo === 'function') {
-                window.OrdersModule.openJobSheetModalByJobNo(jobNo);
+            if (!jobNo) return;
+            if (window.ERPWorkDirection && typeof window.ERPWorkDirection.openWorkDirectionInNewTab === 'function') {
+                if (window.ERPWorkDirection.openWorkDirectionInNewTab(jobNo)) return;
             }
+            const opened = window.open(`work-direction.html?job=${encodeURIComponent(jobNo)}`, '_blank');
+            if (opened) {
+                try { opened.focus(); } catch (_) {}
+                return;
+            }
+            goModule('orders', { tab: 'order-list', jobNo });
         });
     });
 
@@ -466,6 +466,8 @@ function bindDashboardEvents() {
             const orderId = btn.dataset.orderId;
             if (window.OrdersModule && typeof window.OrdersModule.generateJobSheetForOrder === 'function') {
                 window.OrdersModule.generateJobSheetForOrder(orderId, true);
+            } else if (window.ERPState && typeof window.ERPState.generateJobFromOrder === 'function') {
+                window.ERPState.generateJobFromOrder(orderId);
             }
             renderDashboardModule();
         });

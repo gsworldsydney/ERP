@@ -1915,7 +1915,87 @@ body.portal-body {
 }
 
 /* --------------------------------------------------------------------------
-   16. Responsive Breakpoints & Print / Accessibility
+   16. Persistent Sidebar Shell + Right Content Iframe Architecture
+   -------------------------------------------------------------------------- */
+html[data-theme="dark-glass"] {
+  color-scheme: dark;
+}
+
+html[data-theme="light-glass"] {
+  color-scheme: light;
+}
+
+.erp-content-iframe {
+  display: none;
+  width: 100%;
+  height: 100%;
+  flex: 1;
+  border: none;
+  background: transparent;
+}
+
+/* Outer Shell Host (top-level index.html): fixed sidebar + full-height iframe */
+html.erp-shell-host,
+html.erp-shell-host body {
+  height: 100vh !important;
+  overflow: hidden !important;
+}
+
+html.erp-shell-host .erp-layout {
+  height: 100vh !important;
+  min-height: 100vh !important;
+  overflow: hidden !important;
+}
+
+html.erp-shell-host .main-content {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  height: 100vh !important;
+  max-height: 100vh !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  overflow: hidden !important;
+  display: flex !important;
+  flex-direction: column !important;
+  position: relative !important;
+  animation: none !important;
+}
+
+html.erp-shell-host #view-dashboard {
+  display: none !important;
+}
+
+html.erp-shell-host .erp-content-iframe {
+  display: block !important;
+}
+
+/* Embedded Module View (inside #erpContentFrame): hide inner duplicate sidebar */
+html.erp-embedded,
+html.erp-embedded body {
+  background-color: transparent !important;
+}
+
+html.erp-embedded .ambient-bg,
+html.erp-embedded .sidebar,
+html.erp-embedded .erp-content-iframe {
+  display: none !important;
+}
+
+html.erp-embedded .erp-layout {
+  display: block !important;
+  width: 100% !important;
+  min-height: 100vh !important;
+}
+
+html.erp-embedded .main-content {
+  width: 100% !important;
+  max-width: 100% !important;
+  margin-left: 0 !important;
+  min-height: 100vh !important;
+}
+
+/* --------------------------------------------------------------------------
+   17. Responsive Breakpoints & Print / Accessibility
    -------------------------------------------------------------------------- */
 @media (max-width: 1080px) {
   .dashboard-grid,

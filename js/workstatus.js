@@ -2600,8 +2600,7 @@
                 if (e.target.closest('button, select, input, a, [data-ws-action]')) return;
                 const jobId = row.getAttribute('data-job-id');
                 if (jobId) {
-                    activeJobSheetId = jobId;
-                    render();
+                    openJobSheet(jobId);
                 }
             });
         });
@@ -2620,8 +2619,7 @@
                 else if (action === 'restore-fc') moveStage(jobId, 'Fabric & Cutting');
                 else if (action === 'restore-stage' && targetStage) moveStage(jobId, targetStage);
                 else if (action === 'sheet') {
-                    activeJobSheetId = jobId;
-                    render();
+                    openJobSheet(jobId);
                 } else if (action === 'issue') {
                     activeIssueJobId = jobId;
                     render();
@@ -2691,6 +2689,15 @@
     }
 
     function openJobSheet(jobId) {
+        if (!jobId) return;
+        const sheetJob = getJobs().find(j => j.id === jobId || j.job_no === jobId);
+        if (sheetJob && window.ERPWorkDirection && typeof window.ERPWorkDirection.openWorkDirectionInNewTab === 'function') {
+            const allOrders = (window.ERPState && typeof window.ERPState.getOrders === 'function') ? window.ERPState.getOrders() : [];
+            const matchedOrder = allOrders.find(o => o.id === sheetJob.order_id || o.order_no === sheetJob.order_no || o.sales_no === sheetJob.sales_no) || null;
+            if (window.ERPWorkDirection.openWorkDirectionInNewTab(sheetJob, matchedOrder)) {
+                return;
+            }
+        }
         activeJobSheetId = jobId;
         render();
     }

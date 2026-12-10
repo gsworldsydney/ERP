@@ -22,6 +22,32 @@
         if (typeof window.ERPState !== 'undefined' && typeof window.ERPState.notify === 'function') {
             window.ERPState.notify('language', { lang: next });
         }
+
+        // Propagate language change into embedded 3D Map / Inventory Status iframe if present
+        const inv3dFrame = document.getElementById('erpInventory3dIframe');
+        if (inv3dFrame && inv3dFrame.contentWindow) {
+            try {
+                inv3dFrame.contentWindow.postMessage({ type: 'ERP_LANG_CHANGE', lang: next }, '*');
+            } catch (_) {}
+        }
+
+        // Propagate language change immediately into the active right-side content iframe
+        const contentFrame = document.getElementById('erpContentFrame');
+        if (contentFrame) {
+            let appliedDirect = false;
+            try {
+                const fw = contentFrame.contentWindow;
+                if (fw && fw !== window && fw.ERPI18n && typeof fw.ERPI18n.setLang === 'function') {
+                    fw.ERPI18n.setLang(next);
+                    appliedDirect = true;
+                }
+            } catch (_) {}
+            if (!appliedDirect) {
+                try {
+                    contentFrame.contentWindow?.postMessage({ type: 'ERP_SHELL_CMD', action: 'lang', lang: next }, '*');
+                } catch (_) {}
+            }
+        }
         return next;
     }
 
@@ -61,10 +87,11 @@
         const btn = document.getElementById('btnToggleLang');
         if (btn) {
             const label = btn.querySelector('.lang-label');
+            const compactLabel = lang === 'ko' ? '한/EN' : 'EN/KR';
             if (label) {
-                label.textContent = lang === 'en' ? 'EN / 한국어' : '한국어 / EN';
+                label.textContent = compactLabel;
             } else {
-                btn.textContent = lang === 'en' ? 'EN / 한국어' : '한국어 / EN';
+                btn.textContent = compactLabel;
             }
         }
         const portalBtn = document.getElementById('btnPortalToggleLang');

@@ -1655,7 +1655,7 @@
             return this._resolveFourColorStandardProfileAllocation(orderOrJob, 'FA-PKO-A1', 'FRONT PROFILE', cutOffsetMm, { nonKompaktFamilyOnly: true });
         },
 
-        // Family, Family-Basic, Family-Flex, Family-Kompakt Hood uses FA-PKO-A2
+        // Family, Family-Basic, Family-Flex, Family-Kompakt Hood uses FA-PMA-A2
         resolveKompaktHoodProfileAllocation(orderOrJob = {}) {
             const m = this._detectFamilySeriesModel(orderOrJob);
             if (!m.isFamilySeries) return null;
@@ -1665,7 +1665,7 @@
                 const hoodOpt = ovHood ?? (/hood/i.test(combinedOptText) ? 'YES' : 'NO');
                 if (String(hoodOpt).toUpperCase() !== 'YES') return null;
             }
-            return this._resolveFourColorStandardProfileAllocation(orderOrJob, 'FA-PKO-A2', 'HOOD PROFILE', 40);
+            return this._resolveFourColorStandardProfileAllocation(orderOrJob, 'FA-PMA-A2', 'HOOD PROFILE', 40);
         },
 
         // Kompakt Bottom Profile keeps FA-PMA-A9 (Kompakt only)
@@ -1673,7 +1673,7 @@
             return this._resolveFourColorStandardProfileAllocation(orderOrJob, 'FA-PMA-A9', 'BOTTOM PROFILE', 40, { kompaktOnly: true });
         },
 
-        // Family, Family-Basic, Family-Flex, Family-Kompakt Tray uses FA-PKO-A3
+        // Family, Family-Basic, Family-Flex, Family-Kompakt Tray uses FA-PMA-A3
         resolveKompaktTrayProfileAllocation(orderOrJob = {}) {
             const m = this._detectFamilySeriesModel(orderOrJob);
             if (!m.isFamilySeries) return null;
@@ -1686,7 +1686,7 @@
                     explicitCutLenMm = 200; // 100MM X 2 default tray pieces
                 }
             }
-            return this._resolveFourColorStandardProfileAllocation(orderOrJob, 'FA-PKO-A3', 'TRAY PROFILE', 40, { explicitCutLenMm });
+            return this._resolveFourColorStandardProfileAllocation(orderOrJob, 'FA-PMA-A3', 'TRAY PROFILE', 40, { explicitCutLenMm });
         },
 
         _resolveMillenniumMfProfileAllocation(orderOrJob = {}, baseCode, profileTitle, cutOffsetMm = 35) {
@@ -1903,6 +1903,126 @@
             };
         },
 
+        // FAA Bracket & Hardware Parts Allocation:
+        // - 5-colour stocked (MF, WHITE, BLACK, CHARCOAL, WOODLAND GREY):
+        //     FA-BKO-A13-KI{COL} (FRONT POLE BAR BRACKET)
+        //     FA-BKO-A14-EA{COL} (ROLLER TUBE BRACKET)
+        //     FA-BKO-A16-EA{COL} (TRAY BRACKET)
+        //     FA-BKO-A17-EA{COL} (HOOD BRACKET)
+        //     FA-PKO-A24-EA{COL} (END PLATE FOR HOOD; Millennium: FA-PKO-A25-EAMF)
+        //     FA-BKO-A35-EA{COL} (WALL BRACKET; Millennium: FA-BCH-A36-KIMF)
+        // - MF-only stocked:
+        //     FA-BKO-A37-EAMF (TOP MOUNT BRACKET)
+        //     FA-BKO-A38-EAMF (22D RAFTER BRACKET)
+        //     FA-BKO-A39-EAMF (10D RAFTER BRACKET)
+        //     FA-BKO-A40-EAMF (UNDER EAVE MOUNT BRACKET)
+        //     FA-BKO-A41-EAMF (ROOF TILE MOUNT BRACKET)
+        resolveFaaHardwarePartsAllocation(orderOrJob = {}) {
+            if (!orderOrJob || typeof orderOrJob !== 'object') return [];
+            const prod = String(orderOrJob.product_code || orderOrJob.product || 'FAA').trim().toUpperCase();
+            const m = this._detectFamilySeriesModel(orderOrJob);
+            if (prod !== 'FAA' && !m.isFamilySeries && !m.isMillennium && !m.isTitanSeries) return [];
+
+            const widthMm = Math.max(100, Math.round(Number(orderOrJob.width_mm || orderOrJob.width) || 3560));
+            const productQty = Math.max(1, parseInt(orderOrJob.qty || orderOrJob.quantity || 1, 10) || 1);
+            const armCount = widthMm > 6000 ? 3 : 2;
+            const stdBracketQty = Math.max(2, Math.ceil(widthMm / 1200));
+            const basicTrayHoodQty = Math.max(2, Math.floor(widthMm / 1000));
+            const flexTrayHoodQty = Math.max(2, Math.ceil(widthMm / 1500));
+            const familyTrayHoodQty = widthMm <= 3600 ? 2 : (widthMm <= 4800 ? 4 : (widthMm <= 6000 ? 5 : 6));
+            const millenniumDefaultWallQty = widthMm <= 4200 ? 2 : (widthMm <= 6000 ? 3 : 4);
+
+            const bMap = {};
+            const selBrackets = Array.isArray(orderOrJob.selected_brackets) ? orderOrJob.selected_brackets : [];
+            selBrackets.forEach(b => {
+                if (!b) return;
+                const bid = String(b.id || b.key || '').trim();
+                const q = Math.max(0, parseInt(b.qty, 10) || 0);
+                if (bid && q > 0) bMap[bid] = (bMap[bid] || 0) + q;
+            });
+
+            const ovColor = (orderOrJob.wd_overrides && typeof orderOrJob.wd_overrides === 'object')
+                ? orderOrJob.wd_overrides.pcColor
+                : undefined;
+            const rawColor = String(ovColor !== undefined ? ovColor : (orderOrJob.frame_color || orderOrJob.color || 'White'));
+            const cleanColor = rawColor
+                .replace(/[ \t]*\(\s*[+\-]?\s*\$[\d,.]+[^)]*\)/gi, '')
+                .replace(/[ \t]*\(\s*[+\-]\s*[\d.]+\s*%\s*\)/gi, '')
+                .replace(/[ \t]*\(\s*Included\s*\)/gi, '')
+                .replace(/[ \t]*[+\-]?\$\s*[\d,.]+(?:\s*\/\s*[a-zA-Z0-9²]+)?/g, '')
+                .trim() || 'White';
+
+            const isCustomOthers = /^others\b/i.test(cleanColor);
+            let col2 = 'MF';
+            let stockColour = 'MF';
+            if (!isCustomOthers) {
+                if (/\bwhite\b|흰색|백색/i.test(cleanColor) && !/off[\s-]*white|surfmist/i.test(cleanColor)) {
+                    col2 = 'WH'; stockColour = 'WHITE';
+                } else if (/\bblack\b|검은색|검정|블랙/i.test(cleanColor)) {
+                    col2 = 'BL'; stockColour = 'BLACK';
+                } else if (/\bcharcoal\b|차콜/i.test(cleanColor)) {
+                    col2 = 'CH'; stockColour = 'CHARCOAL';
+                } else if (/woodland\s*gr[ea]y|우드랜드/i.test(cleanColor)) {
+                    col2 = 'WO'; stockColour = 'WOODLAND GREY';
+                }
+            }
+
+            const trayQty = m.isMillennium ? 1 : (m.isFamilyComplete ? familyTrayHoodQty : (m.isFamilyFlex ? flexTrayHoodQty : (m.isFamilyBasic ? basicTrayHoodQty : stdBracketQty)));
+            const hasHood = m.isFamilyComplete
+                ? /hood/i.test(String(orderOrJob.notes || '') + ' ' + String(orderOrJob.brackets_summary || ''))
+                : !m.isMillennium;
+            const hoodQty = m.isFamilyComplete ? familyTrayHoodQty : (m.isFamilyFlex ? flexTrayHoodQty : (m.isFamilyBasic ? basicTrayHoodQty : stdBracketQty));
+            const wallQty = m.isMillennium
+                ? ((bMap.millennium_wall_bracket || bMap.wall_mount_bracket) || millenniumDefaultWallQty)
+                : ((bMap.wall_mount_bracket || bMap.millennium_wall_bracket) || stdBracketQty);
+
+            const list = [
+                { sku: `FA-BKO-A13-KI${col2}`, name: 'FRONT POLE BAR BRACKET', unit: 'KIT', size: 'KIT', stockColour, requiredQty: Math.max(1, Math.ceil((armCount * productQty) / 2)) },
+                { sku: `FA-BKO-A14-EA${col2}`, name: 'ROLLER TUBE BRACKET', unit: 'EA', size: 'EA', stockColour, requiredQty: 2 * productQty },
+                { sku: `FA-BKO-A16-EA${col2}`, name: 'TRAY BRACKET', unit: 'EA', size: 'EA', stockColour, requiredQty: trayQty * productQty }
+            ];
+            if (hasHood) {
+                list.push({ sku: `FA-BKO-A17-EA${col2}`, name: 'HOOD BRACKET', unit: 'EA', size: 'EA', stockColour, requiredQty: hoodQty * productQty });
+                list.push({
+                    sku: m.isMillennium ? 'FA-PKO-A25-EAMF' : `FA-PKO-A24-EA${col2}`,
+                    name: 'END PLATE FOR HOOD',
+                    unit: 'EA',
+                    size: 'EA',
+                    stockColour: m.isMillennium ? 'MF' : stockColour,
+                    requiredQty: 2 * productQty
+                });
+            } else if (m.isMillennium) {
+                list.push({ sku: 'FA-PKO-A25-EAMF', name: 'END PLATE FOR HOOD', unit: 'EA', size: 'EA', stockColour: 'MF', requiredQty: 2 * productQty });
+            }
+            list.push({
+                sku: m.isMillennium ? 'FA-BCH-A36-KIMF' : `FA-BKO-A35-EA${col2}`,
+                name: 'WALL BRACKET',
+                unit: m.isMillennium ? 'KIT' : 'EA',
+                size: m.isMillennium ? 'KIT' : 'EA',
+                stockColour: m.isMillennium ? 'MF' : stockColour,
+                requiredQty: wallQty * productQty
+            });
+
+            // MF-only special mounting brackets (deducted when selected on the order)
+            if ((bMap.top_mounting_alu || 0) > 0) {
+                list.push({ sku: 'FA-BKO-A37-EAMF', name: 'TOP MOUNT BRACKET', unit: 'EA', size: 'EA', stockColour: 'MF', requiredQty: bMap.top_mounting_alu * productQty });
+            }
+            if ((bMap.fascia_rafter_22 || 0) > 0) {
+                list.push({ sku: 'FA-BKO-A38-EAMF', name: '22D RAFTER BRACKET', unit: 'EA', size: 'EA', stockColour: 'MF', requiredQty: bMap.fascia_rafter_22 * productQty });
+            }
+            if ((bMap.fascia_rafter_10 || 0) > 0) {
+                list.push({ sku: 'FA-BKO-A39-EAMF', name: '10D RAFTER BRACKET', unit: 'EA', size: 'EA', stockColour: 'MF', requiredQty: bMap.fascia_rafter_10 * productQty });
+            }
+            if ((bMap.under_eave_rafter || 0) > 0) {
+                list.push({ sku: 'FA-BKO-A40-EAMF', name: 'UNDER EAVE MOUNT BRACKET', unit: 'EA', size: 'EA', stockColour: 'MF', requiredQty: bMap.under_eave_rafter * productQty });
+            }
+            if ((bMap.roof_tile_rafter || 0) > 0) {
+                list.push({ sku: 'FA-BKO-A41-EAMF', name: 'ROOF TILE MOUNT BRACKET', unit: 'EA', size: 'EA', stockColour: 'MF', requiredQty: bMap.roof_tile_rafter * productQty });
+            }
+
+            return list;
+        },
+
         calculateBomRequirements(orderOrJob = {}) {
             const prod = orderOrJob.product_code || 'FAA';
             const widthM = Math.max(0.5, (Number(orderOrJob.width_mm) || 3500) / 1000);
@@ -1960,7 +2080,7 @@
                 });
             });
 
-            // Folding Arm Part allocation (FA-PCH-A2 standard / FA-PCH-A3 LED ARM) — managed & deducted in PAIRs
+            // Folding Arm Part allocation (FA-PCH-A1 Titan / FA-PCH-A2 Family / FA-PCH-A3 LED ARM) — managed & deducted in PAIRs
             const foldingArmAlloc = this.resolveFoldingArmAllocation(orderOrJob);
             if (foldingArmAlloc) {
                 const invArm = (this.inventory || []).find(i => String(i.sku || '').trim().toUpperCase() === foldingArmAlloc.sku.toUpperCase());
@@ -1979,6 +2099,25 @@
                     colour: foldingArmAlloc.stockColour
                 });
             }
+
+            // FAA Bracket & Hardware Parts allocation (5-colour stocked parts + MF-only special brackets)
+            const hwParts = this.resolveFaaHardwarePartsAllocation(orderOrJob);
+            hwParts.forEach(hp => {
+                const invHp = (this.inventory || []).find(i => String(i.sku || '').trim().toUpperCase() === hp.sku.toUpperCase());
+                const availQty = invHp ? Number(invHp.stock_qty) : 0;
+                results.push({
+                    sku: hp.sku,
+                    name: invHp ? invHp.name : hp.name,
+                    category: 'Hardware & Brackets',
+                    unit: hp.unit || 'EA',
+                    required_qty: hp.requiredQty,
+                    available_qty: availQty,
+                    sufficient: availQty >= hp.requiredQty,
+                    is_hardware_part: true,
+                    colour: hp.stockColour,
+                    size: hp.size || hp.unit || 'EA'
+                });
+            });
 
             recipeList.forEach(rule => {
                 let baseMeasure = 1;
@@ -2364,6 +2503,7 @@
                 job.back_height_mm = spec.back_height_mm ?? updatedOrd.back_height_mm ?? null;
                 job.height_mm = spec.height_mm ?? updatedOrd.height_mm ?? null;
                 job.height_summary = spec.height_summary || updatedOrd.height_summary || '';
+                job.excluded_post_qty = Number(spec.excluded_post_qty ?? updatedOrd.excluded_post_qty ?? 0) || 0;
                 job.overhang_left_mm = spec.overhang_left_mm ?? updatedOrd.overhang_left_mm ?? 0;
                 job.overhang_right_mm = spec.overhang_right_mm ?? updatedOrd.overhang_right_mm ?? 0;
                 job.overhang_summary = spec.overhang_summary || updatedOrd.overhang_summary || '';
@@ -2707,6 +2847,7 @@
                 back_height_mm: specSource.back_height_mm ?? ord.back_height_mm ?? null,
                 height_mm: specSource.height_mm ?? ord.height_mm ?? null,
                 height_summary: specSource.height_summary || ord.height_summary || '',
+                excluded_post_qty: Number(specSource.excluded_post_qty ?? ord.excluded_post_qty ?? 0) || 0,
                 overhang_left_mm: specSource.overhang_left_mm ?? ord.overhang_left_mm ?? 0,
                 overhang_right_mm: specSource.overhang_right_mm ?? ord.overhang_right_mm ?? 0,
                 overhang_summary: specSource.overhang_summary || ord.overhang_summary || '',
@@ -3415,7 +3556,7 @@
                         source_3d: true
                     });
                     this.inventory.push(invItem);
-                } else if (!invItem && next.is_folding_arm_part) {
+                } else if (!invItem && (next.is_folding_arm_part || next.is_hardware_part)) {
                     invItem = this._computeInventoryStatus({
                         id: `inv-part-${skuUpper.replace(/[^A-Z0-9_-]/gi, '_')}`,
                         sku: next.sku,
@@ -3423,11 +3564,11 @@
                         category: 'Hardware & Brackets',
                         item_type: 'PART',
                         db_source: 'part_catalog',
-                        unit: 'PAIR',
+                        unit: next.is_folding_arm_part ? 'PAIR' : (next.unit || 'EA'),
                         stock_qty: 0,
                         min_qty: 0,
                         unit_cost: 15,
-                        size: String(next.arm_length_mm || '-'),
+                        size: next.is_folding_arm_part ? String(next.arm_length_mm || '-') : String(next.size || next.unit || 'EA'),
                         colour: next.colour || '-',
                         product_lines: ['FAA'],
                         rack_locations: [],
@@ -3581,7 +3722,7 @@
                     });
                     this.inventory.push(seeded);
                     invItem = seeded;
-                } else if (!invItem && req.is_folding_arm_part) {
+                } else if (!invItem && (req.is_folding_arm_part || req.is_hardware_part)) {
                     const seededPart = this._computeInventoryStatus({
                         id: `inv-part-${reqSkuUpper.replace(/[^A-Z0-9_-]/gi, '_')}`,
                         sku: req.sku,
@@ -3589,11 +3730,11 @@
                         category: 'Hardware & Brackets',
                         item_type: 'PART',
                         db_source: 'part_catalog',
-                        unit: 'PAIR',
+                        unit: req.is_folding_arm_part ? 'PAIR' : (req.unit || 'EA'),
                         stock_qty: 0,
                         min_qty: 0,
                         unit_cost: 15,
-                        size: String(req.arm_length_mm || '-'),
+                        size: req.is_folding_arm_part ? String(req.arm_length_mm || '-') : String(req.size || req.unit || 'EA'),
                         colour: req.colour || '-',
                         product_lines: ['FAA'],
                         rack_locations: [],

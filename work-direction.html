@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Work Direction — GSWORLD TOTAL ERP SYSTEM</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&display=swap">
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <style>
+        *, *::before, *::after {
+            box-sizing: border-box;
+        }
+        html, body {
+            margin: 0;
+            padding: 0;
+            min-height: 100vh;
+            background: #eef2f7;
+            color: #0f172a;
+            font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            -webkit-font-smoothing: antialiased;
+        }
+        .wd-topbar {
+            position: sticky;
+            top: 0;
+            z-index: 100;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+            padding: 10px 20px;
+            background: rgba(255, 255, 255, 0.94);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border-bottom: 1px solid #cbd5e1;
+            box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+        }
+        .wd-topbar-left {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+            min-width: 0;
+        }
+        .wd-brand-badge {
+            width: 32px;
+            height: 32px;
+            border-radius: 9px;
+            background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+            color: #ffffff;
+            font-weight: 800;
+            font-size: 13px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+            box-shadow: 0 4px 12px rgba(37, 99, 235, 0.28);
+        }
+        .wd-title-group {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        .wd-title-main {
+            font-size: 15px;
+            font-weight: 800;
+            color: #0f172a;
+            letter-spacing: -0.01em;
+        }
+        .wd-job-pill {
+            font-family: 'JetBrains Mono', 'Consolas', monospace;
+            font-size: 13px;
+            font-weight: 800;
+            color: #1d4ed8;
+            background: #eff6ff;
+            border: 1px solid #bfdbfe;
+            padding: 3px 10px;
+            border-radius: 999px;
+        }
+        .wd-meta-text {
+            font-size: 12.5px;
+            font-weight: 600;
+            color: #475569;
+        }
+        .wd-topbar-actions {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        .wd-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 7px 12px;
+            border-radius: 8px;
+            font-size: 12.5px;
+            font-weight: 700;
+            cursor: pointer;
+            border: 1px solid #cbd5e1;
+            background: #ffffff;
+            color: #1e293b;
+            transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+        }
+        .wd-btn:hover {
+            background: #f8fafc;
+            border-color: #94a3b8;
+        }
+        .wd-btn-primary {
+            background: #1d4ed8;
+            border-color: #1d4ed8;
+            color: #ffffff;
+        }
+        .wd-btn-primary:hover {
+            background: #1e40af;
+            border-color: #1e40af;
+        }
+        .wd-btn-close {
+            color: #475569;
+        }
+        .wd-btn-close:hover {
+            color: #dc2626;
+            border-color: #fca5a5;
+            background: #fef2f2;
+        }
+        .wd-page-shell {
+            max-width: 1240px;
+            margin: 18px auto 40px;
+            padding: 0 18px;
+        }
+        .wd-status-card {
+            background: #ffffff;
+            border: 1px solid #cbd5e1;
+            border-radius: 12px;
+            padding: 40px 24px;
+            text-align: center;
+            box-shadow: 0 4px 16px rgba(15, 23, 42, 0.05);
+        }
+        .wd-status-card h2 {
+            margin: 0 0 8px;
+            font-size: 18px;
+            font-weight: 800;
+            color: #0f172a;
+        }
+        .wd-status-card p {
+            margin: 0 0 16px;
+            font-size: 13.5px;
+            color: #64748b;
+        }
+        @media print {
+            body {
+                background: #ffffff !important;
+            }
+            .wd-topbar {
+                display: none !important;
+            }
+            .wd-page-shell {
+                max-width: none !important;
+                margin: 0 !important;
+                padding: 0 !important;
+            }
+        }
+    </style>
+</head>
+<body>
+    <header class="wd-topbar no-print" id="wdTopbar">
+        <div class="wd-topbar-left">
+            <div class="wd-brand-badge">GS</div>
+            <div class="wd-title-group">
+                <span class="wd-title-main">WORK DIRECTION</span>
+                <span class="wd-job-pill" id="wdTopJobBadge">Loading...</span>
+                <span class="wd-meta-text" id="wdTopMetaText"></span>
+            </div>
+        </div>
+        <div class="wd-topbar-actions">
+            <button type="button" class="wd-btn" id="btnWdReloadSync" title="Sync latest data from cloud">
+                <i data-lucide="refresh-cw" style="width:14px;height:14px;"></i>
+                <span>Sync Latest</span>
+            </button>
+            <button type="button" class="wd-btn wd-btn-primary" id="btnWdPrintTop">
+                <i data-lucide="printer" style="width:14px;height:14px;"></i>
+                <span>Print Full 5-Page Pack</span>
+            </button>
+            <button type="button" class="wd-btn wd-btn-close" id="btnWdCloseTab" title="Close this tab">
+                <i data-lucide="x" style="width:14px;height:14px;"></i>
+                <span>Close</span>
+            </button>
+        </div>
+    </header>
+
+    <main class="wd-page-shell">
+        <div id="wdViewerMount">
+            <div class="wd-status-card">
+                <h2>Loading Work Direction...</h2>
+                <p>Preparing 5-page official factory production pack.</p>
+            </div>
+        </div>
+    </main>
+
+    <script src="js/config.js?v=96"></script>
+    <script src="js/i18n.js?v=114"></script>
+    <script src="js/state.js?v=113"></script>
+    <script src="js/parts-master-data.js?v=108"></script>
+    <script src="js/work-direction.js?v=117"></script>
+    <script>
+        (function () {
+            'use strict';
+
+            const STORAGE_KEY_EMPLOYEE_AUTH = 'gsworld_erp_employee_auth_v1';
+            const STORAGE_KEY_AUTH_MIRROR = 'gsworld_erp_active_auth_mirror_v1';
+            const STORAGE_KEY_SUPABASE = 'gsworld_erp_supabase_config';
+
+            // 1. Restore session auth (from tab sessionStorage or same-browser mirror)
+            function ensureViewerAuth() {
+                let auth = null;
+                try {
+                    const rawS = sessionStorage.getItem(STORAGE_KEY_EMPLOYEE_AUTH);
+                    if (rawS) auth = JSON.parse(rawS);
+                } catch (_) {}
+                if (!auth || (!auth.login_id && !auth.card_id && !auth.email)) {
+                    try {
+                        const rawM = localStorage.getItem(STORAGE_KEY_AUTH_MIRROR);
+                        if (rawM) {
+                            const parsedM = JSON.parse(rawM);
+                            if (parsedM && (parsedM.login_id || parsedM.card_id || parsedM.email)) {
+                                auth = parsedM;
+                                try { sessionStorage.setItem(STORAGE_KEY_EMPLOYEE_AUTH, JSON.stringify(parsedM)); } catch (_) {}
+                            }
+                        }
+                    } catch (_) {}
+                }
+                if (!auth || (!auth.login_id && !auth.card_id && !auth.email)) {
+                    const nextTarget = 'work-direction.html' + (window.location.search || '');
+                    window.location.replace('login.html?next=' + encodeURIComponent(nextTarget));
+                    return null;
+                }
+
+                // Resolve employee level from local contacts so Level A Edit Mode works identically to main ERP
+                let resolvedEmp = { ...auth };
+                try {
+                    const rawContacts = localStorage.getItem('gsworld_erp_contacts_v2') || localStorage.getItem('gsworld_erp_contacts');
+                    const contacts = rawContacts ? JSON.parse(rawContacts) : [];
+                    if (Array.isArray(contacts)) {
+                        const key = String(auth.login_id || auth.card_id || auth.email || '').trim().toLowerCase();
+                        const card = contacts.find(c =>
+                            c && (
+                                String(c.login_id || '').trim().toLowerCase() === key ||
+                                String(c.card_id || '').trim().toLowerCase() === key ||
+                                String(c.email || '').trim().toLowerCase() === key
+                            )
+                        );
+                        if (card) {
+                            const lvl = card.employee_level || card.role || (card.is_admin ? 'Level A' : '');
+                            resolvedEmp = {
+                                ...auth,
+                                name: card.name || auth.login_id,
+                                level: lvl || 'Level C',
+                                employee_level: lvl || 'Level C',
+                                role: lvl || 'Level C',
+                                is_admin: Boolean(card.is_admin) || String(lvl).toUpperCase() === 'LEVEL A'
+                            };
+                        } else if (typeof ERP_EMPLOYEE_ACCOUNTS !== 'undefined' && Array.isArray(ERP_EMPLOYEE_ACCOUNTS)) {
+                            const preset = ERP_EMPLOYEE_ACCOUNTS.find(e => String(e.login_id || '').toLowerCase() === key);
+                            if (preset) resolvedEmp = { ...preset, ...auth };
+                        }
+                    }
+                } catch (_) {}
+
+                window.ERPApp = window.ERPApp || {
+                    getActiveEmployee: () => resolvedEmp
+                };
+                return resolvedEmp;
+            }
+
+            function getSupabaseClient() {
+                if (window.erpSupabaseClient) return window.erpSupabaseClient;
+                try {
+                    let cfg = null;
+                    const raw = localStorage.getItem(STORAGE_KEY_SUPABASE);
+                    if (raw) cfg = JSON.parse(raw);
+                    if ((!cfg || !cfg.url || !cfg.key) && typeof DEFAULT_SUPABASE_CONFIG !== 'undefined') {
+                        cfg = DEFAULT_SUPABASE_CONFIG;
+                    }
+                    if (cfg && cfg.url && cfg.key && window.supabase && typeof window.supabase.createClient === 'function') {
+                        const cleanUrl = String(cfg.url).trim().replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '');
+                        window.erpSupabaseClient = window.supabase.createClient(cleanUrl, String(cfg.key).trim());
+                        return window.erpSupabaseClient;
+                    }
+                } catch (_) {}
+                return null;
+            }
+
+            function readAllLocalJobs() {
+                const map = new Map();
+                const pushList = (arr) => {
+                    if (!Array.isArray(arr)) return;
+                    arr.forEach(j => {
+                        if (!j) return;
+                        const k = String(j.job_no || j.id || '').trim().toUpperCase();
+                        if (k) map.set(k, { ...(map.get(k) || {}), ...j });
+                    });
+                };
+                if (window.ERPState && typeof window.ERPState.getJobs === 'function') {
+                    pushList(window.ERPState.getJobs());
+                }
+                ['gsworld_erp_jobs_v1', 'gsworld_erp_jobs_v2', 'gsworld_jobs'].forEach(key => {
+                    try {
+                        const raw = localStorage.getItem(key);
+                        if (raw) pushList(JSON.parse(raw));
+                    } catch (_) {}
+                });
+                return Array.from(map.values());
+            }
+
+            function readAllLocalOrders() {
+                const map = new Map();
+                const pushList = (arr) => {
+                    if (!Array.isArray(arr)) return;
+                    arr.forEach(o => {
+                        if (!o) return;
+                        const k = String(o.order_no || o.sales_no || o.id || '').trim().toUpperCase();
+                        if (k) map.set(k, { ...(map.get(k) || {}), ...o });
+                    });
+                };
+                if (window.ERPState && typeof window.ERPState.getOrders === 'function') {
+                    pushList(window.ERPState.getOrders());
+                }
+                ['gsworld_erp_orders_v1', 'gsworld_erp_orders'].forEach(key => {
+                    try {
+                        const raw = localStorage.getItem(key);
+                        if (raw) pushList(JSON.parse(raw));
+                    } catch (_) {}
+                });
+                return Array.from(map.values());
+            }
+
+            function findContextFromSources(params, jobs, orders) {
+                const jobParam = String(params.get('job') || '').trim();
+                const jobIdParam = String(params.get('jobId') || '').trim();
+                const orderParam = String(params.get('order') || '').trim();
+                const itemIdxParam = params.get('item');
+                const parsedItemIdx = (itemIdxParam !== null && itemIdxParam !== '' && !isNaN(Number(itemIdxParam)))
+                    ? parseInt(itemIdxParam, 10)
+                    : null;
+
+                const jobUp = jobParam.toUpperCase();
+                const ordUp = orderParam.toUpperCase();
+
+                let job = null;
+                let order = null;
+                let itemObj = null;
+
+                // 1. Check dedicated handoff cache first (ensures immediate 0ms fidelity for newly created or multi-item W/D)
+                if (window.ERPWorkDirection && typeof window.ERPWorkDirection.readWorkDirectionHandoff === 'function') {
+                    const handoff = window.ERPWorkDirection.readWorkDirectionHandoff(jobParam || jobIdParam);
+                    if (handoff && handoff.job) {
+                        job = handoff.job;
+                        order = handoff.order || null;
+                        itemObj = handoff.itemObj || null;
+                    }
+                }
+
+                // 2. Merge / resolve freshest job from local/cloud stores
+                const matchedJob = (jobs || []).find(j => {
+                    if (!j) return false;
+                    if (jobUp && String(j.job_no || '').trim().toUpperCase() === jobUp) return true;
+                    if (jobIdParam && String(j.id || '').trim() === jobIdParam) return true;
+                    if (!jobUp && !jobIdParam && ordUp) {
+                        const jOrd = String(j.order_no || '').replace(/-#\d+$/i, '').trim().toUpperCase();
+                        const jSales = String(j.sales_no || '').trim().toUpperCase();
+                        if ((jOrd === ordUp || jSales === ordUp) && (parsedItemIdx === null || Number(j.item_index) === parsedItemIdx)) {
+                            return true;
+                        }
+                    }
+                    return false;
+                });
+
+                if (matchedJob) {
+                    job = job ? { ...job, ...matchedJob, wd_overrides: matchedJob.wd_overrides || job.wd_overrides } : matchedJob;
+                }
+
+                // 3. Resolve linked order
+                const targetOrdNo = String((job && (job.sales_no || job.order_no)) || orderParam || '').replace(/-#\d+$/i, '').trim().toUpperCase();
+                const matchedOrder = (orders || []).find(o => {
+                    if (!o) return false;
+                    if (job && job.order_id && String(o.id) === String(job.order_id)) return true;
+                    const oNo = String(o.order_no || '').trim().toUpperCase();
+                    const sNo = String(o.sales_no || '').trim().toUpperCase();
+                    if (targetOrdNo && (oNo === targetOrdNo || sNo === targetOrdNo)) return true;
+                    if (job && job.job_no && String(o.job_no || '').split(',').map(s => s.trim().toUpperCase()).includes(String(job.job_no).toUpperCase())) return true;
+                    return false;
+                });
+
+                if (matchedOrder) {
+                    order = matchedOrder;
+                }
+
+                // 4. Resolve specific itemObj for multi-item orders
+                if (!itemObj && order && Array.isArray(order.items) && order.items.length > 0) {
+                    const idx = (parsedItemIdx !== null)
+                        ? parsedItemIdx
+                        : ((job && job.item_index !== undefined && job.item_index !== null) ? Number(job.item_index) : null);
+                    if (idx !== null && order.items[idx]) {
+                        itemObj = order.items[idx];
+                    } else if (job && job.job_no) {
+                        itemObj = order.items.find(it => it && String(it.job_no || '').trim().toUpperCase() === String(job.job_no).trim().toUpperCase()) || null;
+                    }
+                }
+
+                return { job, order, itemObj };
+            }
+
+            async function pullCloudJobsAndOrders() {
+                const sb = getSupabaseClient();
+                if (!sb) return { jobs: [], orders: [] };
+                const jobsMap = new Map();
+                const ordersMap = new Map();
+                try {
+                    const [jobsSnapRes, jobsTblRes, ordSnapRes, ordTblRes] = await Promise.all([
+                        sb.from('erp_settings').select('setting_value').eq('setting_key', 'jobs_full_snapshot_v1').maybeSingle(),
+                        sb.from('work_orders').select('*').order('created_at', { ascending: false }).limit(500),
+                        sb.from('erp_settings').select('setting_value').eq('setting_key', 'orders_full_snapshot_v1').maybeSingle(),
+                        sb.from('orders').select('*').order('created_at', { ascending: false }).limit(500)
+                    ]);
+                    if (jobsSnapRes && !jobsSnapRes.error && jobsSnapRes.data && jobsSnapRes.data.setting_value && Array.isArray(jobsSnapRes.data.setting_value.jobs)) {
+                        jobsSnapRes.data.setting_value.jobs.forEach(j => {
+                            if (j && (j.job_no || j.id)) jobsMap.set(String(j.job_no || j.id).toUpperCase(), j);
+                        });
+                    }
+                    if (jobsTblRes && !jobsTblRes.error && Array.isArray(jobsTblRes.data)) {
+                        jobsTblRes.data.forEach(j => {
+                            if (j && (j.job_no || j.id)) {
+                                const k = String(j.job_no || j.id).toUpperCase();
+                                if (!jobsMap.has(k)) jobsMap.set(k, j);
+                            }
+                        });
+                    }
+                    if (ordSnapRes && !ordSnapRes.error && ordSnapRes.data && ordSnapRes.data.setting_value && Array.isArray(ordSnapRes.data.setting_value.orders)) {
+                        ordSnapRes.data.setting_value.orders.forEach(o => {
+                            if (o && (o.order_no || o.sales_no || o.id)) ordersMap.set(String(o.order_no || o.sales_no || o.id).toUpperCase(), o);
+                        });
+                    }
+                    if (ordTblRes && !ordTblRes.error && Array.isArray(ordTblRes.data)) {
+                        ordTblRes.data.forEach(o => {
+                            if (o && (o.order_no || o.sales_no || o.id)) {
+                                const k = String(o.order_no || o.sales_no || o.id).toUpperCase();
+                                if (!ordersMap.has(k)) ordersMap.set(k, o);
+                            }
+                        });
+                    }
+                } catch (_) {}
+                return {
+                    jobs: Array.from(jobsMap.values()),
+                    orders: Array.from(ordersMap.values())
+                };
+            }
+
+            let activeCtx = null;
+
+            function renderContext(ctx) {
+                const mountEl = document.getElementById('wdViewerMount');
+                const badgeEl = document.getElementById('wdTopJobBadge');
+                const metaEl = document.getElementById('wdTopMetaText');
+                if (!mountEl) return;
+
+                if (!ctx || !ctx.job) {
+                    if (badgeEl) badgeEl.textContent = 'Not Found';
+                    if (metaEl) metaEl.textContent = '';
+                    mountEl.innerHTML = `
+                        <div class="wd-status-card">
+                            <h2>Work Direction Not Found</h2>
+                            <p>The requested Job Sheet could not be located locally or in Supabase cloud.</p>
+                            <button type="button" class="wd-btn wd-btn-primary" onclick="window.location.reload()">Retry Sync</button>
+                        </div>
+                    `;
+                    return;
+                }
+
+                activeCtx = ctx;
+                const d = window.ERPWorkDirection.deriveWorkDirectionData(ctx.job, ctx.order, ctx.itemObj);
+                const jobNoText = d.jobNo || ctx.job.job_no || 'W/D';
+                const custText = d.customerName || ctx.job.customer_name || '';
+                const orderNoText = ctx.job.sales_no || ctx.job.order_no || (ctx.order && (ctx.order.sales_no || ctx.order.order_no)) || '';
+                const modelText = d.rawModel || ctx.job.product_model || ctx.job.product_code || '';
+
+                document.title = `${jobNoText}${custText ? ' · ' + custText : ''} — Work Direction`;
+                if (badgeEl) badgeEl.textContent = jobNoText;
+                if (metaEl) {
+                    const parts = [
+                        orderNoText ? `Sales# ${orderNoText}` : '',
+                        custText,
+                        modelText ? `${modelText} (${d.widthMm}×${d.projMm}mm)` : ''
+                    ].filter(Boolean);
+                    metaEl.textContent = parts.join('  ·  ');
+                }
+
+                const btnPrintTopSpan = document.querySelector('#btnWdPrintTop span');
+                if (btnPrintTopSpan) {
+                    btnPrintTopSpan.textContent = (d && d.isLouvreFlex) ? 'Print Full 4-Page Pack' : 'Print Full 5-Page Pack';
+                }
+
+                window.ERPWorkDirection.mountWorkDirectionIntoContainer(mountEl, ctx.job, ctx.order, ctx.itemObj);
+            }
+
+            async function bootstrapViewer(forceCloud = false) {
+                const auth = ensureViewerAuth();
+                if (!auth) return;
+
+                const params = new URLSearchParams(window.location.search || '');
+                let localJobs = readAllLocalJobs();
+                let localOrders = readAllLocalOrders();
+                let ctx = findContextFromSources(params, localJobs, localOrders);
+
+                if (ctx.job && !forceCloud) {
+                    renderContext(ctx);
+                }
+
+                // Always pull cloud if missing locally or when Sync Latest is clicked
+                if (!ctx.job || !ctx.order || forceCloud) {
+                    const cloud = await pullCloudJobsAndOrders();
+                    const mergedJobs = [...localJobs, ...cloud.jobs];
+                    const mergedOrders = [...localOrders, ...cloud.orders];
+                    const freshCtx = findContextFromSources(params, mergedJobs, mergedOrders);
+                    if (freshCtx.job) {
+                        renderContext(freshCtx);
+                    } else if (!ctx.job) {
+                        renderContext(null);
+                    }
+                }
+            }
+
+            document.addEventListener('DOMContentLoaded', () => {
+                if (window.lucide) {
+                    try { window.lucide.createIcons(); } catch (_) {}
+                }
+
+                const btnReload = document.getElementById('btnWdReloadSync');
+                if (btnReload) {
+                    btnReload.addEventListener('click', () => bootstrapViewer(true));
+                }
+
+                const btnPrintTop = document.getElementById('btnWdPrintTop');
+                if (btnPrintTop) {
+                    btnPrintTop.addEventListener('click', () => {
+                        if (activeCtx && window.ERPWorkDirection && typeof window.ERPWorkDirection.printFullWorkDirection === 'function') {
+                            window.ERPWorkDirection.printFullWorkDirection(activeCtx.job, activeCtx.order, activeCtx.itemObj);
+                        } else {
+                            window.print();
+                        }
+                    });
+                }
+
+                const btnCloseTab = document.getElementById('btnWdCloseTab');
+                if (btnCloseTab) {
+                    btnCloseTab.addEventListener('click', () => {
+                        window.close();
+                    });
+                }
+
+                bootstrapViewer(false);
+            });
+        })();
+    </script>
+</body>
+</html>

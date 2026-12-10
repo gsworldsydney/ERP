@@ -4,6 +4,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Smart Factory 3D Inventory Kiosk</title>
+    <script>(function(){try{var t=localStorage.getItem('gsworld_erp_theme_v2');document.documentElement.setAttribute('data-theme',t==='dark-glass'?'dark-glass':'light-glass');}catch(e){document.documentElement.setAttribute('data-theme','light-glass');}})();</script>
+    <!-- Pretendard & JetBrains Mono Fonts (ERP System Unified) -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&display=swap">
     <!-- Tailwind CSS 로드 -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- Three.js 및 OrbitControls 로드 -->
@@ -18,7 +22,7 @@
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <!-- Supabase JS v2 SDK (실시간 클라우드 DB 동기화) -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    <link rel="stylesheet" href="styles.css?v=32">
+    <link rel="stylesheet" href="styles.css?v=34">
 </head>
 <body class="bg-slate-950 text-slate-100 h-screen w-screen flex flex-col">
 
@@ -30,11 +34,9 @@
                 <i class="fa-solid fa-industry text-xl"></i>
             </div>
             <div class="min-w-0">
-                <h1 class="text-lg md:text-xl font-bold tracking-tight text-white flex items-center gap-2 whitespace-nowrap">
-                    SMART FACTORY <span class="text-sky-400">3D INVENTORY</span>
-                    <span class="text-xs bg-sky-500/20 text-sky-300 border border-sky-500/30 px-2 py-0.5 rounded-full font-medium">KIOSK</span>
+                <h1 id="header-main-title" class="text-lg md:text-xl font-bold tracking-tight text-white flex items-center gap-2 whitespace-nowrap">
+                    INVENTORY <span class="text-sky-400">STATUS</span>
                 </h1>
-                <p id="header-subtitle" class="text-xs text-slate-400 hidden sm:block truncate">Click any 3D Rack to inspect stored aluminum profiles and stock.</p>
             </div>
         </div>
 
@@ -47,7 +49,7 @@
                 </button>
                 <button id="nav-inv-btn" onclick="switchPage('inventory')" class="px-3.5 py-1.5 rounded-lg text-xs font-medium text-slate-300 hover:text-white transition flex items-center gap-1.5 whitespace-nowrap">
                     <i class="fa-solid fa-boxes-stacked"></i>
-                    <span data-i18n="nav_inv">Full Inventory</span>
+                    <span data-i18n="nav_inv">Inventory Status</span>
                     <span id="nav-inv-count" class="px-1.5 py-0.2 rounded-md bg-slate-800 text-sky-300 text-[10px] font-mono">0</span>
                     <span id="nav-inv-alert-badge" class="hidden px-1.5 py-0.2 rounded-md text-[10px] font-bold"></span>
                 </button>
@@ -75,52 +77,10 @@
                 </div>
             </div>
 
-            <!-- 관리자 전용: Profile List / Part List 마스터 관리 버튼 -->
-            <button id="btn-profile-list" onclick="openCatalogModal('PROFILE')" class="bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-300 px-3 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-lg" title="Manage Master Profile List">
-                <i class="fa-solid fa-table-list"></i>
-                <span class="hidden sm:inline" data-i18n="btn_profile_list">Profile List</span>
-                <span id="hdr-count-profile" class="px-1.5 py-0.2 rounded-md bg-sky-500/25 text-sky-200 text-[10px] font-mono">0</span>
-            </button>
-            <button id="btn-part-list" onclick="openCatalogModal('PART')" class="bg-violet-500/15 hover:bg-violet-500/25 border border-violet-500/40 text-violet-300 px-3 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-lg" title="Manage Master Part List">
-                <i class="fa-solid fa-screwdriver-wrench"></i>
-                <span class="hidden sm:inline" data-i18n="btn_part_list">Part List</span>
-                <span id="hdr-count-part" class="px-1.5 py-0.2 rounded-md bg-violet-500/25 text-violet-200 text-[10px] font-mono">0</span>
-            </button>
-
-            <!-- Supabase 클라우드 DB 상태/설정 & 즉시 저장 버튼 (Live Sync는 관리자 전용) -->
-            <button id="btn-cloud-config" onclick="openSupabaseModal()" class="admin-only hidden bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 px-3 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-lg" title="Supabase Real-Time Cloud DB Settings">
-                <span id="cloud-status-dot" class="w-2 h-2 rounded-full bg-slate-500 inline-block"></span>
-                <i class="fa-solid fa-database text-sky-400"></i>
-                <span id="cloud-status-text" class="hidden sm:inline" data-i18n="cloud_disconnected">DB Setup</span>
-            </button>
-
-            <button id="btn-cloud-push" onclick="pushToSupabaseManual()" class="bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-300 px-3 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-lg" title="Save current layout & inventory to Supabase now">
-                <i class="fa-solid fa-cloud-arrow-up"></i>
-                <span class="hidden sm:inline" data-i18n="btn_cloud_save">Save Cloud</span>
-            </button>
-
-            <!-- data.json 내보내기 버튼 (관리자 전용) -->
-            <button id="btn-save-json" onclick="downloadDataJson()" class="admin-only hidden bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-500/40 text-indigo-300 px-3 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-lg" title="Download data.json for deployment">
-                <i class="fa-solid fa-code"></i>
-                <span class="hidden sm:inline" data-i18n="btn_save_json">Save data.json</span>
-            </button>
-
-            <!-- 공유용 HTML 저장 버튼 (관리자 전용) -->
-            <button id="btn-save-html" onclick="downloadShareableHtml()" class="admin-only hidden bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 px-3 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-lg" title="Download standalone shareable HTML">
-                <i class="fa-solid fa-file-export"></i>
-                <span class="hidden sm:inline" data-i18n="btn_save_html">Save for Share</span>
-            </button>
-
             <!-- 관리자 모드 잠금 / 해제 버튼 -->
             <button id="btn-admin-toggle" onclick="onAdminToggleClick()" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 px-3 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-lg" title="Admin Mode Login / Lock">
                 <i id="admin-lock-icon" class="fa-solid fa-lock text-slate-400"></i>
                 <span id="admin-lock-text" class="hidden sm:inline" data-i18n="admin_locked">Admin</span>
-            </button>
-
-            <!-- 오른쪽 상단 한/영 언어 전환 지구본 버튼 -->
-            <button id="btn-lang-toggle" onclick="toggleLanguage()" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 hover:border-sky-400/60 text-slate-200 px-3 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-lg" title="Switch Language (English / 한국어)">
-                <i class="fa-solid fa-globe text-sky-400 text-sm"></i>
-                <span id="lang-label">한글</span>
             </button>
         </div>
     </header>
@@ -340,15 +300,29 @@
         </aside>
     </main>
 
-    <!-- 메인 컨텐츠 영역 2: 전체 프로파일 인벤토리 통합 관리 페이지 (테이블 + 우측 3D 위치 프리뷰) -->
-    <section id="inventory-page" class="hidden flex-1 flex flex-col lg:flex-row overflow-hidden bg-slate-950">
-        <!-- 좌측/중앙: 테이블 기반 통합 인벤토리 영역 -->
+    <!-- 메인 컨텐츠 영역 2: 전체 프로파일 인벤토리 통합 관리 페이지 (풀와이드 테이블) -->
+    <section id="inventory-page" class="hidden flex-1 flex flex-col overflow-hidden bg-slate-950">
+        <!-- 통합 인벤토리 영역 (전체 폭) -->
         <div class="flex-1 min-w-0 flex flex-col overflow-hidden">
-            <!-- 상단 검색, 재고 알림 KPI & 필터 툴바 -->
+            <!-- 상단 Profile / Part 구분 탭 + 검색, 재고 알림 KPI & 필터 툴바 -->
             <div class="px-5 py-3.5 bg-slate-900/60 border-b border-slate-800 space-y-2.5 shrink-0">
-                <!-- 검색창 (확장) + Stock Alerts 카드 -->
+                <!-- Profile / Part 구분 탭 + 검색창 + Stock Alerts 카드 -->
                 <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-                    <div class="relative flex-1 min-w-[240px]">
+                    <!-- Profile / Part 전환 세그먼트 -->
+                    <div id="inv-type-switcher" class="inline-flex items-center bg-slate-900 p-1 rounded-xl border border-slate-800 shrink-0 self-start sm:self-auto">
+                        <button id="inv-type-tab-profile" onclick="setInvItemTypeTab('PROFILE')" class="px-3.5 py-2 rounded-lg text-xs font-bold bg-sky-500 text-slate-950 transition flex items-center gap-1.5 shadow whitespace-nowrap">
+                            <i class="fa-solid fa-layer-group"></i>
+                            <span data-i18n="tab_inv_profile">Profile</span>
+                            <span id="inv-type-count-profile" class="px-1.5 py-0.2 rounded-md bg-slate-950/20 text-[10px] font-mono">0</span>
+                        </button>
+                        <button id="inv-type-tab-part" onclick="setInvItemTypeTab('PART')" class="px-3.5 py-2 rounded-lg text-xs font-medium text-slate-300 hover:text-white transition flex items-center gap-1.5 whitespace-nowrap">
+                            <i class="fa-solid fa-screwdriver-wrench"></i>
+                            <span data-i18n="tab_inv_part">Part</span>
+                            <span id="inv-type-count-part" class="px-1.5 py-0.2 rounded-md bg-slate-800 text-violet-300 text-[10px] font-mono">0</span>
+                        </button>
+                    </div>
+
+                    <div class="relative flex-1 min-w-[220px]">
                         <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm"></i>
                         <input type="text" id="inv-search-input" oninput="renderInventoryPage()" data-i18n-placeholder="inv_search_ph" placeholder="Search code, name, length, color, rack..."
                             class="w-full bg-slate-900 border border-slate-700 rounded-xl pl-10 pr-4 py-2.5 text-sm text-white placeholder-slate-400 focus:outline-none focus:border-sky-400 shadow-inner transition">
@@ -366,41 +340,54 @@
                 </div>
 
                 <!-- 필터 & 액션 바 -->
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                    <div class="flex flex-wrap items-center gap-2">
-                        <select id="inv-filter-fac" onchange="renderInventoryPage()" class="bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-sky-400">
+                <div class="flex flex-wrap items-center justify-between gap-2.5">
+                    <div class="flex flex-wrap items-center gap-2.5">
+                        <!-- Profile 전용 필터 -->
+                        <select id="inv-filter-fac" onchange="renderInventoryPage()" class="bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2 text-[13px] font-medium text-slate-200 focus:outline-none focus:border-sky-400">
                             <option value="ALL" data-i18n="opt_all_fac">All Facs</option>
                             <option value="Fac C">Fac C</option>
                             <option value="Fac A">Fac A</option>
                             <option value="Fac B">Fac B</option>
                         </select>
 
-                        <select id="inv-filter-floor" onchange="renderInventoryPage()" class="bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-sky-400">
+                        <select id="inv-filter-floor" onchange="renderInventoryPage()" class="bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2 text-[13px] font-medium text-slate-200 focus:outline-none focus:border-sky-400">
                             <option value="ALL" data-i18n="opt_all_floor">All Floors</option>
                             <option value="GROUND">1F</option>
                             <option value="MEZZANINE">2F</option>
                         </select>
 
-                        <div class="flex items-center bg-slate-900 p-0.5 rounded-xl border border-slate-800 text-[11px]">
-                            <button id="inv-chip-all" onclick="setInvQuickFilter('all')" class="px-2.5 py-1 rounded-lg font-bold bg-sky-500 text-slate-950 transition" data-i18n="chip_all">All</button>
-                            <button id="inv-chip-multi" onclick="setInvQuickFilter('multi')" class="px-2.5 py-1 rounded-lg font-medium text-slate-300 hover:text-white transition" data-i18n="chip_multi">Multi-Loc</button>
-                            <button id="inv-chip-low" onclick="setInvQuickFilter('low')" class="px-2.5 py-1 rounded-lg font-medium text-slate-300 hover:text-white transition" data-i18n="chip_low">Alerts</button>
-                            <button id="inv-chip-warning" onclick="setInvQuickFilter('warning')" class="px-2.5 py-1 rounded-lg font-medium text-amber-300 hover:text-amber-200 transition" data-i18n="chip_warning">Warning</button>
-                            <button id="inv-chip-danger" onclick="setInvQuickFilter('danger')" class="px-2.5 py-1 rounded-lg font-medium text-rose-300 hover:text-rose-200 transition" data-i18n="chip_danger">Danger</button>
+                        <!-- Part 전용 필터 -->
+                        <select id="inv-filter-parttype" onchange="renderInventoryPage()" class="hidden bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2 text-[13px] font-medium text-slate-200 focus:outline-none focus:border-sky-400">
+                            <option value="ALL">All Types</option>
+                            <option value="PART">PART</option>
+                            <option value="BRACKET">BRACKET</option>
+                            <option value="IDLER">IDLER</option>
+                        </select>
+
+                        <select id="inv-filter-partcolor" onchange="renderInventoryPage()" class="hidden bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2 text-[13px] font-medium text-slate-200 focus:outline-none focus:border-sky-400">
+                            <option value="ALL">All Colors</option>
+                        </select>
+
+                        <div class="flex items-center bg-slate-900 p-1 rounded-xl border border-slate-800 text-[13px]">
+                            <button id="inv-chip-all" onclick="setInvQuickFilter('all')" class="px-3.5 py-1.5 rounded-lg font-bold bg-sky-500 text-slate-950 transition" data-i18n="chip_all">All</button>
+                            <button id="inv-chip-multi" onclick="setInvQuickFilter('multi')" class="px-3.5 py-1.5 rounded-lg font-medium text-slate-300 hover:text-white transition" data-i18n="chip_multi">Multi-Loc</button>
+                            <button id="inv-chip-low" onclick="setInvQuickFilter('low')" class="px-3.5 py-1.5 rounded-lg font-medium text-slate-300 hover:text-white transition" data-i18n="chip_low">Alerts</button>
+                            <button id="inv-chip-warning" onclick="setInvQuickFilter('warning')" class="px-3.5 py-1.5 rounded-lg font-medium text-amber-300 hover:text-amber-200 transition" data-i18n="chip_warning">Warning</button>
+                            <button id="inv-chip-danger" onclick="setInvQuickFilter('danger')" class="px-3.5 py-1.5 rounded-lg font-medium text-rose-300 hover:text-rose-200 transition" data-i18n="chip_danger">Danger</button>
                         </div>
                     </div>
 
-                    <div class="flex items-center flex-wrap gap-1.5">
-                        <button onclick="toggleAllInventoryGroups(true)" class="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-[11px] transition" data-i18n="btn_expand_all">Expand All</button>
-                        <button onclick="toggleAllInventoryGroups(false)" class="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-[11px] transition" data-i18n="btn_collapse_all">Collapse All</button>
-                        <button onclick="exportToExcel()" class="px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold transition flex items-center gap-1" title="Export Excel (.xlsx)">
+                    <div class="flex items-center flex-wrap gap-2">
+                        <button id="inv-btn-expand-all" onclick="toggleAllInventoryGroups(true)" class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-[13px] font-medium transition" data-i18n="btn_expand_all">Expand All</button>
+                        <button id="inv-btn-collapse-all" onclick="toggleAllInventoryGroups(false)" class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-[13px] font-medium transition" data-i18n="btn_collapse_all">Collapse All</button>
+                        <button onclick="exportCurrentInventoryTabToExcel()" class="px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-[13px] font-bold transition flex items-center gap-1.5" title="Export Excel (.xlsx)">
                             <i class="fa-solid fa-file-excel"></i> <span data-i18n="btn_excel_export">Export</span>
                         </button>
-                        <button onclick="triggerExcelImport()" class="px-2.5 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-[11px] font-bold transition flex items-center gap-1" title="Import Excel (.xlsx, .xls, .csv)">
+                        <button id="inv-btn-import-excel" onclick="triggerExcelImport()" class="px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-[13px] font-bold transition flex items-center gap-1.5" title="Import Excel (.xlsx, .xls, .csv)">
                             <i class="fa-solid fa-file-import"></i> <span data-i18n="btn_excel_import">Import</span>
                         </button>
                         <input type="file" id="excel-file-input" accept=".xlsx,.xls,.csv" class="hidden" onchange="handleExcelFileSelect(event)">
-                        <button onclick="openInventoryAddModal()" class="px-3 py-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-bold transition flex items-center gap-1 shadow">
+                        <button id="inv-btn-stock-in" onclick="openInventoryAddModal()" class="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-[13px] font-bold transition flex items-center gap-1.5 shadow">
                             <i class="fa-solid fa-plus"></i> <span data-i18n="btn_inv_add">Stock In</span>
                         </button>
                     </div>
@@ -418,63 +405,28 @@
                                 <span data-i18n="th_code">Code</span> <span id="sort-ind-code" class="text-sky-400 ml-0.5"></span>
                             </th>
                             <th onclick="setInventorySort('name')" class="py-2.5 px-2 font-semibold cursor-pointer hover:text-white min-w-[160px]">
-                                <span data-i18n="th_name">Profile Name</span> <span id="sort-ind-name" class="text-sky-400 ml-0.5">▲</span>
+                                <span id="inv-th-name-label" data-i18n="th_name">Profile Name</span> <span id="sort-ind-name" class="text-sky-400 ml-0.5">▲</span>
                             </th>
                             <th onclick="setInventorySort('length')" class="py-2.5 px-2 font-semibold cursor-pointer hover:text-white whitespace-nowrap w-20">
-                                <span data-i18n="th_length">Length</span> <span id="sort-ind-length" class="text-sky-400 ml-0.5"></span>
+                                <span id="inv-th-len-label" data-i18n="th_length">Length</span> <span id="sort-ind-length" class="text-sky-400 ml-0.5"></span>
                             </th>
-                            <th onclick="setInventorySort('color')" class="py-2.5 px-2 font-semibold cursor-pointer hover:text-white whitespace-nowrap w-20">
+                            <th onclick="setInventorySort('color')" class="py-2.5 px-2 font-semibold cursor-pointer hover:text-white whitespace-nowrap w-24">
                                 <span data-i18n="th_color">Color</span> <span id="sort-ind-color" class="text-sky-400 ml-0.5"></span>
                             </th>
-                            <th class="py-2.5 px-2 font-semibold min-w-[170px]" data-i18n="th_locations">Locations (Click for 3D)</th>
+                            <th id="inv-th-loc-label" class="py-2.5 px-2 font-semibold min-w-[170px]" data-i18n="th_locations">Locations (Click for 3D)</th>
                             <th onclick="setInventorySort('totalQty')" class="py-2.5 px-2 font-semibold text-right cursor-pointer hover:text-white whitespace-nowrap w-28">
                                 <span data-i18n="th_total">Total</span> <span id="sort-ind-totalQty" class="text-sky-400 ml-0.5"></span>
                             </th>
                             <th onclick="setInventorySort('safetyStock')" class="py-2.5 px-2 font-semibold text-right cursor-pointer hover:text-white whitespace-nowrap w-28">
                                 <span data-i18n="th_safety">Safety Stock</span> <span id="sort-ind-safetyStock" class="text-sky-400 ml-0.5"></span>
                             </th>
-                            <th class="py-2.5 pl-2 pr-4 font-semibold text-right whitespace-nowrap w-28" data-i18n="th_actions">Actions</th>
+                            <th class="py-2.5 pl-2 pr-4 font-semibold text-right whitespace-nowrap w-32" data-i18n="th_actions">Actions</th>
                         </tr>
                     </thead>
                     <tbody id="inv-table-body" class="divide-y divide-slate-800/80"></tbody>
                 </table>
             </div>
         </div>
-
-        <!-- 우측: 실시간 3D 위치 미리보기 패널 -->
-        <aside id="inv-map-preview-panel" class="w-full lg:w-[430px] xl:w-[490px] h-[320px] lg:h-full bg-slate-900 border-t lg:border-t-0 lg:border-l border-slate-800 flex flex-col shrink-0 z-10">
-            <div class="px-4 py-3 border-b border-slate-800 bg-slate-900/90 space-y-2 shrink-0">
-                <div class="flex items-center justify-between gap-2">
-                    <div class="min-w-0">
-                        <div class="flex items-center gap-1.5">
-                            <span class="text-xs font-bold text-sky-400 flex items-center gap-1.5">
-                                <i class="fa-solid fa-location-crosshairs"></i> <span data-i18n="preview_title">3D Location</span>
-                            </span>
-                            <span id="inv-preview-badge" class="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-[11px] font-mono text-slate-200 truncate">Select an item</span>
-                        </div>
-                        <p id="inv-preview-sub" class="text-[11px] text-slate-400 truncate mt-0.5" data-i18n="preview_hint">Click a row or location chip to highlight it on the 3D map.</p>
-                    </div>
-                    <button id="inv-preview-open-map-btn" onclick="openPreviewInFullMap()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-sky-500/20 border border-slate-700 hover:border-sky-400 text-[11px] text-slate-200 hover:text-sky-300 font-medium transition shrink-0 flex items-center gap-1" title="Open in full 3D map">
-                        <i class="fa-solid fa-up-right-from-square"></i> <span data-i18n="btn_open_full_map">Expand</span>
-                    </button>
-                </div>
-
-                <!-- 선택된 품목의 위치 칩 + 층 필터 -->
-                <div class="flex flex-wrap items-center justify-between gap-1.5">
-                    <div id="inv-preview-locs" class="flex flex-wrap items-center gap-1"></div>
-                    <div class="flex items-center gap-1 ml-auto bg-slate-950 p-0.5 rounded-lg border border-slate-800 text-[10px]">
-                        <button onclick="setFloorFilter('ALL')" class="px-2 py-0.5 rounded text-slate-300 hover:bg-slate-800 transition" data-i18n="floor_short_all">All</button>
-                        <button onclick="setFloorFilter('GROUND')" class="px-2 py-0.5 rounded text-slate-300 hover:bg-slate-800 transition">1F</button>
-                        <button onclick="setFloorFilter('MEZZANINE')" class="px-2 py-0.5 rounded text-slate-300 hover:bg-slate-800 transition">2F</button>
-                        <button onclick="resetPreviewCamera()" class="px-2 py-0.5 rounded text-sky-400 hover:bg-slate-800 transition" title="Full Factory View"><i class="fa-solid fa-compress"></i></button>
-                        <button id="inv-btn-floor-plan" onclick="toggleFloorPlanView()" class="px-2 py-0.5 rounded text-slate-300 hover:bg-slate-800 transition" title="Floor Plan View"><i class="fa-solid fa-map"></i></button>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Live Three.js 캔버스가 이동해 들어오는 호스트 컨테이너 -->
-            <div id="inv-3d-host" class="flex-1 relative bg-slate-950 min-h-0"></div>
-        </aside>
     </section>
 
     <!-- 모달 1: 랙(Rack) 추가 / 정보 수정 모달 -->
@@ -1027,7 +979,7 @@
         <span id="toast-text">Message</span>
     </div>
 
-    <script src="../js/parts-master-data.js?v=96"></script>
-    <script src="app.js?v=35"></script>
+    <script src="../js/parts-master-data.js?v=108"></script>
+    <script src="app.js?v=49"></script>
 </body>
 </html>

@@ -1,7 +1,81 @@
+/* ==========================================================================
+   SMART FACTORY 3D MAP & INVENTORY STATUS — ERP Theme Sync (Light / Dark Glass)
+   Matches GSWORLD TOTAL ERP SYSTEM (css/dark-glass-theme.css)
+   ========================================================================== */
+
+:root,
+html[data-theme="light-glass"] {
+    color-scheme: light;
+    --erp-font-sans: "Pretendard", "Inter", "Noto Sans KR", "Malgun Gothic", -apple-system, BlinkMacSystemFont, sans-serif;
+    --erp-font-mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+
+    --erp-bg: #eef2f7;
+    --erp-bg-elevated: #e4eaf3;
+    --erp-topbar: rgba(247, 250, 253, 0.92);
+    --erp-surface: rgba(255, 255, 255, 0.9);
+    --erp-surface-solid: #ffffff;
+    --erp-surface-subtle: #f8fafc;
+    --erp-surface-hover: #f1f5f9;
+    --erp-surface-input: #ffffff;
+    --erp-pill-track: rgba(15, 23, 42, 0.06);
+
+    --erp-border: rgba(15, 23, 42, 0.1);
+    --erp-border-strong: rgba(15, 23, 42, 0.17);
+
+    --erp-text: #0f172a;
+    --erp-text-secondary: #334155;
+    --erp-text-muted: #64748b;
+
+    --erp-primary: #2563eb;
+    --erp-primary-hover: #1d4ed8;
+    --erp-primary-soft: rgba(37, 99, 235, 0.12);
+    --erp-sky-text: #0284c7;
+    --erp-emerald-text: #059669;
+    --erp-amber-text: #b45309;
+    --erp-rose-text: #be123c;
+    --erp-violet-text: #6d28d9;
+    --erp-indigo-text: #4338ca;
+    --erp-cyan-text: #0369a1;
+}
+
+html[data-theme="dark-glass"] {
+    color-scheme: dark;
+    --erp-font-sans: "Pretendard", "Inter", "Noto Sans KR", "Malgun Gothic", -apple-system, BlinkMacSystemFont, sans-serif;
+    --erp-font-mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+
+    --erp-bg: #0e1014;
+    --erp-bg-elevated: #151921;
+    --erp-topbar: rgba(16, 19, 25, 0.88);
+    --erp-surface: rgba(26, 30, 39, 0.88);
+    --erp-surface-solid: #151921;
+    --erp-surface-subtle: rgba(255, 255, 255, 0.04);
+    --erp-surface-hover: rgba(34, 40, 52, 0.9);
+    --erp-surface-input: rgba(13, 16, 22, 0.86);
+    --erp-pill-track: rgba(255, 255, 255, 0.055);
+
+    --erp-border: rgba(255, 255, 255, 0.09);
+    --erp-border-strong: rgba(255, 255, 255, 0.16);
+
+    --erp-text: #f4f6fa;
+    --erp-text-secondary: #cfd6e4;
+    --erp-text-muted: #8b95a9;
+
+    --erp-primary: #2563eb;
+    --erp-primary-hover: #1d4ed8;
+    --erp-primary-soft: rgba(59, 130, 246, 0.16);
+}
+
 body {
-    font-family: 'Inter', 'Noto Sans KR', sans-serif;
+    font-family: var(--erp-font-sans);
     overflow: hidden;
     user-select: none;
+    background-color: var(--erp-bg) !important;
+    color: var(--erp-text) !important;
+    transition: background-color 0.25s ease, color 0.2s ease;
+}
+
+.font-mono {
+    font-family: var(--erp-font-mono) !important;
 }
 
 #canvas-container {
@@ -10,31 +84,356 @@ body {
     position: relative;
 }
 
-/* 커스텀 스크롤바 */
+/* 커스텀 스크롤바 (ERP 테마와 통일) */
 ::-webkit-scrollbar {
-    width: 6px;
+    width: 7px;
+    height: 7px;
 }
 
 ::-webkit-scrollbar-track {
-    background: rgba(15, 23, 42, 0.5);
+    background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-    background: rgba(56, 189, 248, 0.5);
-    border-radius: 3px;
+    background: var(--erp-border-strong);
+    border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-    background: rgba(56, 189, 248, 0.8);
+    background: var(--erp-text-muted);
 }
 
 /* 펄스 애니메이션 */
 @keyframes pulse-ring {
-    0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.7); }
-    70% { transform: scale(1); box-shadow: 0 0 0 10px rgba(56, 189, 248, 0); }
-    100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(56, 189, 248, 0); }
+    0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.55); }
+    70% { transform: scale(1); box-shadow: 0 0 0 10px rgba(37, 99, 235, 0); }
+    100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(37, 99, 235, 0); }
 }
 
 .kiosk-badge {
     animation: pulse-ring 2s infinite;
+}
+
+/* ==========================================================================
+   DARK GLASS THEME REFINEMENT (Matches ERP #0e1014 / #151921 Glass Palette)
+   ========================================================================== */
+html[data-theme="dark-glass"] body,
+html[data-theme="dark-glass"] #canvas-wrapper,
+html[data-theme="dark-glass"] #inventory-page {
+    background-color: var(--erp-bg) !important;
+}
+
+html[data-theme="dark-glass"] header {
+    background-color: var(--erp-topbar) !important;
+    border-color: var(--erp-border) !important;
+}
+
+html[data-theme="dark-glass"] #map-page > aside {
+    background-color: var(--erp-bg-elevated) !important;
+    border-color: var(--erp-border) !important;
+}
+
+html[data-theme="dark-glass"] #page-nav-switcher {
+    background-color: rgba(11, 14, 20, 0.85) !important;
+    border-color: var(--erp-border) !important;
+}
+
+/* ==========================================================================
+   LIGHT GLASS THEME (Matches ERP Default #eef2f7 / Frosted White Palette)
+   ========================================================================== */
+html[data-theme="light-glass"] body,
+html[data-theme="light-glass"] #map-page,
+html[data-theme="light-glass"] #canvas-wrapper,
+html[data-theme="light-glass"] #inventory-page {
+    background-color: var(--erp-bg) !important;
+    color: var(--erp-text) !important;
+}
+
+/* Top Header & Navigation Switcher */
+html[data-theme="light-glass"] header {
+    background-color: var(--erp-topbar) !important;
+    border-color: var(--erp-border) !important;
+    box-shadow: 0 2px 12px rgba(15, 23, 42, 0.05);
+}
+
+html[data-theme="light-glass"] #page-nav-switcher,
+html[data-theme="light-glass"] #inv-type-switcher {
+    background-color: var(--erp-pill-track) !important;
+    border-color: var(--erp-border) !important;
+    box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.06) !important;
+}
+
+/* Active Sapphire Blue Pill Buttons */
+html[data-theme="light-glass"] #nav-map-btn.bg-sky-500,
+html[data-theme="light-glass"] #nav-inv-btn.bg-sky-500,
+html[data-theme="light-glass"] #inv-type-tab-profile.bg-sky-500,
+html[data-theme="light-glass"] #inv-type-tab-part.bg-violet-500,
+html[data-theme="light-glass"] .zone-btn.bg-sky-500,
+html[data-theme="light-glass"] #inv-chip-all.bg-sky-500,
+html[data-theme="light-glass"] #inv-chip-multi.bg-sky-500,
+html[data-theme="light-glass"] #inv-chip-low.bg-sky-500,
+html[data-theme="light-glass"] #cat-tab-profile.bg-sky-500 {
+    background-color: var(--erp-primary) !important;
+    color: #ffffff !important;
+    box-shadow: 0 3px 10px rgba(37, 99, 235, 0.28) !important;
+}
+
+html[data-theme="light-glass"] #inv-type-tab-part.bg-violet-500 {
+    background-color: #7c3aed !important;
+    box-shadow: 0 3px 10px rgba(124, 58, 237, 0.28) !important;
+}
+
+html[data-theme="light-glass"] #inv-type-tab-profile.bg-sky-500 #inv-type-count-profile,
+html[data-theme="light-glass"] #inv-type-tab-part.bg-violet-500 #inv-type-count-part {
+    background-color: rgba(255, 255, 255, 0.22) !important;
+    color: #ffffff !important;
+}
+
+html[data-theme="light-glass"] button.bg-sky-500:not(#nav-map-btn):not(#nav-inv-btn) {
+    background-color: var(--erp-primary) !important;
+    color: #ffffff !important;
+}
+html[data-theme="light-glass"] button.bg-sky-500:hover {
+    background-color: var(--erp-primary-hover) !important;
+}
+
+html[data-theme="light-glass"] #nav-inv-btn.bg-sky-500 #nav-inv-count {
+    background-color: rgba(255, 255, 255, 0.22) !important;
+    color: #ffffff !important;
+}
+
+/* Primary Slate Background Surfaces Remapped to Light Glass */
+html[data-theme="light-glass"] .bg-slate-950,
+html[data-theme="light-glass"] .bg-slate-950\/90,
+html[data-theme="light-glass"] .bg-slate-950\/80,
+html[data-theme="light-glass"] .bg-slate-950\/60 {
+    background-color: var(--erp-surface-subtle) !important;
+}
+
+/* Modal Backdrops stay softly dimmed */
+html[data-theme="light-glass"] .fixed.inset-0.bg-slate-950\/80,
+html[data-theme="light-glass"] .fixed.inset-0.bg-slate-950\/85 {
+    background-color: rgba(15, 23, 42, 0.38) !important;
+}
+
+html[data-theme="light-glass"] .bg-slate-900,
+html[data-theme="light-glass"] .bg-slate-900\/95,
+html[data-theme="light-glass"] .bg-slate-900\/90,
+html[data-theme="light-glass"] .bg-slate-900\/80,
+html[data-theme="light-glass"] .bg-slate-900\/60,
+html[data-theme="light-glass"] .bg-slate-900\/50 {
+    background-color: var(--erp-surface) !important;
+}
+
+html[data-theme="light-glass"] .bg-slate-900\/40 {
+    background-color: rgba(241, 245, 249, 0.78) !important;
+}
+
+html[data-theme="light-glass"] .bg-slate-800,
+html[data-theme="light-glass"] .bg-slate-800\/95,
+html[data-theme="light-glass"] .bg-slate-800\/90,
+html[data-theme="light-glass"] .bg-slate-800\/80,
+html[data-theme="light-glass"] .bg-slate-800\/70,
+html[data-theme="light-glass"] .bg-slate-800\/60,
+html[data-theme="light-glass"] .bg-slate-800\/50,
+html[data-theme="light-glass"] .bg-slate-800\/40 {
+    background-color: var(--erp-surface-solid) !important;
+}
+
+html[data-theme="light-glass"] .bg-slate-700 {
+    background-color: #e2e8f0 !important;
+    color: var(--erp-text) !important;
+}
+
+/* Hover Backgrounds */
+html[data-theme="light-glass"] .hover\:bg-slate-900\/80:hover,
+html[data-theme="light-glass"] .hover\:bg-slate-800:hover,
+html[data-theme="light-glass"] .hover\:bg-slate-800\/90:hover,
+html[data-theme="light-glass"] .hover\:bg-slate-800\/70:hover,
+html[data-theme="light-glass"] .hover\:bg-slate-700:hover {
+    background-color: var(--erp-surface-hover) !important;
+}
+
+/* Borders & Dividers */
+html[data-theme="light-glass"] .border-slate-800,
+html[data-theme="light-glass"] .border-slate-800\/80,
+html[data-theme="light-glass"] .border-slate-700,
+html[data-theme="light-glass"] .border-slate-700\/80,
+html[data-theme="light-glass"] .border-slate-700\/60,
+html[data-theme="light-glass"] .border-slate-600 {
+    border-color: var(--erp-border) !important;
+}
+
+html[data-theme="light-glass"] .divide-slate-800\/80 > :not([hidden]) ~ :not([hidden]),
+html[data-theme="light-glass"] .divide-slate-800 > :not([hidden]) ~ :not([hidden]) {
+    border-color: rgba(15, 23, 42, 0.08) !important;
+}
+
+/* Side Panel & Floating Controls */
+html[data-theme="light-glass"] #map-page > aside {
+    background-color: rgba(255, 255, 255, 0.92) !important;
+    border-color: var(--erp-border) !important;
+    box-shadow: -8px 0 28px rgba(15, 23, 42, 0.06) !important;
+}
+
+html[data-theme="light-glass"] #profile-cards > div {
+    background-color: #ffffff !important;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+}
+html[data-theme="light-glass"] #profile-cards > div:hover {
+    background-color: #f8fafc !important;
+}
+
+/* Inventory Status Page Toolbar & Table */
+html[data-theme="light-glass"] #inventory-page > div > div:first-child {
+    background-color: rgba(255, 255, 255, 0.84) !important;
+    border-color: var(--erp-border) !important;
+}
+
+html[data-theme="light-glass"] #inventory-page table {
+    background-color: #ffffff;
+}
+
+html[data-theme="light-glass"] #inventory-page thead,
+html[data-theme="light-glass"] #catalog-modal thead {
+    background-color: #f1f5f9 !important;
+    color: #334155 !important;
+    border-color: var(--erp-border-strong) !important;
+}
+
+html[data-theme="light-glass"] #inv-table-body tr {
+    background-color: #ffffff;
+}
+html[data-theme="light-glass"] #inv-table-body tr.bg-slate-900\/40 {
+    background-color: #f8fafc !important;
+}
+html[data-theme="light-glass"] #inv-table-body tr:hover {
+    background-color: #f1f5f9 !important;
+}
+html[data-theme="light-glass"] #inv-table-body tr.bg-rose-500\/\[0\.06\] {
+    background-color: rgba(225, 29, 72, 0.06) !important;
+}
+html[data-theme="light-glass"] #inv-table-body tr.bg-amber-500\/\[0\.05\] {
+    background-color: rgba(217, 119, 6, 0.07) !important;
+}
+
+/* Alert Banners on Light Surface */
+html[data-theme="light-glass"] .bg-rose-950\/35 {
+    background-color: rgba(254, 226, 226, 0.85) !important;
+    border-color: rgba(225, 29, 72, 0.32) !important;
+}
+html[data-theme="light-glass"] .bg-amber-950\/30 {
+    background-color: rgba(254, 243, 199, 0.85) !important;
+    border-color: rgba(217, 119, 6, 0.35) !important;
+}
+
+/* Typography Contrast on Light Glass */
+html[data-theme="light-glass"] .text-white {
+    color: var(--erp-text) !important;
+}
+/* Keep crisp white text on solid accent buttons */
+html[data-theme="light-glass"] .bg-sky-500,
+html[data-theme="light-glass"] .bg-sky-500 .text-white,
+html[data-theme="light-glass"] .bg-indigo-500,
+html[data-theme="light-glass"] .bg-indigo-500 .text-white,
+html[data-theme="light-glass"] .bg-rose-500,
+html[data-theme="light-glass"] .bg-rose-500 .text-white,
+html[data-theme="light-glass"] .bg-rose-600,
+html[data-theme="light-glass"] .bg-violet-500,
+html[data-theme="light-glass"] .bg-violet-500 .text-white,
+html[data-theme="light-glass"] .bg-emerald-500,
+html[data-theme="light-glass"] .bg-amber-500 {
+    color: #ffffff !important;
+}
+
+html[data-theme="light-glass"] .text-slate-100,
+html[data-theme="light-glass"] .text-slate-200 {
+    color: var(--erp-text) !important;
+}
+html[data-theme="light-glass"] .text-slate-300 {
+    color: var(--erp-text-secondary) !important;
+}
+html[data-theme="light-glass"] .text-slate-400,
+html[data-theme="light-glass"] .text-slate-500 {
+    color: var(--erp-text-muted) !important;
+}
+html[data-theme="light-glass"] .hover\:text-white:hover {
+    color: var(--erp-text) !important;
+}
+
+/* Semantic Accent Text Contrast for Light Backgrounds */
+html[data-theme="light-glass"] .text-sky-200,
+html[data-theme="light-glass"] .text-sky-300,
+html[data-theme="light-glass"] .text-sky-400 {
+    color: var(--erp-sky-text) !important;
+}
+html[data-theme="light-glass"] .text-emerald-200,
+html[data-theme="light-glass"] .text-emerald-300,
+html[data-theme="light-glass"] .text-emerald-400 {
+    color: var(--erp-emerald-text) !important;
+}
+html[data-theme="light-glass"] .text-amber-200,
+html[data-theme="light-glass"] .text-amber-300,
+html[data-theme="light-glass"] .text-amber-400 {
+    color: var(--erp-amber-text) !important;
+}
+html[data-theme="light-glass"] .text-rose-200,
+html[data-theme="light-glass"] .text-rose-300,
+html[data-theme="light-glass"] .text-rose-400 {
+    color: var(--erp-rose-text) !important;
+}
+html[data-theme="light-glass"] .text-violet-200,
+html[data-theme="light-glass"] .text-violet-300,
+html[data-theme="light-glass"] .text-violet-400 {
+    color: var(--erp-violet-text) !important;
+}
+html[data-theme="light-glass"] .text-indigo-200,
+html[data-theme="light-glass"] .text-indigo-300,
+html[data-theme="light-glass"] .text-indigo-400 {
+    color: var(--erp-indigo-text) !important;
+}
+html[data-theme="light-glass"] .text-cyan-200,
+html[data-theme="light-glass"] .text-cyan-300,
+html[data-theme="light-glass"] .text-cyan-400 {
+    color: var(--erp-cyan-text) !important;
+}
+
+/* Form Inputs & Selects */
+html[data-theme="light-glass"] input,
+html[data-theme="light-glass"] select,
+html[data-theme="light-glass"] textarea {
+    background-color: var(--erp-surface-input) !important;
+    color: var(--erp-text) !important;
+    border-color: var(--erp-border-strong) !important;
+}
+html[data-theme="light-glass"] input::placeholder,
+html[data-theme="light-glass"] textarea::placeholder {
+    color: #94a3b8 !important;
+}
+
+/* Header Action Buttons Soft Elevation in Light Mode */
+html[data-theme="light-glass"] header button {
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
+}
+
+/* Modals, Hover Tooltip, Toast */
+html[data-theme="light-glass"] #hover-tooltip,
+html[data-theme="light-glass"] #toast-msg {
+    background-color: rgba(255, 255, 255, 0.96) !important;
+    color: var(--erp-text) !important;
+    border-color: rgba(37, 99, 235, 0.35) !important;
+    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14) !important;
+}
+
+html[data-theme="light-glass"] #catalog-modal > div,
+html[data-theme="light-glass"] #rack-modal > div,
+html[data-theme="light-glass"] #profile-modal > div,
+html[data-theme="light-glass"] #move-profile-modal > div,
+html[data-theme="light-glass"] #supabase-modal > div,
+html[data-theme="light-glass"] #excel-import-modal > div,
+html[data-theme="light-glass"] #confirm-modal > div,
+html[data-theme="light-glass"] #admin-modal > div {
+    background-color: #ffffff !important;
+    border-color: var(--erp-border-strong) !important;
+    box-shadow: 0 24px 56px rgba(15, 23, 42, 0.18) !important;
 }

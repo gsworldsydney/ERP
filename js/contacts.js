@@ -8,7 +8,7 @@ const STORAGE_KEY_SUPABASE = 'gsworld_erp_supabase_config';
 let supabaseClient = null;
 let isCloudMode = false;
 let contactsList = [];
-let selectedCategory = 'ALL';
+let selectedCategory = 'Customer';
 let currentModalLogs = [];
 let contactsEventsBound = false;
 
@@ -21,7 +21,7 @@ function tContacts(en, ko) {
 // ============================================================
 async function initContactsModule() {
     initSupabaseConnection();
-    populateFilterCardTypes('ALL');
+    populateFilterCardTypes('Customer');
     const categorySelect = document.getElementById('category');
     if (categorySelect) {
         updateModalCardTypes(categorySelect.value);
@@ -687,9 +687,9 @@ function bindContactsEvents() {
         });
     }
 
-    const btnSeed = document.getElementById('btnSeedSampleData');
+    const btnImport = document.getElementById('btnImportContacts');
     const btnExport = document.getElementById('btnExportCsv');
-    if (btnSeed) btnSeed.addEventListener('click', seedSampleDataToDb);
+    if (btnImport) btnImport.addEventListener('click', openContactsImportModal);
     if (btnExport) btnExport.addEventListener('click', exportToCsv);
 
     const btnOpenDbConfig = document.getElementById('btnOpenDbConfig');
@@ -965,6 +965,499 @@ function exportToCsv() {
     URL.revokeObjectURL(url);
 }
 
+// ============================================================
+// 5. Excel / CSV Contacts Import (with Preview & Supabase Sync)
+// ============================================================
+function normalizeContactColKey(k) {
+    return String(k || '').trim().toLowerCase().replace(/[\s_\-()./]/g, '');
+}
+
+function parseDelimitedContactsText(text) {
+    const clean = String(text || '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    const lines = clean.split('\n').filter(l => l.trim().length > 0);
+    if (!lines.length) return [];
+    const firstLine = lines[0];
+    const delim = (firstLine.split('\t').length > firstLine.split(',').length) ? '\t' : ',';
+    const parseLine = (line) => {
+        const out = [];
+        let cur = '';
+        let inQuotes = false;
+        for (let i = 0; i < line.length; i++) {
+            const ch = line[i];
+            if (ch === '"') {
+                if (inQuotes && line[i + 1] === '"') { cur += '"'; i++; }
+                else inQuotes = !inQuotes;
+            } else if (ch === delim && !inQuotes) {
+                out.push(cur.trim());
+                cur = '';
+            } else {
+                cur += ch;
+            }
+        }
+        out.push(cur.trim());
+        return out;
+    };
+    return lines.map(parseLine);
+}
+
+function contactsMatrixToObjects(matrix) {
+    if (!Array.isArray(matrix) || matrix.length < 2) return [];
+    let headerIdx = 0;
+    for (let r = 0; r < Math.min(matrix.length, 6); r++) {
+        const rowVals = (matrix[r] || []).map(v => normalizeContactColKey(v));
+        if (rowVals.some(v => ['name', 'company', 'companyname', 'cardid', 'email', 'phone', 'category', '이름', '회사명', '거래처명'].includes(v))) {
+            headerIdx = r;
+            break;
+        }
+    }
+    const headers = (matrix[headerIdx] || []).map(h => String(h ?? '').trim());
+    const objs = [];
+    for (let r = headerIdx + 1; r < matrix.length; r++) {
+        const row = matrix[r];
+        if (!Array.isArray(row) || row.every(v => String(v ?? '').trim() === '')) continue;
+        const obj = {};
+        headers.forEach((h, i) => {
+            if (h) obj[h] = row[i] !== undefined && row[i] !== null ? String(row[i]).trim() : '';
+        });
+        objs.push(obj);
+    }
+    return objs;
+}
+
+function pickContactCol(row, aliases, fallback = '') {
+    const entries = Object.entries(row || {});
+    for (const alias of aliases) {
+        const target = normalizeContactColKey(alias);
+        const found = entries.find(([k]) => normalizeContactColKey(k) === target);
+        if (found && found[1] !== undefined && found[1] !== null && String(found[1]).trim() !== '') {
+            return String(found[1]).trim();
+        }
+    }
+    return fallback;
+}
+
+function parseDiscountsNoteToMap(rawStr) {
+    const map = {};
+    const text = String(rawStr || '').trim();
+    if (!text) return map;
+    text.split(/[,;]+/).forEach(part => {
+        const m = part.trim().match(/^([A-Za-z0-9\s_-]+?)[\s:=]+(\d+(?:\.\d+)?)%?$/);
+        if (m) {
+            const key = m[1].trim();
+            const val = parseFloat(m[2]);
+            if (key && !isNaN(val) && val > 0) map[key] = val;
+        }
+    });
+    return map;
+}
+
+function normalizeImportedContactRow(row, defaultCategory = 'Customer', seqOffset = 0) {
+    const name = pickContactCol(row, ['Name', 'Company', 'Company Name', 'Customer Name', 'Supplier Name', '이름', '회사명', '거래처명', '성명']);
+    if (!name) return null;
+
+    const rawCat = pickContactCol(row, ['Category', 'Group', '구분', '카테고리'], defaultCategory).toLowerCase();
+    let category = defaultCategory;
+    if (rawCat.includes('cust') || rawCat.includes('고객')) category = 'Customer';
+    else if (rawCat.includes('supp') || rawCat.includes('공급') || rawCat.includes('매입')) category = 'Supplier';
+    else if (rawCat.includes('emp') || rawCat.includes('staff') || rawCat.includes('직원')) category = 'Employee';
+    else if (rawCat.includes('oth') || rawCat.includes('기타')) category = 'Others';
+
+    const validTypes = (typeof ERP_CARD_TYPES !== 'undefined' && ERP_CARD_TYPES[category]) ? ERP_CARD_TYPES[category] : ['Wholesale'];
+    const rawCardType = pickContactCol(row, ['Card Type', 'Type', 'Sub Category', '세부분류', '분류'], validTypes[0]);
+    const matchedType = validTypes.find(t => t.toLowerCase() === rawCardType.toLowerCase()) || rawCardType || validTypes[0];
+
+    const rawCardId = pickContactCol(row, ['Card ID', 'CardID', 'Code', 'ID Code', '코드'], '');
+    const prefix = (typeof CARD_ID_PREFIX !== 'undefined' && CARD_ID_PREFIX[category]) ? CARD_ID_PREFIX[category] : 'CF';
+    const existingNums = contactsList
+        .filter(c => (c.card_id || '').startsWith(prefix))
+        .map(c => parseInt(String(c.card_id).replace(/\D/g, ''), 10))
+        .filter(n => !isNaN(n));
+    const baseNum = existingNums.length > 0 ? Math.max(...existingNums) + 1 : 1900300;
+    const cardId = rawCardId || `${prefix}${baseNum + seqOffset}`;
+
+    const rawStatus = pickContactCol(row, ['Status', '상태'], 'Active').toLowerCase();
+    const status = (rawStatus === 'inactive' || rawStatus === 'no' || rawStatus === '비활성') ? 'Inactive' : 'Active';
+
+    const rawAdmin = pickContactCol(row, ['Admin', 'Is Admin', '관리자'], '').toUpperCase();
+    const isAdmin = rawAdmin === 'Y' || rawAdmin === 'YES' || rawAdmin === 'TRUE' || rawAdmin === '1';
+
+    const discountNote = pickContactCol(row, ['Discounts', 'Discount Note', 'Discount', '할인율'], '');
+    const discountsMap = category === 'Customer' ? parseDiscountsNoteToMap(discountNote) : {};
+    const empLevelRaw = pickContactCol(row, ['Employee Level', 'Level', 'Role', '권한'], '');
+    const validLevels = ['Level A', 'Level B', 'Level C', 'Level D', 'Level E', 'Level F'];
+    const empLevel = validLevels.includes(empLevelRaw) ? empLevelRaw : (isAdmin ? 'Level A' : 'Level C');
+
+    const parseMoney = (val) => {
+        const n = parseFloat(String(val || '').replace(/[$,\s]/g, ''));
+        return isNaN(n) ? 0 : n;
+    };
+
+    return {
+        card_id: cardId,
+        category,
+        card_type: matchedType,
+        name,
+        phone: pickContactCol(row, ['Phone', 'Tel', 'Telephone', '전화번호', '연락처'], ''),
+        fax: pickContactCol(row, ['Fax', '팩스'], ''),
+        login_id: pickContactCol(row, ['ID', 'Login ID', 'User ID', '아이디'], ''),
+        login_password: pickContactCol(row, ['Password', 'Login Password', '비밀번호'], ''),
+        is_admin: category === 'Employee' ? (empLevel === 'Level A' || isAdmin) : isAdmin,
+        role: category === 'Employee' ? empLevel : category,
+        discounts: discountsMap,
+        discount_rate: category === 'Customer' ? (discountsMap.FAA || 0) : 0,
+        discount_note: category === 'Employee' ? empLevel : discountNote,
+        address_type: pickContactCol(row, ['Address Type', '주소유형'], 'Office'),
+        street: pickContactCol(row, ['Street', 'Address', 'Street Address', '주소'], ''),
+        suburb: pickContactCol(row, ['Suburb', 'City', '지역'], '').toUpperCase(),
+        state: pickContactCol(row, ['State', '주'], 'NSW').toUpperCase(),
+        postcode: pickContactCol(row, ['Post Code', 'Postcode', 'Zip', '우편번호'], ''),
+        remark: pickContactCol(row, ['Remark', 'Remarks', 'Note', 'Notes', '비고'], ''),
+        ar_balance: parseMoney(pickContactCol(row, ['A/R Balance', 'AR Balance', 'Balance', '미수금'], '0')),
+        credit_term: parseInt(pickContactCol(row, ['Credit Term', 'Terms', '결제조건'], '0'), 10) || 0,
+        credit_limit: parseMoney(pickContactCol(row, ['Credit Limit', '여신한도'], '0')),
+        credit: parseMoney(pickContactCol(row, ['Credit', '크레딧'], '0')),
+        abn: pickContactCol(row, ['ABN', 'ACN', 'Tax ID', '사업자번호'], ''),
+        contact_name: pickContactCol(row, ['Contact Name', 'Contact', 'Attn', '담당자'], ''),
+        contact_phone: pickContactCol(row, ['Contact Phone', 'Mobile', 'Cell', '담당자연락처', '휴대폰'], ''),
+        email: pickContactCol(row, ['E-Mail', 'Email', 'Mail', '이메일'], ''),
+        web: pickContactCol(row, ['Web', 'Website', 'URL', '웹사이트'], ''),
+        status,
+        logs: [{
+            log: `Imported via Excel/CSV (${name})`,
+            user_id: (window.ERPApp && window.ERPApp.getActiveEmployee) ? window.ERPApp.getActiveEmployee().login_id : 'jun',
+            date: formatAuDateTime()
+        }]
+    };
+}
+
+function downloadContactsImportTemplateCsv() {
+    const headers = [
+        'Card ID', 'Category', 'Card Type', 'Name', 'Phone', 'Fax', 'ID', 'Admin',
+        'Discounts', 'Address Type', 'Street', 'Suburb', 'State', 'Post Code', 'Remark',
+        'A/R Balance', 'Credit Term', 'Credit Limit', 'Credit',
+        'ABN', 'Contact Name', 'Contact Phone', 'E-Mail', 'Web', 'Status'
+    ];
+    const sample = [
+        'CF1900301', selectedCategory || 'Customer', (ERP_CARD_TYPES[selectedCategory] && ERP_CARD_TYPES[selectedCategory][0]) || 'Wholesale',
+        'SAMPLE BLINDS PTY LTD', '02 9123 4567', '', '', 'N',
+        'FAA:10%, WA:10%', 'Office', '123 Factory Rd', 'SMITHFIELD', 'NSW', '2164', '',
+        '0.0000', '30', '10000.0000', '0.0000',
+        '12 345 678 901', 'John Smith', '0412 345 678', 'orders@example.com.au', 'www.example.com.au', 'Active'
+    ];
+    const csv = '\uFEFF' + [headers, sample].map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'GSWORLD_Contacts_Import_Template.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+}
+
+async function applyImportedContacts(rows, mode = 'merge') {
+    if (!Array.isArray(rows) || rows.length === 0) return { added: 0, updated: 0 };
+    let added = 0;
+    let updated = 0;
+
+    const existingByCardId = new Map();
+    const existingByCatName = new Map();
+    contactsList.forEach(c => {
+        if (c.card_id) existingByCardId.set(String(c.card_id).trim().toUpperCase(), c);
+        if (c.name) existingByCatName.set(`${String(c.category || '').toUpperCase()}::${String(c.name).trim().toUpperCase()}`, c);
+    });
+
+    const toInsertCloud = [];
+    const toUpdateCloud = [];
+    const nowIso = new Date().toISOString();
+
+    if (mode === 'replace') {
+        const targetCats = new Set(rows.map(r => r.category));
+        const idsToRemove = contactsList.filter(c => targetCats.has(c.category)).map(c => c.id);
+        if (isCloudMode && supabaseClient && idsToRemove.length > 0) {
+            const realIds = idsToRemove.filter(id => id && !String(id).startsWith('local-') && !String(id).startsWith('sample-'));
+            for (let i = 0; i < realIds.length; i += 100) {
+                try { await supabaseClient.from('contacts').delete().in('id', realIds.slice(i, i + 100)); } catch (_) {}
+            }
+        }
+        contactsList = contactsList.filter(c => !targetCats.has(c.category));
+        existingByCardId.clear();
+        existingByCatName.clear();
+    }
+
+    rows.forEach((payload, idx) => {
+        const cardKey = String(payload.card_id || '').trim().toUpperCase();
+        const catNameKey = `${String(payload.category || '').toUpperCase()}::${String(payload.name || '').trim().toUpperCase()}`;
+        const match = existingByCardId.get(cardKey) || existingByCatName.get(catNameKey) || null;
+
+        if (match && mode === 'merge') {
+            const merged = { ...match, ...payload, id: match.id, updated_at: nowIso };
+            contactsList = contactsList.map(c => c.id === match.id ? merged : c);
+            if (!String(match.id).startsWith('local-') && !String(match.id).startsWith('sample-')) {
+                toUpdateCloud.push({ id: match.id, data: { ...payload, updated_at: nowIso } });
+            } else {
+                toInsertCloud.push(payload);
+            }
+            updated++;
+        } else {
+            const localRec = { ...payload, id: `local-imp-${Date.now()}-${idx}`, created_at: nowIso };
+            contactsList.unshift(localRec);
+            existingByCardId.set(cardKey, localRec);
+            existingByCatName.set(catNameKey, localRec);
+            toInsertCloud.push(payload);
+            added++;
+        }
+    });
+
+    saveLocalContacts(contactsList);
+
+    if (isCloudMode && supabaseClient) {
+        try {
+            for (let i = 0; i < toInsertCloud.length; i += 50) {
+                await supabaseClient.from('contacts').insert(toInsertCloud.slice(i, i + 50));
+            }
+            for (const upd of toUpdateCloud) {
+                await supabaseClient.from('contacts').update(upd.data).eq('id', upd.id);
+            }
+            await loadContacts();
+        } catch (err) {
+            console.warn('[Contacts] Cloud import sync warning:', err);
+            updateSummaryCounts();
+            renderContactsTable();
+        }
+    } else {
+        updateSummaryCounts();
+        renderContactsTable();
+    }
+
+    notifyContactsChanged();
+    return { added, updated };
+}
+
+function openContactsImportModal() {
+    const prev = document.getElementById('contactsImportModalBackdrop');
+    if (prev) prev.remove();
+
+    let defaultCat = (selectedCategory && selectedCategory !== 'ALL') ? selectedCategory : 'Customer';
+    let importMode = 'merge';
+    let rawObjects = [];
+    let parsedRows = [];
+    let sourceLabel = '';
+
+    const backdrop = document.createElement('div');
+    backdrop.id = 'contactsImportModalBackdrop';
+    backdrop.className = 'modal-backdrop';
+    backdrop.style.zIndex = '1300';
+
+    const recompute = () => {
+        parsedRows = rawObjects
+            .map((obj, idx) => normalizeImportedContactRow(obj, defaultCat, idx))
+            .filter(Boolean);
+    };
+
+    const renderModal = () => {
+        const preview = parsedRows.slice(0, 8);
+        backdrop.innerHTML = `
+            <div class="modal" style="max-width:780px; width:96%;">
+                <div class="modal-header">
+                    <h3>${tContacts('Import Contacts (Excel / CSV)', '연락처 가져오기 (Excel / CSV)')}</h3>
+                    <button type="button" class="btn-close" id="btnContactsImpClose"><i data-lucide="x"></i></button>
+                </div>
+                <div class="modal-body" style="display:flex; flex-direction:column; gap:14px; max-height:74vh; overflow-y:auto;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                        <div style="display:flex; align-items:center; gap:8px;">
+                            <label style="font-size:12px; font-weight:700; color:var(--text-secondary);">${tContacts('Default Category:', '기본 카테고리:')}</label>
+                            <select id="contactsImpDefaultCat" class="form-select" style="min-width:130px;">
+                                ${['Customer', 'Supplier', 'Employee', 'Others'].map(c => `<option value="${c}" ${defaultCat === c ? 'selected' : ''}>${c}</option>`).join('')}
+                            </select>
+                        </div>
+                        <button type="button" class="btn btn-secondary" id="btnContactsImpTemplate" style="padding:6px 12px; font-size:12px;">
+                            <i data-lucide="file-spreadsheet"></i>
+                            <span>${tContacts('Download Template CSV', '템플릿 CSV 다운로드')}</span>
+                        </button>
+                    </div>
+
+                    <div id="contactsImpDropZone" style="border:2px dashed var(--primary-bright, #3b82f6); background:var(--primary-soft, rgba(37,99,235,0.08)); border-radius:12px; padding:18px; text-align:center; cursor:pointer;">
+                        <input type="file" id="contactsImpFileInput" accept=".xlsx,.xls,.csv,.tsv,.txt" style="display:none;">
+                        <div style="font-size:13.5px; font-weight:800; color:var(--primary-light, #2563eb); margin-bottom:4px;">
+                            ${sourceLabel ? `✓ ${escapeHtml(sourceLabel)}` : tContacts('Click or drag & drop an Excel (.xlsx / .xls) or CSV file here', '여기를 클릭하거나 Excel(.xlsx / .xls) 또는 CSV 파일을 끌어다 놓으세요')}
+                        </div>
+                        <div style="font-size:11.5px; color:var(--text-muted);">
+                            Columns: Card ID, Category, Card Type, Name, Phone, Contact Name, E-Mail, Street, Suburb, State, Post Code, ABN, Credit Term, Credit Limit, Discounts
+                        </div>
+                    </div>
+
+                    <div>
+                        <label style="display:block; font-size:12px; font-weight:700; color:var(--text-secondary); margin-bottom:5px;">
+                            ${tContacts('Or paste Excel / CSV rows directly (Ctrl+C → Ctrl+V):', '또는 엑셀/CSV 내용을 직접 붙여넣기 (Ctrl+C → Ctrl+V):')}
+                        </label>
+                        <textarea id="contactsImpPasteArea" rows="3" placeholder="Name,Category,Card Type,Contact Name,Phone,E-Mail,Street,Suburb,State,Post Code" style="width:100%; font-family:var(--font-mono, monospace); font-size:11.5px; padding:8px; border-radius:8px; border:1px solid var(--border-strong); background:var(--surface-input); color:var(--text); resize:vertical;"></textarea>
+                    </div>
+
+                    <div style="display:flex; gap:16px; flex-wrap:wrap; align-items:center; background:var(--surface-subtle); border:1px solid var(--border); border-radius:10px; padding:10px 14px; font-size:12.5px;">
+                        <span style="font-weight:800;">${tContacts('Import Mode:', '가져오기 방식:')}</span>
+                        <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer; font-weight:600;">
+                            <input type="radio" name="contactsImpMode" value="merge" ${importMode === 'merge' ? 'checked' : ''}>
+                            <span>${tContacts('Merge / Upsert (Update matching & add new)', '병합 (일치 항목 업데이트 + 신규 추가)')}</span>
+                        </label>
+                        <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer; font-weight:600; color:var(--rose, #e11d48);">
+                            <input type="radio" name="contactsImpMode" value="replace" ${importMode === 'replace' ? 'checked' : ''}>
+                            <span>${tContacts('Replace Category (Clear & replace matching categories)', '카테고리 교체 (해당 카테고리 기존 데이터 대체)')}</span>
+                        </label>
+                    </div>
+
+                    ${parsedRows.length > 0 ? `
+                        <div>
+                            <div style="font-size:12.5px; font-weight:800; color:var(--emerald, #059669); margin-bottom:6px;">
+                                ✓ ${tContacts(`Ready to import ${parsedRows.length} contacts`, `${parsedRows.length}건의 연락처 확인 완료`)}
+                                ${parsedRows.length > preview.length ? ` (${tContacts(`showing first ${preview.length}`, `상위 ${preview.length}건 미리보기`)})` : ''}
+                            </div>
+                            <div style="max-height:210px; overflow:auto; border:1px solid var(--border-strong); border-radius:8px;">
+                                <table class="erp-table" style="font-size:11.5px; margin:0;">
+                                    <thead>
+                                        <tr>
+                                            <th>Category</th>
+                                            <th>Card ID</th>
+                                            <th>Name</th>
+                                            <th>Contact</th>
+                                            <th>Phone</th>
+                                            <th>Email</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        ${preview.map(r => `
+                                            <tr>
+                                                <td><span class="badge badge-${r.category.toLowerCase()}">${escapeHtml(r.category)}</span></td>
+                                                <td><code>${escapeHtml(r.card_id)}</code></td>
+                                                <td><strong>${escapeHtml(r.name)}</strong></td>
+                                                <td>${escapeHtml(r.contact_name || '-')}</td>
+                                                <td>${escapeHtml(r.phone || r.contact_phone || '-')}</td>
+                                                <td>${escapeHtml(r.email || '-')}</td>
+                                            </tr>
+                                        `).join('')}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    ` : `
+                        <div style="font-size:12px; color:var(--text-muted); text-align:center; padding:6px 0;">
+                            ${tContacts('Select an Excel/CSV file or paste rows above to preview before importing.', '엑셀/CSV 파일을 선택하거나 위 입력란에 붙여넣으면 미리보기가 표시됩니다.')}
+                        </div>
+                    `}
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" id="btnContactsImpCancel">${tContacts('Cancel', '취소')}</button>
+                    <button type="button" class="btn btn-primary" id="btnContactsImpConfirm" ${parsedRows.length === 0 ? 'disabled style="opacity:0.5; cursor:not-allowed;"' : ''}>
+                        <i data-lucide="upload"></i>
+                        <span>${tContacts(`Import ${parsedRows.length} Contacts`, `${parsedRows.length}건 Import 실행`)}</span>
+                    </button>
+                </div>
+            </div>
+        `;
+
+        const closeModal = () => backdrop.remove();
+        backdrop.querySelector('#btnContactsImpClose')?.addEventListener('click', closeModal);
+        backdrop.querySelector('#btnContactsImpCancel')?.addEventListener('click', closeModal);
+        backdrop.querySelector('#btnContactsImpTemplate')?.addEventListener('click', downloadContactsImportTemplateCsv);
+
+        backdrop.querySelector('#contactsImpDefaultCat')?.addEventListener('change', (e) => {
+            defaultCat = e.target.value || 'Customer';
+            recompute();
+            renderModal();
+        });
+
+        backdrop.querySelectorAll('input[name="contactsImpMode"]').forEach(rad => {
+            rad.addEventListener('change', (e) => {
+                importMode = e.target.value === 'replace' ? 'replace' : 'merge';
+            });
+        });
+
+        const handleFile = async (file) => {
+            if (!file) return;
+            sourceLabel = file.name;
+            const lower = file.name.toLowerCase();
+            try {
+                if ((lower.endsWith('.xlsx') || lower.endsWith('.xls')) && window.XLSX) {
+                    const buf = await file.arrayBuffer();
+                    const wb = window.XLSX.read(buf, { type: 'array' });
+                    const ws = wb.Sheets[wb.SheetNames[0]];
+                    const matrix = window.XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+                    rawObjects = contactsMatrixToObjects(matrix);
+                } else if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
+                    alert(tContacts('Excel parser library is loading or offline. Please save as CSV or refresh.', '엑셀 파서가 로드되지 않았습니다. CSV로 저장하거나 새로고침 후 다시 시도해주세요.'));
+                    return;
+                } else {
+                    const txt = await file.text();
+                    rawObjects = contactsMatrixToObjects(parseDelimitedContactsText(txt));
+                }
+                recompute();
+                renderModal();
+            } catch (err) {
+                console.error('[Contacts] Import parse error:', err);
+                alert(tContacts('Failed to read file. Please check Excel (.xlsx) or CSV format.', '파일을 읽지 못했습니다. Excel(.xlsx) 또는 CSV 형식을 확인해주세요.'));
+            }
+        };
+
+        const dropZone = backdrop.querySelector('#contactsImpDropZone');
+        const fileInput = backdrop.querySelector('#contactsImpFileInput');
+        if (dropZone && fileInput) {
+            dropZone.addEventListener('click', () => fileInput.click());
+            dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.style.opacity = '0.85'; });
+            dropZone.addEventListener('dragleave', () => { dropZone.style.opacity = '1'; });
+            dropZone.addEventListener('drop', (e) => {
+                e.preventDefault();
+                dropZone.style.opacity = '1';
+                const f = e.dataTransfer?.files?.[0];
+                if (f) handleFile(f);
+            });
+            fileInput.addEventListener('change', (e) => {
+                const f = e.target.files?.[0];
+                if (f) handleFile(f);
+            });
+        }
+
+        const pasteArea = backdrop.querySelector('#contactsImpPasteArea');
+        if (pasteArea) {
+            pasteArea.addEventListener('paste', () => {
+                setTimeout(() => {
+                    const txt = pasteArea.value || '';
+                    if (!txt.trim()) return;
+                    rawObjects = contactsMatrixToObjects(parseDelimitedContactsText(txt));
+                    sourceLabel = `Pasted Data (${rawObjects.length} rows)`;
+                    recompute();
+                    renderModal();
+                }, 30);
+            });
+        }
+
+        const confirmBtn = backdrop.querySelector('#btnContactsImpConfirm');
+        if (confirmBtn) {
+            confirmBtn.addEventListener('click', async () => {
+                if (parsedRows.length === 0) return;
+                if (importMode === 'replace' && !confirm(tContacts(
+                    `Replace existing contacts in the imported categories with these ${parsedRows.length} rows?`,
+                    `가져온 카테고리의 기존 연락처를 삭제하고 ${parsedRows.length}건으로 교체하시겠습니까?`
+                ))) return;
+                confirmBtn.disabled = true;
+                const res = await applyImportedContacts(parsedRows, importMode);
+                closeModal();
+                alert(tContacts(
+                    `Import complete: ${res.added} added, ${res.updated} updated.`,
+                    `가져오기 완료: 신규 ${res.added}건 추가, 기존 ${res.updated}건 업데이트`
+                ));
+            });
+        }
+
+        if (window.lucide) lucide.createIcons();
+    };
+
+    backdrop.addEventListener('click', (e) => {
+        if (e.target === backdrop) backdrop.remove();
+    });
+
+    document.body.appendChild(backdrop);
+    renderModal();
+}
+
 function escapeHtml(str) {
     return String(str || '')
         .replace(/&/g, '&amp;')
@@ -1021,7 +1514,11 @@ window.ContactsModule = {
     openModalByCardId: (cardId) => {
         if (!document.getElementById('contactModal')) {
             sessionStorage.setItem('gsworld_open_contact_card_id', cardId);
-            window.location.href = 'contacts.html';
+            if (window.ERPApp && typeof window.ERPApp.switchModule === 'function') {
+                window.ERPApp.switchModule('contacts');
+            } else {
+                window.location.href = 'contacts.html';
+            }
             return;
         }
         const list = window.ContactsModule.getContacts();

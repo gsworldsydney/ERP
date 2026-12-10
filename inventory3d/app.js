@@ -19,10 +19,8 @@ const DEFAULT_SUPABASE_CONFIG = {
 const ADMIN_SESSION_KEY = 'smart_factory_admin_v1';
 const ADMIN_PASSCODE = 'admin1234';
 const _urlParams3D = new URLSearchParams(window.location.search);
-if (_urlParams3D.get('admin') === '1') {
-    try { sessionStorage.setItem(ADMIN_SESSION_KEY, '1'); } catch (_) {}
-}
-let isAdminMode = _urlParams3D.get('admin') === '1' || sessionStorage.getItem(ADMIN_SESSION_KEY) === '1';
+try { sessionStorage.removeItem(ADMIN_SESSION_KEY); } catch (_) {}
+let isAdminMode = false;
 
 /**
  * 1. 실제 공장 도면(Fac C, Fac A, Fac B / Ground(1F) & Mezzanine(2F)) 기반 데이터 모델
@@ -399,22 +397,34 @@ function normalizeCatalogItem(raw, fallbackNo = 1) {
     const rawLenRaw = String((raw && (raw.length ?? raw.length_m ?? raw.lengthMm)) ?? '').trim();
     const resolvedPartSize = isPart ? (rawSize || (rawLenRaw !== '-' ? rawLenRaw : '')) : '';
     const rawLength = isPart ? resolvedPartSize : extractCatalogLengthNumber(rawLenRaw);
+    const resolvedUnit = isPart
+        ? (/^FA-PCH-A[123]-/i.test(code) ? 'PAIR' : (String((raw && raw.unit) || 'EA').trim().toUpperCase() || 'EA'))
+        : 'EA';
+    const rawStock = raw && (raw.stockQty ?? raw.stock_qty);
+    const rawMin = raw && (raw.minQty ?? raw.min_qty);
+    const rawCost = raw && (raw.unitCost ?? raw.unit_cost);
     return {
         no: Math.max(1, parseInt(raw && (raw.no ?? raw.item_no)) || fallbackNo),
         code,
         product: String((raw && raw.product) || '').trim(),
         type: isPart ? 'PART' : 'PROFILE',
         partType: isPart ? inferCatalogPartSubtype(raw, code) : 'PROFILE',
+        category: String((raw && raw.category) || '').trim(),
         madeIn: String((raw && (raw.madeIn ?? raw.made_in)) || '').trim(),
         active: rawActive === 'NO' ? 'NO' : 'YES',
         manufacture: String((raw && raw.manufacture) || '').trim(),
-        partNameEng: String((raw && (raw.partNameEng ?? raw.part_name_eng)) || '').trim(),
+        partNameEng: String((raw && (raw.partNameEng ?? raw.part_name_eng ?? raw.name)) || '').trim(),
         oztechName: String((raw && (raw.oztechName ?? raw.oztech_name)) || '').trim(),
         colour: rawColour,
         size: resolvedPartSize,
         length: rawLength,
         moldNo: isPart ? '' : String((raw && (raw.moldNo ?? raw.mold_no)) || '').trim(),
         weight: isPart ? '' : extractCatalogWeightNumber(raw && raw.weight),
+        unit: resolvedUnit,
+        stockQty: rawStock !== undefined && rawStock !== null && rawStock !== '' ? Math.max(0, Number(rawStock) || 0) : 0,
+        minQty: rawMin !== undefined && rawMin !== null && rawMin !== '' ? Math.max(0, Number(rawMin) || 0) : 0,
+        unitCost: rawCost !== undefined && rawCost !== null && rawCost !== '' ? Math.max(0, Number(rawCost) || 0) : 15,
+        location: String((raw && raw.location) || (isPart ? 'Parts Shelf' : '')).trim(),
         img: String((raw && raw.img) || '').trim()
     };
 }
@@ -664,11 +674,13 @@ let isFloorPlanView = false;
 let targetCameraPos = null;
 let targetControlsLookAt = null;
 
-// 모달 및 페이지/언어 상태 관리용 변수 (기본 언어: 영어)
+// 모달 및 페이지/언어 상태 관리용 변수 (ERP 시스템 언어와 자동 동기화, 기본: 영어)
+const ERP_LANG_STORAGE_KEY = 'gsworld_erp_lang_v1';
 const LANG_STORAGE_KEY = 'smart_factory_lang_v2';
-let currentLang = localStorage.getItem(LANG_STORAGE_KEY) === 'ko' ? 'ko' : 'en';
+let currentLang = (localStorage.getItem(ERP_LANG_STORAGE_KEY) || localStorage.getItem(LANG_STORAGE_KEY)) === 'ko' ? 'ko' : 'en';
 let currentPage = 'map'; // 'map' | 'inventory'
-let invQuickFilter = 'all'; // 'all' | 'multi' | 'low'
+let invItemTypeTab = 'PROFILE'; // 'PROFILE' | 'PART'
+let invQuickFilter = 'all'; // 'all' | 'multi' | 'low' | 'warning' | 'danger'
 let invSortKey = 'name'; // 'code' | 'name' | 'length' | 'color' | 'totalQty'
 let invSortDir = 'asc'; // 'asc' | 'desc'
 let previewedProfileKey = null;
@@ -685,7 +697,7 @@ let confirmCallback = null;
 const I18N = {
     ko: {
         nav_map: '3D 공장 지도',
-        nav_inv: '전체 인벤토리',
+        nav_inv: 'Inventory Status',
         btn_add_rack: '랙 추가',
         btn_profile_list: 'Profile List',
         btn_part_list: 'Part List',
@@ -696,7 +708,7 @@ const I18N = {
         edit_on: '배치 편집 ON',
         edit_off: '배치 편집 OFF',
         sub_map: '3D 구역(Rack)을 클릭하여 적재된 프로파일 재고 현황을 확인하세요.',
-        sub_inv: '테이블에서 프로파일을 선택하면 우측 3D 지도에서 보관 위치를 바로 확인할 수 있습니다.',
+        sub_inv: '테이블에서 전체 프로파일 재고 현황과 보관 위치를 확인하고 관리할 수 있습니다.',
         zone_all: '전체 공장',
         zone_c: 'Fac C (좌측동)',
         zone_a: 'Fac A (중앙동)',
@@ -754,11 +766,13 @@ const I18N = {
         btn_expand_all: '모두 펼치기',
         btn_collapse_all: '모두 접기',
         btn_inv_add: '품목 입고',
+        tab_inv_profile: '프로파일 (Profile)',
+        tab_inv_part: '파트 (Part)',
         th_code: '코드',
         th_name: '프로파일 명',
         th_length: '길이',
         th_color: '색상',
-        th_locations: '보관 위치 (클릭 시 3D 확인)',
+        th_locations: '보관 위치 (클릭 시 3D 맵 이동)',
         th_total: '총 수량',
         th_safety: '안전재고',
         th_actions: '관리',
@@ -793,7 +807,7 @@ const I18N = {
         modal_prof_color: '색상 (Color)',
         modal_prof_qty: '현재 재고 수량 (EA)',
         modal_prof_minqty: '안전재고 기준 (EA)',
-        modal_prof_minqty_hint: '안전재고는 Full Inventory에서 통합 관리됩니다',
+        modal_prof_minqty_hint: '안전재고는 Inventory Status에서 통합 관리됩니다',
         modal_move_title: '보관 위치 이동 / 분할 적재',
         modal_move_rack: '이동할 랙 (Target Rack)',
         modal_move_tier: '이동할 단수 (Level)',
@@ -854,7 +868,7 @@ const I18N = {
     },
     en: {
         nav_map: '3D Factory Map',
-        nav_inv: 'Full Inventory',
+        nav_inv: 'Inventory Status',
         btn_add_rack: 'Add Rack',
         btn_profile_list: 'Profile List',
         btn_part_list: 'Part List',
@@ -865,7 +879,7 @@ const I18N = {
         edit_on: 'Layout Edit ON',
         edit_off: 'Layout Edit OFF',
         sub_map: 'Click any 3D Rack to inspect stored aluminum profiles and stock.',
-        sub_inv: 'Select a row or location in the table to preview its 3D position on the right.',
+        sub_inv: 'Inspect and manage all aluminum profile stock quantities and rack locations.',
         zone_all: 'All Facilities',
         zone_c: 'Fac C (Left)',
         zone_a: 'Fac A (Center)',
@@ -923,11 +937,13 @@ const I18N = {
         btn_expand_all: 'Expand All',
         btn_collapse_all: 'Collapse All',
         btn_inv_add: 'Stock In',
+        tab_inv_profile: 'Profile',
+        tab_inv_part: 'Part',
         th_code: 'Code',
         th_name: 'Profile Name',
         th_length: 'Length',
         th_color: 'Color',
-        th_locations: 'Locations (Click for 3D)',
+        th_locations: 'Locations (Click for 3D Map)',
         th_total: 'Total',
         th_safety: 'Safety Stock',
         th_actions: 'Actions',
@@ -962,7 +978,7 @@ const I18N = {
         modal_prof_color: 'Color',
         modal_prof_qty: 'Current Quantity (EA)',
         modal_prof_minqty: 'Safety Stock (EA)',
-        modal_prof_minqty_hint: 'Safety stock is managed in Full Inventory',
+        modal_prof_minqty_hint: 'Safety stock is managed in Inventory Status',
         modal_move_title: 'Move / Split Stock Location',
         modal_move_rack: 'Target Rack',
         modal_move_tier: 'Target Level',
@@ -1089,14 +1105,99 @@ function applyLanguage() {
     }
 }
 
-// 색상 상수 (도면의 깔끔한 CAD/모던 팩토리 톤 반영)
+// ERP 시스템 테마 연동 (light-glass 기본 / dark-glass 토글)
+const ERP_THEME_STORAGE_KEY = 'gsworld_erp_theme_v2';
+let sceneAmbientLight = null;
+let sceneDirLight = null;
+let archSceneObjects = [];
+let archFloorObjects = [];
+
+function getCurrentErpTheme() {
+    try {
+        const attr = document.documentElement.getAttribute('data-theme');
+        if (attr === 'dark-glass' || attr === 'light-glass') return attr;
+        const saved = localStorage.getItem(ERP_THEME_STORAGE_KEY);
+        if (saved === 'dark-glass' || saved === 'light-glass') return saved;
+    } catch (_) {}
+    return 'light-glass';
+}
+
+function isLightGlassTheme() {
+    return getCurrentErpTheme() !== 'dark-glass';
+}
+
+// 색상 상수 (ERP Light Glass / Dark Glass 테마 연동)
 const COLORS = {
-    normal: 0x94a3b8,    // 기본 슬레이트 그레이 (도면 블록 톤)
-    warning: 0xf59e0b,   // 앰버 (부족 주의)
-    selected: 0xef4444,  // 도면의 A 구역처럼 강렬한 레드 하이라이트
-    wall: 0x334155,      // 건물 외벽 및 격벽
-    floorPlate: 0x1e293b // 건물 바닥판
+    normal: 0x64748b,      // 기본 슬레이트 그레이 (도면 블록 톤)
+    normalEven: 0x475569,  // 다단 짝수 단 음영
+    warning: 0xf59e0b,     // 앰버 (부족 주의)
+    selected: 0xef4444,    // 선택된 구역 레드 하이라이트
+    wall: 0x94a3b8,        // 건물 외벽 및 격벽
+    floorPlate: 0xf8fafc   // 건물 바닥판
 };
+
+function syncThemeColorTokens() {
+    if (isLightGlassTheme()) {
+        COLORS.normal = 0x64748b;
+        COLORS.normalEven = 0x475569;
+        COLORS.wall = 0x94a3b8;
+        COLORS.floorPlate = 0xf8fafc;
+    } else {
+        COLORS.normal = 0x94a3b8;
+        COLORS.normalEven = 0x7c8ea6;
+        COLORS.wall = 0x334155;
+        COLORS.floorPlate = 0x1e293b;
+    }
+}
+syncThemeColorTokens();
+
+function dispose3dObjectList(list) {
+    (list || []).forEach(obj => {
+        if (!obj) return;
+        if (obj.parent) obj.parent.remove(obj);
+        if (typeof obj.traverse === 'function') {
+            obj.traverse(child => {
+                if (child.geometry) child.geometry.dispose();
+                if (child.material) {
+                    if (Array.isArray(child.material)) {
+                        child.material.forEach(m => { if (m.map) m.map.dispose(); m.dispose(); });
+                    } else {
+                        if (child.material.map) child.material.map.dispose();
+                        child.material.dispose();
+                    }
+                }
+            });
+        }
+    });
+}
+
+function apply3dTheme(theme) {
+    const valid = theme === 'dark-glass' ? 'dark-glass' : 'light-glass';
+    document.documentElement.setAttribute('data-theme', valid);
+    syncThemeColorTokens();
+
+    if (typeof scene === 'undefined' || !scene) return;
+    const isLight = valid !== 'dark-glass';
+    const bgHex = isLight ? 0xeef2f7 : 0x0e1014;
+    scene.background = new THREE.Color(bgHex);
+    scene.fog = new THREE.FogExp2(bgHex, isLight ? 0.0052 : 0.0082);
+
+    if (sceneAmbientLight) sceneAmbientLight.intensity = isLight ? 0.88 : 0.65;
+    if (sceneDirLight) sceneDirLight.intensity = isLight ? 0.72 : 0.85;
+
+    // 건축 구조물 & 3D 라벨을 새 테마에 맞춰 즉시 재생성
+    dispose3dObjectList(archSceneObjects);
+    dispose3dObjectList(archFloorObjects);
+    archSceneObjects = [];
+    archFloorObjects = [];
+    createFactoryArchitecture();
+
+    // 랙 블록 색상 및 라벨 스프라이트 갱신
+    rebuildAllBlocks3D();
+    if (selectedBlockId) {
+        applySelectionHighlight(selectedBlockId, selectedTier);
+    }
+}
 
 // 2층 Mezzanine을 1층 Ground 뒤쪽(-Z)으로 이동해 1층 랙 클릭 간섭 방지
 const MEZZANINE_Z_OFFSET = -10.5;
@@ -1114,9 +1215,13 @@ function init3D() {
     const width = container.clientWidth;
     const height = container.clientHeight;
 
+    const isLight = isLightGlassTheme();
+    syncThemeColorTokens();
+    const bgHex = isLight ? 0xeef2f7 : 0x0e1014;
+
     scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x020617);
-    scene.fog = new THREE.FogExp2(0x020617, 0.009);
+    scene.background = new THREE.Color(bgHex);
+    scene.fog = new THREE.FogExp2(bgHex, isLight ? 0.0052 : 0.0082);
 
     // 카메라 (도면과 유사한 전체 조감도 시점으로 시작)
     camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 1000);
@@ -1173,20 +1278,20 @@ function init3D() {
     });
 
     // 조명 설정
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.65);
-    scene.add(ambientLight);
+    sceneAmbientLight = new THREE.AmbientLight(0xffffff, isLight ? 0.88 : 0.65);
+    scene.add(sceneAmbientLight);
 
-    const dirLight = new THREE.DirectionalLight(0xffffff, 0.85);
-    dirLight.position.set(20, 50, 30);
-    dirLight.castShadow = true;
-    dirLight.shadow.mapSize.width = 2048;
-    dirLight.shadow.mapSize.height = 2048;
+    sceneDirLight = new THREE.DirectionalLight(0xffffff, isLight ? 0.72 : 0.85);
+    sceneDirLight.position.set(20, 50, 30);
+    sceneDirLight.castShadow = true;
+    sceneDirLight.shadow.mapSize.width = 2048;
+    sceneDirLight.shadow.mapSize.height = 2048;
     const d = 40;
-    dirLight.shadow.camera.left = -d;
-    dirLight.shadow.camera.right = d;
-    dirLight.shadow.camera.top = d;
-    dirLight.shadow.camera.bottom = -d;
-    scene.add(dirLight);
+    sceneDirLight.shadow.camera.left = -d;
+    sceneDirLight.shadow.camera.right = d;
+    sceneDirLight.shadow.camera.top = d;
+    sceneDirLight.shadow.camera.bottom = -d;
+    scene.add(sceneDirLight);
 
     // 층별 그룹 생성
     floorGroups.GROUND = new THREE.Group();
@@ -1226,19 +1331,24 @@ function init3D() {
  * 도면의 3개 동(Fac C, Fac A, Fac B) 건축 구조와 Mezzanine(2층) 구조 생성
  */
 function createFactoryArchitecture() {
+    const isLight = isLightGlassTheme();
+
     // 전체 대지 바닥 (뒤쪽 Mezzanine 영역 포함 확장)
     const baseGround = new THREE.Mesh(
         new THREE.PlaneGeometry(72, 56),
-        new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.9 })
+        new THREE.MeshStandardMaterial({ color: isLight ? 0xe4eaf3 : 0x151921, roughness: 0.92 })
     );
     baseGround.rotation.x = -Math.PI / 2;
     baseGround.position.set(0, -0.05, 1);
     baseGround.receiveShadow = true;
     scene.add(baseGround);
+    archSceneObjects.push(baseGround);
 
-    const grid = new THREE.GridHelper(72, 36, 0x1e293b, 0x1e293b);
+    const gridColor = isLight ? 0xcbd5e1 : 0x222938;
+    const grid = new THREE.GridHelper(72, 36, gridColor, gridColor);
     grid.position.set(0, -0.02, 1);
     scene.add(grid);
+    archSceneObjects.push(grid);
 
     // 3개 동 정의 (좌: Fac C, 중: Fac A, 우: Fac B)
     const facilities = [
@@ -1252,67 +1362,79 @@ function createFactoryArchitecture() {
         buildFacilityShell(floorGroups.GROUND, fac.x, 0, 3.5, fac.w, fac.d, 2.6, false);
 
         // 건물 전면 앞쪽 3D 간판 (Fac C, Fac A, Fac B)
-        const titleSprite = createTextSprite(fac.name.toUpperCase(), "#f8fafc", 46);
+        const titleSprite = createTextSprite(fac.name.toUpperCase(), isLight ? "#0f172a" : "#f4f6fa", 46);
         titleSprite.position.set(fac.x, 1.2, 21.5);
         scene.add(titleSprite);
+        archSceneObjects.push(titleSprite);
 
         // 2. Mezzanine (2층 중층) 반투명 슬래브 및 외벽 프레임
         buildFacilityShell(floorGroups.MEZZANINE, fac.x, 6.5, 3.5, fac.w, fac.d, 2.2, true);
     });
 
     // 좌측 층수 표기 라벨 (GROUND / MEZZANINE)
-    const gLabel = createTextSprite("GROUND (1F)", "#38bdf8", 32);
+    const gLabel = createTextSprite("GROUND (1F)", isLight ? "#0284c7" : "#38bdf8", 32);
     gLabel.position.set(-30, 1.5, 3.5);
     floorGroups.GROUND.add(gLabel);
+    archFloorObjects.push(gLabel);
 
-    const mLabel = createTextSprite("MEZZANINE (2F)", "#818cf8", 32);
+    const mLabel = createTextSprite("MEZZANINE (2F)", isLight ? "#4f46e5" : "#818cf8", 32);
     mLabel.position.set(-30, 7.5, 3.5);
     floorGroups.MEZZANINE.add(mLabel);
+    archFloorObjects.push(mLabel);
 }
 
 /**
  * 각 공장 동(Fac)의 바닥판, 중앙 격벽, 테두리 외벽을 도면처럼 생성
  */
 function buildFacilityShell(parentGroup, cx, cy, cz, w, d, wallH, isMezzanine) {
+    const isLight = isLightGlassTheme();
     const slabGeo = new THREE.BoxGeometry(w, 0.2, d);
     const slabMat = new THREE.MeshStandardMaterial({
-        color: 0x1e293b,
+        color: isLight ? (isMezzanine ? 0xe0e7ff : 0xf8fafc) : 0x1e293b,
         transparent: isMezzanine,
-        opacity: isMezzanine ? 0.55 : 0.95,
-        roughness: 0.8
+        opacity: isMezzanine ? (isLight ? 0.5 : 0.55) : 0.96,
+        roughness: 0.85
     });
     const slab = new THREE.Mesh(slabGeo, slabMat);
     slab.position.set(cx, cy, cz);
     slab.receiveShadow = true;
     parentGroup.add(slab);
+    archFloorObjects.push(slab);
 
     const edges = new THREE.EdgesGeometry(slabGeo);
-    const line = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: isMezzanine ? 0x6366f1 : 0x475569 }));
+    const line = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({
+        color: isMezzanine ? 0x6366f1 : (isLight ? 0x94a3b8 : 0x475569)
+    }));
     line.position.copy(slab.position);
     parentGroup.add(line);
+    archFloorObjects.push(line);
 
     const wallMat = new THREE.MeshStandardMaterial({
-        color: isMezzanine ? 0x4338ca : 0x334155,
+        color: isMezzanine ? (isLight ? 0x818cf8 : 0x4338ca) : (isLight ? 0x94a3b8 : 0x334155),
         transparent: true,
-        opacity: isMezzanine ? 0.25 : 0.45,
+        opacity: isMezzanine ? (isLight ? 0.22 : 0.25) : (isLight ? 0.28 : 0.45),
         side: THREE.DoubleSide
     });
 
     const backWall = new THREE.Mesh(new THREE.BoxGeometry(w, wallH, 0.15), wallMat);
     backWall.position.set(cx, cy + wallH / 2, cz - d / 2);
     parentGroup.add(backWall);
+    archFloorObjects.push(backWall);
 
     const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.15, wallH, d), wallMat);
     leftWall.position.set(cx - w / 2, cy + wallH / 2, cz);
     parentGroup.add(leftWall);
+    archFloorObjects.push(leftWall);
 
     const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.15, wallH, d), wallMat);
     rightWall.position.set(cx + w / 2, cy + wallH / 2, cz);
     parentGroup.add(rightWall);
+    archFloorObjects.push(rightWall);
 
     const midWall = new THREE.Mesh(new THREE.BoxGeometry(0.15, wallH * 0.85, d), wallMat);
     midWall.position.set(cx - 0.5, cy + (wallH * 0.85) / 2, cz);
     parentGroup.add(midWall);
+    archFloorObjects.push(midWall);
 }
 
 /**
@@ -1334,7 +1456,7 @@ function buildSingleBlockGroup(data) {
 
     for (let t = 1; t <= tierCount; t++) {
         const boxGeo = new THREE.BoxGeometry(data.size.w, singleTierH, data.size.d);
-        const tierColor = (tierCount > 1 && t % 2 === 0 && data.status !== 'warning') ? 0x7c8ea6 : initColor;
+        const tierColor = (tierCount > 1 && t % 2 === 0 && data.status !== 'warning') ? COLORS.normalEven : initColor;
 
         const boxMat = new THREE.MeshStandardMaterial({
             color: tierColor,
@@ -1364,7 +1486,7 @@ function buildSingleBlockGroup(data) {
         blockGroup.add(edgeLine);
     }
 
-    const labelSprite = createTextSprite(data.codeLabel, "#ffffff", 26);
+    const labelSprite = createTextSprite(data.codeLabel, isLightGlassTheme() ? "#0f172a" : "#ffffff", 26);
     labelSprite.position.set(0, data.size.h + 0.9, 0);
     labelSprite.name = "labelSprite";
     blockGroup.add(labelSprite);
@@ -1445,12 +1567,21 @@ function createTextSprite(text, color = "#ffffff", fontSize = 26) {
     canvas.width = 512;
     canvas.height = 128;
 
-    ctx.font = `bold ${fontSize}px 'Inter', 'Noto Sans KR', sans-serif`;
-    ctx.fillStyle = color;
+    const isLight = isLightGlassTheme();
+    ctx.font = `bold ${fontSize}px 'Pretendard', 'Inter', 'Noto Sans KR', sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.shadowColor = "rgba(0, 0, 0, 0.85)";
-    ctx.shadowBlur = 8;
+    if (isLight) {
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.92)";
+        ctx.strokeText(text, canvas.width / 2, canvas.height / 2);
+        ctx.shadowColor = "rgba(15, 23, 42, 0.16)";
+        ctx.shadowBlur = 4;
+    } else {
+        ctx.shadowColor = "rgba(0, 0, 0, 0.85)";
+        ctx.shadowBlur = 8;
+    }
+    ctx.fillStyle = color;
     ctx.fillText(text, canvas.width / 2, canvas.height / 2);
 
     const texture = new THREE.CanvasTexture(canvas);
@@ -1690,7 +1821,7 @@ function applySelectionHighlight(blockId, tier = null) {
             }
         } else {
             const isEvenTier = (bData.tiers || 1) > 1 && mTier % 2 === 0;
-            const origColor = bData.status === 'warning' ? COLORS.warning : (isEvenTier ? 0x7c8ea6 : COLORS.normal);
+            const origColor = bData.status === 'warning' ? COLORS.warning : (isEvenTier ? COLORS.normalEven : COLORS.normal);
             mesh.material.color.setHex(origColor);
             mesh.material.emissive.setHex(0x000000);
             mesh.material.emissiveIntensity = 0;
@@ -2551,7 +2682,9 @@ function setProfileCatalogSelection(catItem) {
     document.getElementById('profile-form-selected-code').value = catItem.code;
     document.getElementById('profile-form-code').value = catItem.code;
     document.getElementById('profile-form-name').value = formatProfileEnglishName(catItem);
-    document.getElementById('profile-form-length').value = extractLengthNumber(catItem.length) || '';
+    document.getElementById('profile-form-length').value = catItem.type === 'PART'
+        ? (catItem.size || catItem.length || '')
+        : (extractLengthNumber(catItem.length) || '');
     document.getElementById('profile-form-color').value = catItem.colour || '';
     setProfileSpecFieldsLocked(true);
     renderProfileSelectedPreview(catItem);
@@ -2838,18 +2971,19 @@ function saveProfileModal() {
     const selectedCode = document.getElementById('profile-form-selected-code').value.trim();
     const typedName = document.getElementById('profile-form-name').value.trim();
     const material = document.getElementById('profile-form-material').value.trim() || 'A6063-T5';
+    // 마스터 리스트 검증: 등록되고 ACTIVE=YES인 품목만 입력 허용 (기존 레거시 항목의 수량/규격 수정은 이름/코드 미변경 시 허용)
+    let resolvedCatalog = getCatalogItemByCode(selectedCode) || findUniqueActiveCatalogMatchByName(typedName);
+    const isPartCatalog = Boolean(resolvedCatalog && resolvedCatalog.type === 'PART');
     const rawLen = document.getElementById('profile-form-length').value.trim();
-    if (rawLen && (isNaN(Number(rawLen)) || Number(rawLen) < 0)) {
+    if (!isPartCatalog && rawLen && (isNaN(Number(rawLen)) || Number(rawLen) < 0)) {
         showToast(currentLang === 'en' ? 'Length must be a valid number in mm.' : '길이는 숫자(mm)만 입력해주세요.');
         return;
     }
-    let length = formatLengthMmValue(rawLen);
+    let length = isPartCatalog ? (resolvedCatalog.size || rawLen || '-') : formatLengthMmValue(rawLen);
     let color = document.getElementById('profile-form-color').value.trim() || '-';
     const qty = Math.max(0, parseInt(document.getElementById('profile-form-qty').value) || 0);
     let minQty = Math.max(0, parseInt(document.getElementById('profile-form-minqty').value) || 0);
 
-    // 마스터 리스트 검증: 등록되고 ACTIVE=YES인 품목만 입력 허용 (기존 레거시 항목의 수량/규격 수정은 이름/코드 미변경 시 허용)
-    let resolvedCatalog = getCatalogItemByCode(selectedCode) || findUniqueActiveCatalogMatchByName(typedName);
     let code = '';
     let name = typedName;
     let oztechName = '';
@@ -2866,8 +3000,12 @@ function saveProfileModal() {
         name = resolvedCatalog.partNameEng || resolvedCatalog.oztechName || resolvedCatalog.code;
         oztechName = resolvedCatalog.oztechName || '';
         itemType = resolvedCatalog.type || 'PROFILE';
-        const catalogLen = extractLengthNumber(resolvedCatalog.length);
-        if (catalogLen) length = formatLengthMmValue(catalogLen);
+        if (itemType === 'PART') {
+            length = resolvedCatalog.size || resolvedCatalog.length || '-';
+        } else {
+            const catalogLen = extractLengthNumber(resolvedCatalog.length);
+            if (catalogLen) length = formatLengthMmValue(catalogLen);
+        }
         if (resolvedCatalog.colour) color = resolvedCatalog.colour;
     } else {
         const existingItem = (profileModalMode === 'edit' && origData && editingProfileIndex !== null)
@@ -2926,6 +3064,9 @@ function saveProfileModal() {
 
     syncProfileMinQtyAcrossBlocks(groupKey, minQty);
     recalculateBlockStatus(targetData);
+    if (itemType === 'PART') {
+        syncPartRackSummaryToCatalog(code);
+    }
     saveFactoryData();
     closeProfileModal();
 
@@ -2961,6 +3102,9 @@ function deleteProfileItem(profileIdx, overrideBlockId = null) {
                 selectedProfileIndex = null;
             }
             recalculateBlockStatus(data);
+            if (targetItem && targetItem.code) {
+                syncPartRackSummaryToCatalog(targetItem.code);
+            }
             saveFactoryData();
 
             const activeBlock = factoryBlocksData.find(b => b.id === selectedBlockId);
@@ -2993,6 +3137,7 @@ function switchPage(page) {
     const mapControls = document.getElementById('map-header-controls');
     const navMapBtn = document.getElementById('nav-map-btn');
     const navInvBtn = document.getElementById('nav-inv-btn');
+    const mainTitle = document.getElementById('header-main-title');
     const subtitle = document.getElementById('header-subtitle');
     const canvasContainer = document.getElementById('canvas-container');
     const canvasWrapper = document.getElementById('canvas-wrapper');
@@ -3004,31 +3149,34 @@ function switchPage(page) {
         invPage.classList.remove('hidden');
         mapControls.classList.add('hidden');
 
-        // Live Three.js 캔버스를 인벤토리 3D 프리뷰 호스트로 이동
+        // Live Three.js 캔버스는 우측 3D 프리뷰 패널이 있을 때만 이동
         if (canvasContainer && invHost && canvasContainer.parentElement !== invHost) {
             invHost.appendChild(canvasContainer);
         }
 
         navInvBtn.className = 'px-3.5 py-1.5 rounded-lg text-xs font-bold bg-sky-500 text-slate-950 transition flex items-center gap-1.5 shadow';
         navMapBtn.className = 'px-3.5 py-1.5 rounded-lg text-xs font-medium text-slate-300 hover:text-white transition flex items-center gap-1.5';
-        subtitle.textContent = t('sub_inv');
+        if (mainTitle) mainTitle.innerHTML = 'INVENTORY <span class="text-sky-400">STATUS</span>';
+        if (subtitle) subtitle.textContent = t('sub_inv');
         window.location.hash = 'inventory';
         renderInventoryPage();
         notifyInventoryAlertsSummary();
 
-        setTimeout(() => {
-            onWindowResize();
-            if (previewedProfileKey) {
-                previewProfileOn3D(previewedProfileKey, previewFocusLocation?.blockId || null, previewFocusLocation?.tier ?? null);
-            } else {
-                const firstGroup = getGroupedInventoryData()[0];
-                if (firstGroup) {
-                    previewProfileOn3D(firstGroup.key);
+        if (invHost) {
+            setTimeout(() => {
+                onWindowResize();
+                if (previewedProfileKey) {
+                    previewProfileOn3D(previewedProfileKey, previewFocusLocation?.blockId || null, previewFocusLocation?.tier ?? null);
                 } else {
-                    resetPreviewCamera();
+                    const firstGroup = getGroupedInventoryData()[0];
+                    if (firstGroup) {
+                        previewProfileOn3D(firstGroup.key);
+                    } else {
+                        resetPreviewCamera();
+                    }
                 }
-            }
-        }, 60);
+            }, 60);
+        }
     } else {
         invPage.classList.add('hidden');
         mapPage.classList.remove('hidden');
@@ -3041,7 +3189,8 @@ function switchPage(page) {
 
         navMapBtn.className = 'px-3.5 py-1.5 rounded-lg text-xs font-bold bg-sky-500 text-slate-950 transition flex items-center gap-1.5 shadow';
         navInvBtn.className = 'px-3.5 py-1.5 rounded-lg text-xs font-medium text-slate-300 hover:text-white transition flex items-center gap-1.5';
-        subtitle.textContent = t('sub_map');
+        if (mainTitle) mainTitle.innerHTML = '3D <span class="text-sky-400">MAP</span>';
+        if (subtitle) subtitle.textContent = t('sub_map');
         window.location.hash = 'map';
 
         setTimeout(() => {
@@ -3051,6 +3200,12 @@ function switchPage(page) {
             if (activeBlock) renderSidePanel(activeBlock, selectedTier);
         }, 60);
     }
+
+    try {
+        if (window.parent && window.parent !== window) {
+            window.parent.postMessage({ type: 'ERP_3D_PAGE_CHANGED', page: currentPage }, '*');
+        }
+    } catch (_) {}
 }
 
 let invAlertBannerDismissed = false;
@@ -3155,11 +3310,16 @@ function updateInventorySortIndicators() {
     });
 }
 
-function getGroupedInventoryData() {
+function getGroupedInventoryData(onlyProfile = false) {
     const groupsMap = new Map();
 
     factoryBlocksData.forEach(block => {
         (block.profiles || []).forEach((profile, profileIdx) => {
+            if (onlyProfile) {
+                const catCheck = getCatalogItemByCode(profile.code);
+                const resolvedType = String(profile.itemType || (catCheck ? catCheck.type : 'PROFILE')).toUpperCase();
+                if (resolvedType === 'PART') return;
+            }
             const normKey = getProfileGroupKey(profile);
             const rawMinQty = (profile.minQty !== undefined && profile.minQty !== null) ? Math.max(0, Number(profile.minQty) || 0) : 0;
             if (!groupsMap.has(normKey)) {
@@ -3224,15 +3384,333 @@ function getGroupedInventoryData() {
     return list;
 }
 
+function getPartStockAlertInfo(totalQty, safetyStock) {
+    const qty = Number(totalQty) || 0;
+    const min = Math.max(0, Number(safetyStock) || 0);
+    if (min <= 0) {
+        return { level: qty > 0 ? 'normal' : 'unstocked', priority: 0 };
+    }
+    if (qty <= 0 || qty <= Math.floor(min * 0.5)) {
+        return { level: 'danger', priority: 2 };
+    }
+    if (qty <= min) {
+        return { level: 'warning', priority: 1 };
+    }
+    return { level: 'normal', priority: 0 };
+}
+
+function getPartInventoryData() {
+    const rackLocsByCode = new Map();
+    (factoryBlocksData || []).forEach(block => {
+        (block.profiles || []).forEach((p, profileIdx) => {
+            const cKey = String(p.code || '').trim().toUpperCase();
+            if (!cKey) return;
+            if (!rackLocsByCode.has(cKey)) rackLocsByCode.set(cKey, []);
+            rackLocsByCode.get(cKey).push({
+                blockId: block.id,
+                codeLabel: block.codeLabel,
+                fac: block.fac,
+                floor: block.floor,
+                tiers: block.tiers || 1,
+                tier: p.tier || 1,
+                layer: p.layer || `${p.tier || 1}단`,
+                qty: Number(p.qty) || 0,
+                profileIdx
+            });
+        });
+    });
+
+    const parts = (masterCatalogData || [])
+        .filter(it => it && it.type === 'PART')
+        .map(it => {
+            const codeKey = String(it.code || '').trim().toUpperCase();
+            const rackLocs = rackLocsByCode.get(codeKey) || [];
+            const rackQty = rackLocs.reduce((s, l) => s + (Number(l.qty) || 0), 0);
+            const totalQty = rackLocs.length > 0 ? rackQty : (Number(it.stockQty) || 0);
+            const safetyStock = Math.max(0, Number(it.minQty) || 0);
+            const alertInfo = getPartStockAlertInfo(totalQty, safetyStock);
+            const unit = /^FA-PCH-A[123]-/i.test(it.code) ? 'PAIR' : (it.unit || 'EA');
+            return {
+                key: codeKey,
+                no: Number(it.no) || 9999,
+                code: it.code,
+                name: it.partNameEng || it.oztechName || it.code,
+                oztechName: it.oztechName || '',
+                product: it.product || '',
+                partType: it.partType || inferCatalogPartSubtype(it, it.code),
+                length: (it.size && it.size !== '-') ? it.size : ((it.length && it.length !== '-') ? it.length : '-'),
+                color: (it.colour && it.colour !== '-') ? it.colour : '-',
+                location: it.location || 'Parts Shelf',
+                locations: rackLocs,
+                unit,
+                totalQty,
+                safetyStock,
+                alertLevel: alertInfo.level,
+                alertPriority: alertInfo.priority,
+                img: it.img || '',
+                raw: it
+            };
+        });
+
+    const dir = invSortDir === 'asc' ? 1 : -1;
+    parts.sort((a, b) => {
+        if (invSortKey === 'totalQty' || invSortKey === 'safetyStock') {
+            return (a[invSortKey] - b[invSortKey]) * dir;
+        }
+        const va = String(a[invSortKey] || '');
+        const vb = String(b[invSortKey] || '');
+        const cmp = va.localeCompare(vb, 'ko', { numeric: true, sensitivity: 'base' });
+        if (cmp !== 0) return cmp * dir;
+        return (a.no - b.no) || a.code.localeCompare(b.code, 'ko', { numeric: true });
+    });
+    return parts;
+}
+
+function setInvItemTypeTab(tab) {
+    invItemTypeTab = tab === 'PART' ? 'PART' : 'PROFILE';
+    if (invQuickFilter === 'multi' && invItemTypeTab === 'PART') {
+        invQuickFilter = 'all';
+    }
+    syncInventoryTypeTabUI();
+    renderInventoryPage();
+}
+
+function syncInventoryTypeTabUI() {
+    const isPart = invItemTypeTab === 'PART';
+    const profTab = document.getElementById('inv-type-tab-profile');
+    const partTab = document.getElementById('inv-type-tab-part');
+    if (profTab && partTab) {
+        profTab.className = !isPart
+            ? 'px-3.5 py-2 rounded-lg text-xs font-bold bg-sky-500 text-slate-950 transition flex items-center gap-1.5 shadow whitespace-nowrap'
+            : 'px-3.5 py-2 rounded-lg text-xs font-medium text-slate-300 hover:text-white transition flex items-center gap-1.5 whitespace-nowrap';
+        partTab.className = isPart
+            ? 'px-3.5 py-2 rounded-lg text-xs font-bold bg-violet-500 text-white transition flex items-center gap-1.5 shadow whitespace-nowrap'
+            : 'px-3.5 py-2 rounded-lg text-xs font-medium text-slate-300 hover:text-white transition flex items-center gap-1.5 whitespace-nowrap';
+    }
+
+    // Toggle Profile vs Part toolbar filters & action buttons
+    const facSel = document.getElementById('inv-filter-fac');
+    const floorSel = document.getElementById('inv-filter-floor');
+    const ptSel = document.getElementById('inv-filter-parttype');
+    const pcSel = document.getElementById('inv-filter-partcolor');
+    const expBtn = document.getElementById('inv-btn-expand-all');
+    const colBtn = document.getElementById('inv-btn-collapse-all');
+    const impBtn = document.getElementById('inv-btn-import-excel');
+    const stockBtn = document.getElementById('inv-btn-stock-in');
+    const multiChip = document.getElementById('inv-chip-multi');
+
+    if (facSel) facSel.classList.toggle('hidden', isPart);
+    if (floorSel) floorSel.classList.toggle('hidden', isPart);
+    if (ptSel) ptSel.classList.toggle('hidden', !isPart);
+    if (pcSel) pcSel.classList.toggle('hidden', !isPart);
+    if (expBtn) expBtn.classList.toggle('hidden', false);
+    if (colBtn) colBtn.classList.toggle('hidden', false);
+    if (impBtn) impBtn.classList.toggle('hidden', false);
+    if (stockBtn) stockBtn.classList.toggle('hidden', false);
+
+    if (multiChip) {
+        multiChip.textContent = isPart
+            ? (currentLang === 'en' ? 'In Stock' : '재고 있음')
+            : t('chip_multi');
+    }
+
+    // Update table header labels for Profile vs Part
+    const thName = document.getElementById('inv-th-name-label');
+    const thLen = document.getElementById('inv-th-len-label');
+    const thLoc = document.getElementById('inv-th-loc-label');
+    if (thName) thName.textContent = isPart ? (currentLang === 'en' ? 'Part Name' : '파트 명') : t('th_name');
+    if (thLen) thLen.textContent = isPart ? (currentLang === 'en' ? 'Size' : '사이즈') : t('th_length');
+    if (thLoc) thLoc.textContent = isPart ? (currentLang === 'en' ? 'Location' : '보관 위치') : t('th_locations');
+
+    const searchInput = document.getElementById('inv-search-input');
+    if (searchInput) {
+        searchInput.placeholder = isPart
+            ? (currentLang === 'en' ? 'Search part code, name, size, color, type...' : '파트 코드, 품목명, 사이즈, 색상, 타입 검색...')
+            : t('inv_search_ph');
+    }
+
+    // Refresh quick filter chip styles
+    const chipStyles = {
+        all: ['bg-sky-500 text-slate-950 font-bold', 'text-slate-300 hover:text-white font-medium'],
+        multi: ['bg-sky-500 text-slate-950 font-bold', 'text-slate-300 hover:text-white font-medium'],
+        low: ['bg-sky-500 text-slate-950 font-bold', 'text-slate-300 hover:text-white font-medium'],
+        warning: ['bg-amber-500 text-slate-950 font-bold', 'text-amber-300 hover:text-amber-200 font-medium'],
+        danger: ['bg-rose-500 text-white font-bold', 'text-rose-300 hover:text-rose-200 font-medium']
+    };
+    Object.keys(chipStyles).forEach(key => {
+        const el = document.getElementById(`inv-chip-${key}`);
+        if (!el) return;
+        const stateCls = key === invQuickFilter ? chipStyles[key][0] : chipStyles[key][1];
+        el.className = `px-3.5 py-1.5 rounded-lg transition ${stateCls}`;
+    });
+}
+
+async function persistPartUpdateToCloudAndErp(partItem) {
+    if (!partItem || !partItem.code) return;
+    saveMasterCatalog(false);
+
+    // Sync local ERP Part DB storage immediately
+    try {
+        const rawLocal = localStorage.getItem('gsworld_erp_parts_db_v1');
+        if (rawLocal) {
+            const arr = JSON.parse(rawLocal);
+            if (Array.isArray(arr)) {
+                const codeUp = partItem.code.toUpperCase();
+                const updated = arr.map(p => {
+                    if (String(p?.sku || p?.code || '').trim().toUpperCase() === codeUp) {
+                        return { ...p, stock_qty: partItem.stockQty, min_qty: partItem.minQty };
+                    }
+                    return p;
+                });
+                localStorage.setItem('gsworld_erp_parts_db_v1', JSON.stringify(updated));
+            }
+        }
+    } catch (_) {}
+
+    if (isSupabaseConfigured() && supabaseClient) {
+        isPushingToCloud = true;
+        try {
+            const fullRow = buildSplitCatalogRowsForSupabase([partItem], 'PART', true)[0];
+            if (fullRow) {
+                let { error } = await supabaseClient.from('part_catalog').upsert([fullRow], { onConflict: 'code' });
+                if (error && (String(error.code || '') === 'PGRST204' || String(error.code || '') === '42703')) {
+                    const compatRow = buildSplitCatalogRowsForSupabase([partItem], 'PART', false)[0];
+                    await supabaseClient.from('part_catalog').upsert([compatRow], { onConflict: 'code' });
+                }
+            }
+            await syncPartsFallbackSnapshotToErpSettings(masterCatalogData);
+        } catch (err) {
+            console.warn('Part stock cloud sync warning:', err);
+        } finally {
+            setTimeout(() => { isPushingToCloud = false; }, 350);
+        }
+    }
+}
+
+function syncPartRackSummaryToCatalog(code) {
+    const item = getCatalogItemByCode(code);
+    if (!item || item.type !== 'PART') return;
+    const codeUp = item.code.toUpperCase();
+    let totalRackQty = 0;
+    const locParts = [];
+    (factoryBlocksData || []).forEach(block => {
+        (block.profiles || []).forEach(p => {
+            if (String(p.code || '').trim().toUpperCase() === codeUp) {
+                const q = Math.max(0, Number(p.qty) || 0);
+                totalRackQty += q;
+                const tLbl = (block.tiers || 1) > 1 ? formatTier(p.tier || 1) : (p.layer || 'L1');
+                locParts.push(`${block.codeLabel}·${tLbl}(${q})`);
+            }
+        });
+    });
+    if (locParts.length > 0) {
+        item.stockQty = totalRackQty;
+        item.location = locParts.join(', ');
+    } else {
+        item.stockQty = 0;
+        item.location = 'Parts Shelf';
+    }
+    persistPartUpdateToCloudAndErp(item);
+}
+
+function openInventoryAddLocationForPart(code) {
+    const item = getCatalogItemByCode(code);
+    if (!item) return;
+    const codeUp = item.code.toUpperCase();
+    const usedRackIds = new Set();
+    (factoryBlocksData || []).forEach(block => {
+        if ((block.profiles || []).some(p => String(p.code || '').trim().toUpperCase() === codeUp)) {
+            usedRackIds.add(block.id);
+        }
+    });
+    const unusedRack = (factoryBlocksData || []).find(b => !usedRackIds.has(b.id));
+    const targetRackId = (unusedRack && unusedRack.id) || selectedBlockId || (factoryBlocksData[0] && factoryBlocksData[0].id);
+    if (!targetRackId) {
+        showToast(currentLang === 'en' ? 'Please create a rack first.' : '먼저 랙을 생성해주세요.');
+        return;
+    }
+    const prefillPart = {
+        code: item.code,
+        name: item.partNameEng || item.oztechName || item.code,
+        length: item.size || item.length || '-',
+        color: item.colour || '-',
+        minQty: item.minQty || 0,
+        material: 'Hardware / Component',
+        itemType: 'PART'
+    };
+    openProfileModal('add', null, targetRackId, prefillPart);
+    const qtyEl = document.getElementById('profile-form-qty');
+    if (qtyEl) qtyEl.value = 10;
+}
+
+function invAdjustPartQty(code, delta) {
+    const item = getCatalogItemByCode(code);
+    if (!item || item.type !== 'PART') return;
+    item.stockQty = Math.max(0, (Number(item.stockQty) || 0) + delta);
+    renderInventoryPage();
+    persistPartUpdateToCloudAndErp(item);
+}
+
+function updatePartSafetyStock(code, rawVal) {
+    const item = getCatalogItemByCode(code);
+    if (!item || item.type !== 'PART') return;
+    const safeMin = Math.max(0, parseInt(rawVal, 10) || 0);
+    item.minQty = safeMin;
+    invAlertBannerDismissed = false;
+    renderInventoryPage();
+    persistPartUpdateToCloudAndErp(item);
+    showToast(currentLang === 'en'
+        ? `Updated Safety Stock for [${item.code}] to ${safeMin.toLocaleString()} ${item.unit || 'EA'}.`
+        : `[${item.code}] 안전재고가 ${safeMin.toLocaleString()} ${item.unit || 'EA'}로 변경되었습니다.`);
+}
+
+function exportCurrentInventoryTabToExcel() {
+    if (invItemTypeTab !== 'PART') {
+        exportToExcel();
+        return;
+    }
+    if (typeof XLSX === 'undefined') {
+        showToast(currentLang === 'en' ? 'Excel library failed to load.' : '엑셀 라이브러리를 불러오지 못했습니다.');
+        return;
+    }
+    const parts = getPartInventoryData();
+    const rows = parts.map(p => ({
+        Code: p.code,
+        Type: p.partType,
+        Product: p.product,
+        PartName: p.name,
+        OztechName: p.oztechName,
+        Size: p.length,
+        Color: p.color,
+        Location: p.location,
+        StockQty: p.totalQty,
+        Unit: p.unit,
+        SafetyStock: p.safetyStock
+    }));
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.json_to_sheet(rows.length > 0 ? rows : [{ Code: '', PartName: '', StockQty: 0 }]);
+    XLSX.utils.book_append_sheet(wb, ws, 'PartInventory');
+    const today = new Date().toISOString().slice(0, 10);
+    const filename = `gsworld_part_inventory_${today}.xlsx`;
+    XLSX.writeFile(wb, filename);
+    showToast(currentLang === 'en' ? `Exported ${rows.length} parts to ${filename}` : `파트 ${rows.length}건을 ${filename}로 내보냈습니다.`);
+}
+
 function updateInventoryNavBadge() {
-    const groups = getGroupedInventoryData();
+    const profileGroups = getGroupedInventoryData(true);
+    const partRows = getPartInventoryData();
     const badge = document.getElementById('nav-inv-count');
-    if (badge) badge.textContent = groups.length;
+    if (badge) badge.textContent = profileGroups.length + partRows.length;
+
+    const profTabCnt = document.getElementById('inv-type-count-profile');
+    const partTabCnt = document.getElementById('inv-type-count-part');
+    if (profTabCnt) profTabCnt.textContent = profileGroups.length;
+    if (partTabCnt) partTabCnt.textContent = partRows.length;
 
     const alertBadge = document.getElementById('nav-inv-alert-badge');
     if (alertBadge) {
-        const dangerCount = groups.filter(g => g.alertLevel === 'danger').length;
-        const warningCount = groups.filter(g => g.alertLevel === 'warning').length;
+        const dangerCount = profileGroups.filter(g => g.alertLevel === 'danger').length + partRows.filter(p => p.alertLevel === 'danger').length;
+        const warningCount = profileGroups.filter(g => g.alertLevel === 'warning').length + partRows.filter(p => p.alertLevel === 'warning').length;
         const totalAlerts = dangerCount + warningCount;
         if (totalAlerts > 0) {
             alertBadge.textContent = dangerCount > 0 ? `! ${totalAlerts}` : `${totalAlerts}`;
@@ -3262,7 +3740,7 @@ function setInvQuickFilter(mode) {
         const el = document.getElementById(`inv-chip-${key}`);
         if (!el) return;
         const stateCls = key === mode ? chipStyles[key][0] : chipStyles[key][1];
-        el.className = `px-2.5 py-1 rounded-lg transition ${stateCls}`;
+        el.className = `px-3.5 py-1.5 rounded-lg transition ${stateCls}`;
     });
     renderInventoryPage();
 }
@@ -3334,7 +3812,7 @@ function highlightMultipleTargetsOn3D(targets) {
             }
         } else {
             const isEvenTier = (bData.tiers || 1) > 1 && mTier % 2 === 0;
-            const origColor = bData.status === 'warning' ? COLORS.warning : (isEvenTier ? 0x7c8ea6 : COLORS.normal);
+            const origColor = bData.status === 'warning' ? COLORS.warning : (isEvenTier ? COLORS.normalEven : COLORS.normal);
             mesh.material.color.setHex(origColor);
             mesh.material.emissive.setHex(0x000000);
             mesh.material.emissiveIntensity = 0;
@@ -3416,23 +3894,34 @@ function previewProfileOn3D(normKey, focusBlockId = null, focusTier = null) {
         tier: l.tiers > 1 ? l.tier : null
     }));
 
+    const badgeEl = document.getElementById('inv-preview-badge');
+    const subEl = document.getElementById('inv-preview-sub');
+    const locsBar = document.getElementById('inv-preview-locs');
+    const invHost = document.getElementById('inv-3d-host');
+
     if (focusBlockId) {
         previewFocusLocation = { blockId: focusBlockId, tier: focusTier };
+    } else {
+        previewFocusLocation = allTargets[0] || null;
+    }
+
+    // 우측 3D 프리뷰 패널이 제거된 경우 DOM 접근 없이 안전하게 종료
+    if (!invHost || !badgeEl || !subEl || !locsBar) return;
+
+    if (focusBlockId) {
         highlightMultipleTargetsOn3D([{ blockId: focusBlockId, tier: focusTier }]);
         focusCameraOnTargets([{ blockId: focusBlockId, tier: focusTier }]);
         const block = factoryBlocksData.find(b => b.id === focusBlockId);
         const tierTxt = focusTier ? ` · ${formatTier(focusTier)}` : '';
-        document.getElementById('inv-preview-badge').textContent = `${grp.code} @ ${block ? block.codeLabel : focusBlockId}${tierTxt}`;
+        badgeEl.textContent = `${grp.code} @ ${block ? block.codeLabel : focusBlockId}${tierTxt}`;
     } else {
-        previewFocusLocation = allTargets[0] || null;
         highlightMultipleTargetsOn3D(allTargets);
         focusCameraOnTargets(allTargets);
-        document.getElementById('inv-preview-badge').textContent = `${grp.code} · ${grp.locations.length}${t('unit_locs')}`;
+        badgeEl.textContent = `${grp.code} · ${grp.locations.length}${t('unit_locs')}`;
     }
 
-    document.getElementById('inv-preview-sub').textContent = `${grp.name} (${t('lbl_length')} ${grp.length} · ${t('lbl_color')} ${grp.color})`;
+    subEl.textContent = `${grp.name} (${t('lbl_length')} ${grp.length} · ${t('lbl_color')} ${grp.color})`;
 
-    const locsBar = document.getElementById('inv-preview-locs');
     locsBar.innerHTML = grp.locations.map(l => {
         const tVal = l.tiers > 1 ? l.tier : null;
         const tText = tVal ? ` · ${formatTier(tVal)}` : '';
@@ -3464,12 +3953,16 @@ function previewSingleRackInInventory(blockId, tier = null) {
     const block = factoryBlocksData.find(b => b.id === blockId);
     if (!block) return;
     previewFocusLocation = { blockId, tier };
+    const badgeEl = document.getElementById('inv-preview-badge');
+    const subEl = document.getElementById('inv-preview-sub');
+    const locsBar = document.getElementById('inv-preview-locs');
+    if (!document.getElementById('inv-3d-host') || !badgeEl || !subEl || !locsBar) return;
     highlightMultipleTargetsOn3D([{ blockId, tier }]);
     focusCameraOnTargets([{ blockId, tier }]);
     const tierTxt = tier ? ` · ${formatTier(tier)}` : '';
-    document.getElementById('inv-preview-badge').textContent = `${block.codeLabel}${tierTxt}`;
-    document.getElementById('inv-preview-sub').textContent = `${block.name} (${block.profiles.length} ${t('unit_types')})`;
-    document.getElementById('inv-preview-locs').innerHTML = '';
+    badgeEl.textContent = `${block.codeLabel}${tierTxt}`;
+    subEl.textContent = `${block.name} (${block.profiles.length} ${t('unit_types')})`;
+    locsBar.innerHTML = '';
 }
 
 function resetPreviewCamera() {
@@ -3545,11 +4038,12 @@ function renderInventoryAlertBanner(dangerGroups, warningGroups) {
         list.forEach(grp => {
             const btn = document.createElement('button');
             const label = grp.code !== '-' ? grp.code : grp.name;
-            const locSuffix = grp.locations.length > 1 ? ` · ${grp.locations.length}${t('unit_locs')}` : '';
+            const locSuffix = (Array.isArray(grp.locations) && grp.locations.length > 1) ? ` · ${grp.locations.length}${t('unit_locs')}` : '';
+            const unitTxt = grp.unit || 'EA';
             btn.className = level === 'danger'
                 ? 'px-2 py-0.5 rounded-md bg-rose-500/20 hover:bg-rose-500/35 border border-rose-500/40 text-rose-200 text-[11px] font-medium transition inline-flex items-center gap-1'
                 : 'px-2 py-0.5 rounded-md bg-amber-500/15 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 text-[11px] font-medium transition inline-flex items-center gap-1';
-            btn.innerHTML = `<span class="font-bold">${level === 'danger' ? t('badge_danger') : t('badge_warning')}</span> <span class="font-mono font-bold">${escapeHtml(label)}</span> <span class="opacity-85">(${grp.totalQty}/${grp.safetyStock} EA${locSuffix})</span>`;
+            btn.innerHTML = `<span class="font-bold">${level === 'danger' ? t('badge_danger') : t('badge_warning')}</span> <span class="font-mono font-bold">${escapeHtml(label)}</span> <span class="opacity-85">(${grp.totalQty}/${grp.safetyStock} ${escapeHtml(unitTxt)}${locSuffix})</span>`;
             btn.onclick = () => focusAlertGroupInInventory(grp.key);
             chipsContainer.appendChild(btn);
         });
@@ -3558,10 +4052,260 @@ function renderInventoryAlertBanner(dangerGroups, warningGroups) {
     appendAlertChips(warningGroups, 'warning');
 }
 
+function renderInventoryPartRows() {
+    const allParts = getPartInventoryData();
+
+    // Populate dynamic Part Color dropdown while preserving current selection
+    const pcSel = document.getElementById('inv-filter-partcolor');
+    if (pcSel) {
+        const prevCol = pcSel.value || 'ALL';
+        const colors = Array.from(new Set(allParts.map(p => p.color).filter(c => c && c !== '-'))).sort((a, b) => a.localeCompare(b));
+        pcSel.innerHTML = `<option value="ALL">${currentLang === 'en' ? 'All Colors' : '전체 색상'}</option>` +
+            colors.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+        pcSel.value = (prevCol !== 'ALL' && colors.includes(prevCol)) ? prevCol : 'ALL';
+    }
+
+    const dangerParts = [];
+    const warningParts = [];
+    allParts.forEach(p => {
+        if (p.alertLevel === 'danger') dangerParts.push(p);
+        else if (p.alertLevel === 'warning') warningParts.push(p);
+    });
+
+    const kpiLowEl = document.getElementById('inv-kpi-low');
+    const alertTotalCount = dangerParts.length + warningParts.length;
+    if (alertTotalCount === 0) {
+        kpiLowEl.textContent = currentLang === 'en' ? '0 alerts' : '알림 0건';
+        kpiLowEl.className = 'text-sm sm:text-base font-bold text-emerald-400 block';
+    } else {
+        kpiLowEl.textContent = currentLang === 'en'
+            ? `${dangerParts.length} Danger · ${warningParts.length} Warn`
+            : `위험 ${dangerParts.length} · 경고 ${warningParts.length}`;
+        kpiLowEl.className = dangerParts.length > 0
+            ? 'text-sm sm:text-base font-bold text-rose-400 block'
+            : 'text-sm sm:text-base font-bold text-amber-400 block';
+    }
+
+    renderInventoryAlertBanner(dangerParts, warningParts);
+
+    const query = (document.getElementById('inv-search-input')?.value || '').trim().toUpperCase();
+    const partTypeFilter = document.getElementById('inv-filter-parttype')?.value || 'ALL';
+    const partColorFilter = document.getElementById('inv-filter-partcolor')?.value || 'ALL';
+
+    const filteredParts = allParts.filter(p => {
+        if (partTypeFilter !== 'ALL' && p.partType !== partTypeFilter) return false;
+        if (partColorFilter !== 'ALL' && p.color !== partColorFilter) return false;
+        if (invQuickFilter === 'multi' && p.totalQty <= 0) return false;
+        if (invQuickFilter === 'low' && p.alertLevel !== 'warning' && p.alertLevel !== 'danger') return false;
+        if (invQuickFilter === 'warning' && p.alertLevel !== 'warning') return false;
+        if (invQuickFilter === 'danger' && p.alertLevel !== 'danger') return false;
+        if (query) {
+            const hay = `${p.code} ${p.name} ${p.oztechName} ${p.product} ${p.partType} ${p.length} ${p.color} ${p.location}`.toUpperCase();
+            if (!hay.includes(query)) return false;
+        }
+        return true;
+    });
+
+    const tbody = document.getElementById('inv-table-body');
+    tbody.innerHTML = '';
+
+    if (filteredParts.length === 0) {
+        tbody.innerHTML = `
+            <tr>
+                <td colspan="8" class="py-16 text-center text-slate-400 text-sm">
+                    <i class="fa-solid fa-screwdriver-wrench text-3xl text-slate-600 mb-3 block"></i>
+                    ${currentLang === 'en' ? 'No matching part items found.' : '조건에 일치하는 파트 재고 항목이 없습니다.'}
+                </td>
+            </tr>
+        `;
+        return;
+    }
+
+    filteredParts.forEach(p => {
+        const jsCode = escapeJsAttr(p.code);
+        const rowAlertBg = p.alertLevel === 'danger'
+            ? 'border-l-4 border-l-rose-500 bg-rose-500/[0.06] hover:bg-rose-500/[0.11]'
+            : (p.alertLevel === 'warning'
+                ? 'border-l-4 border-l-amber-500 bg-amber-500/[0.05] hover:bg-amber-500/[0.10]'
+                : 'hover:bg-slate-900/80');
+
+        const typeCls = p.partType === 'BRACKET'
+            ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+            : (p.partType === 'IDLER'
+                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                : 'bg-violet-500/20 text-violet-300 border-violet-500/30');
+
+        const totalQtyColor = p.alertLevel === 'danger'
+            ? 'text-rose-400'
+            : (p.alertLevel === 'warning'
+                ? 'text-amber-400'
+                : (p.totalQty > 0 ? 'text-emerald-400' : 'text-slate-400'));
+
+        const statusPillHtml = p.alertLevel === 'danger'
+            ? `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-bold"><i class="fa-solid fa-circle-exclamation text-[9px]"></i> ${t('badge_danger')}</span>`
+            : (p.alertLevel === 'warning'
+                ? `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold"><i class="fa-solid fa-triangle-exclamation text-[9px]"></i> ${t('badge_warning')}</span>`
+                : (p.totalQty > 0
+                    ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-semibold">${t('badge_normal')}</span>`
+                    : `<span class="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700 text-[10px] font-semibold">-</span>`));
+
+        const thumbHtml = p.img
+            ? `<img src="${escapeHtml(p.img)}" alt="" class="w-7 h-7 rounded object-cover border border-slate-700 bg-white shrink-0">`
+            : '';
+
+        const locChipsHtml = p.locations.length > 0
+            ? p.locations.map(loc => {
+                const tVal = loc.tiers > 1 ? loc.tier : null;
+                const tText = tVal ? ` · ${formatTier(tVal)}` : '';
+                return `<button onclick="jumpToLocationFromInventory('${escapeJsAttr(loc.blockId)}', ${tVal === null ? 'null' : tVal});" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border bg-slate-800 border-slate-700 text-slate-200 hover:border-sky-400 hover:text-sky-300 transition"><i class="fa-solid fa-location-dot text-[9px] text-sky-400"></i><span class="font-mono font-bold">${escapeHtml(loc.codeLabel)}${escapeHtml(tText)}</span></button>`;
+            }).join('')
+            : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] bg-slate-800 border border-slate-700 text-slate-300"><i class="fa-solid fa-box text-[9px] text-violet-400"></i> ${escapeHtml(p.location || 'Parts Shelf')}</span>`;
+
+        const isMulti = p.locations.length > 1;
+        const isExpanded = p.locations.length > 0 && (expandedInventoryCodes.has(p.key) || Boolean(query));
+
+        const tr = document.createElement('tr');
+        tr.className = `${p.locations.length > 0 ? 'cursor-pointer ' : ''}transition ${rowAlertBg}`;
+        if (p.locations.length > 0) {
+            tr.onclick = () => toggleInventoryGroup(p.key);
+        }
+        tr.innerHTML = `
+            <td class="py-2.5 pl-4 pr-2 align-middle whitespace-nowrap">
+                <div class="flex items-center gap-1.5">
+                    ${p.locations.length > 0 ? `<i class="fa-solid fa-chevron-${isExpanded ? 'down' : 'right'} text-slate-500 text-[10px] w-2.5"></i>` : `<span class="inline-block w-2.5"></span>`}
+                    <span class="px-1.5 py-0.5 rounded border text-[9px] font-bold ${typeCls}">${escapeHtml(p.partType)}</span>
+                    <span class="font-mono font-bold text-sky-400 bg-slate-900 border border-slate-700 px-2 py-0.5 rounded-md text-[11px]">${escapeHtml(p.code)}</span>
+                    ${isMulti ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">${p.locations.length}${t('unit_locs')}</span>` : ''}
+                </div>
+            </td>
+            <td class="py-2.5 px-2 align-middle font-semibold text-slate-100">
+                <div class="flex items-center gap-2 min-w-0">
+                    ${thumbHtml}
+                    <div class="min-w-0">
+                        <div class="truncate max-w-[260px]" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</div>
+                        ${p.oztechName ? `<div class="text-[10px] text-slate-400 truncate max-w-[260px]">${escapeHtml(p.oztechName)}</div>` : ''}
+                    </div>
+                </div>
+            </td>
+            <td class="py-2.5 px-2 align-middle whitespace-nowrap text-slate-300 font-mono">${escapeHtml(p.length)}</td>
+            <td class="py-2.5 px-2 align-middle whitespace-nowrap text-slate-300">${escapeHtml(p.color)}</td>
+            <td class="py-2.5 px-2 align-middle">
+                <div class="flex flex-wrap items-center gap-1">${locChipsHtml}</div>
+            </td>
+            <td class="py-2.5 px-2 align-middle text-right whitespace-nowrap">
+                <div class="inline-flex items-center justify-end gap-1.5">
+                    ${statusPillHtml}
+                    <div>
+                        <strong class="font-mono text-sm font-bold ${totalQtyColor}">${p.totalQty.toLocaleString()}</strong>
+                        <span class="text-[10px] text-slate-400">${escapeHtml(p.unit)}</span>
+                    </div>
+                </div>
+            </td>
+            <td class="py-2.5 px-2 align-middle text-right whitespace-nowrap">
+                <div class="inline-flex items-center justify-end gap-1">
+                    <input type="number" min="0" value="${p.safetyStock}" class="inv-part-safety-input w-16 bg-slate-900 border ${p.alertLevel === 'danger' ? 'border-rose-500/50' : (p.alertLevel === 'warning' ? 'border-amber-500/50' : 'border-slate-700')} rounded-lg px-2 py-1 text-right font-mono text-xs text-white focus:border-sky-400 focus:outline-none">
+                    <span class="text-[10px] text-slate-400">${escapeHtml(p.unit)}</span>
+                </div>
+            </td>
+            <td class="py-2.5 pl-2 pr-4 align-middle text-right whitespace-nowrap">
+                <div class="inline-flex items-center gap-1">
+                    ${p.locations[0] ? `<button onclick="event.stopPropagation(); jumpToLocationFromInventory('${escapeJsAttr(p.locations[0].blockId)}', ${p.locations[0].tiers > 1 ? p.locations[0].tier : 'null'});" title="${currentLang === 'en' ? 'Locate on 3D Map' : '3D 맵에서 위치 확인'}" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-sky-500/20 border border-slate-700 hover:border-sky-400 text-sky-300 text-[11px] font-medium transition">
+                        <i class="fa-solid fa-crosshairs"></i>
+                    </button>` : ''}
+                    <button onclick="event.stopPropagation(); openInventoryAddLocationForPart('${jsCode}')" title="${currentLang === 'en' ? 'Add / Assign 3D Rack Location' : '3D 랙 위치 입력 / 입고'}" class="px-2 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/30 border border-sky-500/40 text-sky-300 text-[11px] font-bold transition">
+                        <i class="fa-solid fa-plus"></i> ${t('btn_stock_in')}
+                    </button>
+                </div>
+            </td>
+        `;
+
+        const safetyInput = tr.querySelector('.inv-part-safety-input');
+        if (safetyInput) {
+            safetyInput.onclick = (e) => e.stopPropagation();
+            safetyInput.onchange = (e) => updatePartSafetyStock(p.code, e.target.value);
+            safetyInput.onkeydown = (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    e.target.blur();
+                }
+            };
+        }
+        tbody.appendChild(tr);
+
+        if (isExpanded) {
+            p.locations.forEach(loc => {
+                const floorLabel = loc.floor === 'MEZZANINE' ? '2F' : '1F';
+                const tierBadge = loc.tiers > 1 ? formatTier(loc.tier) : (currentLang === 'en' ? formatTier(loc.tier || 1) : loc.layer);
+                const tVal = loc.tiers > 1 ? loc.tier : null;
+                const sharePct = p.totalQty > 0 ? Math.round((loc.qty / p.totalQty) * 100) : 0;
+
+                const subTr = document.createElement('tr');
+                subTr.className = 'bg-slate-900/40 hover:bg-slate-900/80 text-[11px] transition';
+                subTr.innerHTML = `
+                    <td class="py-2 pl-9 pr-2 align-middle whitespace-nowrap text-slate-400">
+                        <span class="inline-flex items-center gap-1 text-slate-400">
+                            <i class="fa-solid fa-turn-up fa-rotate-90 text-[9px] text-slate-600"></i>
+                            ${escapeHtml(loc.fac)} · ${floorLabel}
+                        </span>
+                    </td>
+                    <td class="py-2 px-2 align-middle whitespace-nowrap">
+                        <div class="inline-flex items-center gap-1.5">
+                            <button onclick="jumpToLocationFromInventory('${escapeJsAttr(loc.blockId)}', ${tVal === null ? 'null' : tVal});"
+                                title="${currentLang === 'en' ? 'Open on 3D Factory Map' : '3D 공장 지도에서 위치 보기'}"
+                                class="px-2 py-0.5 rounded bg-slate-800 hover:bg-sky-500/20 border border-slate-700 hover:border-sky-400 text-sky-300 font-mono font-bold transition">
+                                ${escapeHtml(loc.codeLabel)}
+                            </button>
+                            <span class="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/30 font-medium">${escapeHtml(tierBadge)}</span>
+                        </div>
+                    </td>
+                    <td class="py-2 px-2 align-middle whitespace-nowrap text-slate-300 font-mono">${escapeHtml(p.length)}</td>
+                    <td class="py-2 px-2 align-middle whitespace-nowrap text-slate-300">${escapeHtml(p.color)}</td>
+                    <td class="py-2 px-2 align-middle">
+                        <div class="inline-flex items-center gap-1">
+                            <button onclick="invAdjustQty('${escapeJsAttr(loc.blockId)}', ${loc.profileIdx}, -10)" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] text-slate-300">-10</button>
+                            <button onclick="invAdjustQty('${escapeJsAttr(loc.blockId)}', ${loc.profileIdx}, -1)" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] text-slate-300">-1</button>
+                            <button onclick="invAdjustQty('${escapeJsAttr(loc.blockId)}', ${loc.profileIdx}, 1)" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] text-slate-300">+1</button>
+                            <button onclick="invAdjustQty('${escapeJsAttr(loc.blockId)}', ${loc.profileIdx}, 10)" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] text-slate-300">+10</button>
+                        </div>
+                    </td>
+                    <td class="py-2 px-2 align-middle text-right whitespace-nowrap">
+                        <span class="font-mono font-bold ${loc.qty <= 0 ? 'text-rose-400' : 'text-slate-200'}">${loc.qty.toLocaleString()}</span>
+                        <span class="text-[10px] text-slate-500">${escapeHtml(p.unit)}</span>
+                    </td>
+                    <td class="py-2 px-2 align-middle text-right whitespace-nowrap text-slate-500 font-mono">
+                        ${sharePct}%
+                    </td>
+                    <td class="py-2 pl-2 pr-4 align-middle text-right whitespace-nowrap">
+                        <div class="inline-flex items-center gap-1">
+                            <button onclick="openMoveProfileModal('${escapeJsAttr(loc.blockId)}', ${loc.profileIdx})" class="px-2 py-0.5 rounded bg-indigo-500/15 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/30 transition">
+                                ${t('btn_move')}
+                            </button>
+                            <button onclick="openProfileModal('edit', ${loc.profileIdx}, '${escapeJsAttr(loc.blockId)}')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
+                                ${t('btn_edit')}
+                            </button>
+                            <button onclick="deleteProfileItem(${loc.profileIdx}, '${escapeJsAttr(loc.blockId)}')" class="px-2 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 transition">
+                                <i class="fa-solid fa-trash-can"></i>
+                            </button>
+                        </div>
+                    </td>
+                `;
+                tbody.appendChild(subTr);
+            });
+        }
+    });
+}
+
 function renderInventoryPage() {
     updateInventoryNavBadge();
     updateInventorySortIndicators();
-    const allGroups = getGroupedInventoryData();
+    syncInventoryTypeTabUI();
+
+    if (invItemTypeTab === 'PART') {
+        renderInventoryPartRows();
+        return;
+    }
+
+    const allGroups = getGroupedInventoryData(true);
 
     // 전체 KPI 갱신 (프로파일 TOTAL vs 안전재고 기준 경고/위험 집계)
     const dangerGroups = [];
@@ -3665,7 +4409,8 @@ function renderInventoryPage() {
             const tText = tVal ? ` · ${formatTier(tVal)}` : '';
             const isChipFocused = isPreviewed && previewFocusLocation && previewFocusLocation.blockId === loc.blockId && (tVal === null || previewFocusLocation.tier === tVal);
             return `
-                <button onclick="event.stopPropagation(); previewProfileOn3D('${jsKey}', '${escapeJsAttr(loc.blockId)}', ${tVal === null ? 'null' : tVal}); renderInventoryPage();"
+                <button onclick="event.stopPropagation(); jumpToLocationFromInventory('${escapeJsAttr(loc.blockId)}', ${tVal === null ? 'null' : tVal});"
+                    title="${currentLang === 'en' ? 'Open on 3D Factory Map' : '3D 공장 지도에서 위치 보기'}"
                     class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium transition border ${
                         isChipFocused
                             ? 'bg-rose-500/25 border-rose-400 text-rose-200'
@@ -3738,9 +4483,9 @@ function renderInventoryPage() {
             </td>
             <td class="py-2.5 pl-2 pr-4 align-middle text-right whitespace-nowrap">
                 <div class="inline-flex items-center gap-1">
-                    <button onclick="event.stopPropagation(); previewProfileOn3D('${jsKey}'); renderInventoryPage();" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-sky-500/20 border border-slate-700 hover:border-sky-400 text-sky-300 text-[11px] font-medium transition">
+                    ${grp.filteredLocations[0] ? `<button onclick="event.stopPropagation(); jumpToLocationFromInventory('${escapeJsAttr(grp.filteredLocations[0].blockId)}', ${grp.filteredLocations[0].tiers > 1 ? grp.filteredLocations[0].tier : 'null'});" title="${currentLang === 'en' ? 'Locate on 3D Map' : '3D 맵에서 위치 확인'}" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-sky-500/20 border border-slate-700 hover:border-sky-400 text-sky-300 text-[11px] font-medium transition">
                         <i class="fa-solid fa-crosshairs"></i>
-                    </button>
+                    </button>` : ''}
                     <button onclick="event.stopPropagation(); openInventoryAddLocationForCode('${jsKey}')" class="px-2 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/30 border border-sky-500/40 text-sky-300 text-[11px] font-bold transition">
                         <i class="fa-solid fa-plus"></i> ${t('btn_stock_in')}
                     </button>
@@ -3780,7 +4525,8 @@ function renderInventoryPage() {
                     </td>
                     <td class="py-2 px-2 align-middle whitespace-nowrap">
                         <div class="inline-flex items-center gap-1.5">
-                            <button onclick="previewProfileOn3D('${jsKey}', '${escapeJsAttr(loc.blockId)}', ${tVal === null ? 'null' : tVal}); renderInventoryPage();"
+                            <button onclick="jumpToLocationFromInventory('${escapeJsAttr(loc.blockId)}', ${tVal === null ? 'null' : tVal});"
+                                title="${currentLang === 'en' ? 'Open on 3D Factory Map' : '3D 공장 지도에서 위치 보기'}"
                                 class="px-2 py-0.5 rounded bg-slate-800 hover:bg-sky-500/20 border border-slate-700 hover:border-sky-400 text-sky-300 font-mono font-bold transition">
                                 ${escapeHtml(loc.codeLabel)}
                             </button>
@@ -3841,10 +4587,11 @@ function jumpToLocationFromInventory(blockId, tier = null) {
 function openInventoryAddModal() {
     const defaultRack = selectedBlockId || (factoryBlocksData[0] && factoryBlocksData[0].id);
     if (!defaultRack) {
-        showToast("먼저 랙을 생성해주세요.");
+        showToast(currentLang === 'en' ? 'Please create a rack first.' : '먼저 랙을 생성해주세요.');
         return;
     }
     openProfileModal('add', null, defaultRack, null);
+    setProfileModalCatalogFilter(invItemTypeTab === 'PART' ? 'PART' : 'PROFILE');
 }
 
 function openInventoryAddLocationForCode(normKey) {
@@ -3865,6 +4612,9 @@ function invAdjustQty(blockId, profileIdx, delta) {
     const item = data.profiles[profileIdx];
     item.qty = Math.max(0, (Number(item.qty) || 0) + delta);
     recalculateBlockStatus(data);
+    if (item && item.code) {
+        syncPartRackSummaryToCatalog(item.code);
+    }
     saveFactoryData();
     const normKey = getProfileGroupKey(item);
     previewProfileOn3D(normKey, blockId, (data.tiers || 1) > 1 ? (item.tier || 1) : null);
@@ -3997,6 +4747,9 @@ function confirmMoveProfile() {
     recalculateBlockStatus(sourceData);
     recalculateBlockStatus(targetData);
     expandedInventoryCodes.add(movedKey);
+    if (item && item.code) {
+        syncPartRackSummaryToCatalog(item.code);
+    }
     saveFactoryData();
     closeMoveProfileModal();
 
@@ -4146,23 +4899,34 @@ function handleExcelFileSelect(event) {
             const rawInv = invSheetName ? XLSX.utils.sheet_to_json(wb.Sheets[invSheetName], { defval: '' }) : [];
             const rawRacks = rackSheetName ? XLSX.utils.sheet_to_json(wb.Sheets[rackSheetName], { defval: '' }) : [];
 
-            const parsedInv = rawInv.map(row => {
+            const parsedInv = [];
+            const parsedPartStock = [];
+            rawInv.forEach(row => {
                 const rackCode = String(pickExcelCol(row, ['RackCode', 'Rack', 'RackID', '랙코드', '랙', '보관랙', '구역'], '')).trim();
-                const profileCode = String(pickExcelCol(row, ['ProfileCode', 'Code', '프로파일코드', '코드', '품목코드'], '')).trim();
-                const profileName = String(pickExcelCol(row, ['ProfileName', 'PART NAME(Eng)', 'Name', '품목명', '프로파일명'], '')).trim();
-                if (!rackCode || (!profileCode && !profileName)) return null;
+                const profileCode = String(pickExcelCol(row, ['ProfileCode', 'PartCode', 'Code', '프로파일코드', '파트코드', '코드', '품목코드'], '')).trim();
+                const profileName = String(pickExcelCol(row, ['ProfileName', 'PartName', 'PART NAME(Eng)', 'Name', '품목명', '프로파일명', '파트명'], '')).trim();
+                if (!profileCode && !profileName) return;
+
+                const qty = Math.max(0, Number(pickExcelCol(row, ['Qty', 'StockQty', 'Quantity', '수량', '재고', '현재재고'], 0)) || 0);
+                const minQty = Math.max(0, Number(pickExcelCol(row, ['MinQty', 'SafetyStock', '안전재고', '최소수량'], 0)) || 0);
+                const length = String(pickExcelCol(row, ['Length', 'Size', 'SIZE', '길이', '사이즈', '규격'], '-')).trim() || '-';
+                const color = String(pickExcelCol(row, ['Color', 'Colour', '색상'], '-')).trim() || '-';
+
+                if (!rackCode) {
+                    if (invItemTypeTab === 'PART' || (profileCode && getCatalogItemByCode(profileCode)?.type === 'PART')) {
+                        const location = String(pickExcelCol(row, ['Location', '보관위치', '위치'], 'Parts Shelf')).trim() || 'Parts Shelf';
+                        parsedPartStock.push({ code: profileCode, name: profileName || profileCode, qty, minQty, length, color, location });
+                    }
+                    return;
+                }
 
                 const tierNum = Math.max(1, parseInt(pickExcelCol(row, ['Tier', '단수', '단'], 1)) || 1);
                 const fac = normalizeFacValue(pickExcelCol(row, ['Facility', 'Fac', '동', '소속동'], ''), rackCode);
                 const floor = normalizeFloorValue(pickExcelCol(row, ['Floor', '층', '층수'], ''), rackCode);
                 const layer = String(pickExcelCol(row, ['Layer', '위치라벨', '위치'], `${tierNum}단`)).trim() || `${tierNum}단`;
-                const length = String(pickExcelCol(row, ['Length', '길이', '규격'], '-')).trim() || '-';
-                const color = String(pickExcelCol(row, ['Color', '색상'], '-')).trim() || '-';
                 const material = String(pickExcelCol(row, ['Material', '재질'], 'A6063-T5')).trim() || 'A6063-T5';
-                const qty = Math.max(0, Number(pickExcelCol(row, ['Qty', 'Quantity', '수량', '재고', '현재재고'], 0)) || 0);
-                const minQty = Math.max(0, Number(pickExcelCol(row, ['MinQty', 'SafetyStock', '안전재고', '최소수량'], 0)) || 0);
 
-                return {
+                parsedInv.push({
                     rackCode,
                     fac,
                     floor,
@@ -4174,9 +4938,10 @@ function handleExcelFileSelect(event) {
                     color,
                     material,
                     qty,
-                    minQty
-                };
-            }).filter(Boolean);
+                    minQty,
+                    itemType: (invItemTypeTab === 'PART' || getCatalogItemByCode(profileCode)?.type === 'PART') ? 'PART' : 'PROFILE'
+                });
+            });
 
             const parsedRacks = rawRacks.map(row => {
                 const rackCode = String(pickExcelCol(row, ['RackCode', 'Rack', 'RackID', 'ID', '랙코드', '랙'], '')).trim();
@@ -4208,16 +4973,17 @@ function handleExcelFileSelect(event) {
                 };
             }).filter(Boolean);
 
-            if (parsedInv.length === 0 && parsedRacks.length === 0) {
+            if (parsedInv.length === 0 && parsedRacks.length === 0 && parsedPartStock.length === 0) {
                 showToast(currentLang === 'en' ? 'No valid inventory rows found in Excel file.' : '엑셀 파일에서 유효한 재고 데이터를 찾지 못했습니다.');
                 return;
             }
 
-            pendingExcelImport = { inventoryRows: parsedInv, rackRows: parsedRacks };
+            pendingExcelImport = { inventoryRows: parsedInv, rackRows: parsedRacks, partStockRows: parsedPartStock };
             document.getElementById('excel-import-filename').textContent = file.name;
+            const totalItemRows = parsedInv.length + parsedPartStock.length;
             document.getElementById('excel-import-summary').textContent = currentLang === 'en'
-                ? `Inventory: ${parsedInv.length} rows, Racks: ${parsedRacks.length}`
-                : `품목 ${parsedInv.length}건, 랙 ${parsedRacks.length}개`;
+                ? `Inventory: ${totalItemRows} rows, Racks: ${parsedRacks.length}`
+                : `품목 ${totalItemRows}건, 랙 ${parsedRacks.length}개`;
             document.getElementById('excel-import-modal').classList.remove('hidden');
         } catch (err) {
             console.error('Excel import parse error:', err);
@@ -4259,7 +5025,41 @@ function ensureRackExistsFromImport(row) {
 
 function applyExcelImport(mode) {
     if (!pendingExcelImport) return;
-    const { inventoryRows, rackRows } = pendingExcelImport;
+    const { inventoryRows, rackRows, partStockRows = [] } = pendingExcelImport;
+
+    if (partStockRows.length > 0 && inventoryRows.length === 0 && rackRows.length === 0) {
+        let updatedParts = 0;
+        partStockRows.forEach(row => {
+            const cat = getCatalogItemByCode(row.code);
+            if (cat && cat.type === 'PART') {
+                cat.stockQty = row.qty;
+                cat.minQty = row.minQty;
+                if (row.location) cat.location = row.location;
+                updatedParts++;
+            }
+        });
+        saveMasterCatalog(false);
+        if (isSupabaseConfigured() && supabaseClient) {
+            isPushingToCloud = true;
+            (async () => {
+                try {
+                    const partRows = buildSplitCatalogRowsForSupabase(masterCatalogData, 'PART', true);
+                    for (let i = 0; i < partRows.length; i += 100) {
+                        await supabaseClient.from('part_catalog').upsert(partRows.slice(i, i + 100), { onConflict: 'code' });
+                    }
+                    await syncPartsFallbackSnapshotToErpSettings(masterCatalogData);
+                } catch (_) {} finally {
+                    setTimeout(() => { isPushingToCloud = false; }, 350);
+                }
+            })();
+        }
+        closeExcelImportModal();
+        renderInventoryPage();
+        showToast(currentLang === 'en'
+            ? `Part Excel import complete (${updatedParts} parts updated).`
+            : `파트 엑셀 반영 완료 (${updatedParts}건 업데이트).`);
+        return;
+    }
 
     if (mode === 'replace') {
         if (rackRows.length > 0) {
@@ -4331,6 +5131,8 @@ function applyExcelImport(mode) {
     }
 
     factoryBlocksData.forEach(recalculateBlockStatus);
+    const touchedPartCodes = new Set(inventoryRows.filter(r => r.itemType === 'PART' && r.code).map(r => r.code));
+    touchedPartCodes.forEach(c => syncPartRackSummaryToCatalog(c));
     rebuildAllBlocks3D();
     saveFactoryData();
     closeExcelImportModal();
@@ -4550,7 +5352,7 @@ function showToast(msg) {
 // 창 크기 변경 대응
 function onWindowResize() {
     const container = document.getElementById('canvas-container');
-    if (!container) return;
+    if (!container || container.clientWidth === 0 || container.clientHeight === 0) return;
     camera.aspect = container.clientWidth / container.clientHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(container.clientWidth, container.clientHeight);
@@ -4838,19 +5640,19 @@ function updateCloudStatusBadge() {
 
     if (btn && dot && text) {
         if (cloudSyncState === 'connected') {
-            btn.className = 'bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 px-3 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-lg';
+            btn.className = 'admin-only bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 px-3 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-lg';
             dot.className = 'w-2 h-2 rounded-full bg-emerald-400 inline-block';
             text.textContent = t('cloud_connected');
         } else if (cloudSyncState === 'syncing') {
-            btn.className = 'bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-300 px-3 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-lg';
+            btn.className = 'admin-only bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-300 px-3 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-lg';
             dot.className = 'w-2 h-2 rounded-full bg-sky-400 animate-pulse inline-block';
             text.textContent = t('cloud_syncing');
         } else if (cloudSyncState === 'error') {
-            btn.className = 'bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 px-3 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-lg';
+            btn.className = 'admin-only bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 px-3 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-lg';
             dot.className = 'w-2 h-2 rounded-full bg-rose-400 inline-block';
             text.textContent = t('cloud_error');
         } else {
-            btn.className = 'bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 px-3 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-lg';
+            btn.className = 'admin-only bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 px-3 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-lg';
             dot.className = 'w-2 h-2 rounded-full bg-slate-500 inline-block';
             text.textContent = t('cloud_disconnected');
         }
@@ -5039,6 +5841,12 @@ function buildSplitCatalogRowsForSupabase(items, targetType = 'PROFILE', include
             if (isPart && includePartNewCols) {
                 base.size = sizeClean;
                 base.part_type = inferCatalogPartSubtype(it, it.code);
+                base.unit = /^FA-PCH-A[123]-/i.test(base.code) ? 'PAIR' : (String(it.unit || 'EA').trim().toUpperCase() || 'EA');
+                base.stock_qty = Math.max(0, Number(it.stockQty) || 0);
+                base.min_qty = Math.max(0, Number(it.minQty) || 0);
+                base.unit_cost = Number(it.unitCost) || 15;
+                base.location = String(it.location || 'Parts Shelf');
+                base.category = String(it.category || 'Hardware & Brackets');
             }
             return base;
         });
@@ -5070,13 +5878,36 @@ function buildCatalogRowsForSupabase(items, includeVariantCols = true) {
     });
 }
 
+const PART_SETTINGS_CLOUD_KEY = 'part_inventory_db_v1';
+
+async function syncPartsFallbackSnapshotToErpSettings(items) {
+    if (!supabaseClient) return;
+    try {
+        const partRows = buildSplitCatalogRowsForSupabase(items, 'PART', true).map(r => ({
+            ...r,
+            type: 'PART'
+        }));
+        await supabaseClient.from('erp_settings').upsert([{
+            setting_key: PART_SETTINGS_CLOUD_KEY,
+            setting_value: partRows,
+            updated_at: new Date().toISOString()
+        }], { onConflict: 'setting_key' });
+    } catch (_) {}
+}
+
 function applyRemoteCatalogFromCloud(catalogRows) {
     if (!Array.isArray(catalogRows)) return;
     const normalized = normalizeCatalogArray(catalogRows);
     if (normalized.length === 0) return;
-    if (JSON.stringify(normalized) === JSON.stringify(masterCatalogData)) return;
-    masterCatalogData = normalized;
-    saveMasterCatalog(false);
+    const changed = JSON.stringify(normalized) !== JSON.stringify(masterCatalogData);
+    if (changed) {
+        masterCatalogData = normalized;
+        saveMasterCatalog(false);
+    }
+    if (typeof updateCatalogTabBadges === 'function') {
+        updateCatalogTabBadges();
+    }
+    if (!changed) return;
     if (typeof renderCatalogTable === 'function') {
         const modal = document.getElementById('catalog-modal');
         if (modal && !modal.classList.contains('hidden')) renderCatalogTable();
@@ -5087,13 +5918,14 @@ function applyRemoteCatalogFromCloud(catalogRows) {
 }
 
 async function fetchNormalizedFromSupabase() {
-    const [rackRes, profileRes, invRes, profCatRes, partCatRes, catRes] = await Promise.all([
+    const [rackRes, profileRes, invRes, profCatRes, partCatRes, catRes, partSettingsRes] = await Promise.all([
         supabaseClient.from('racks').select('*').order('sort_order', { ascending: true }),
         supabaseClient.from('profiles').select('*').range(0, 4999),
         supabaseClient.from('rack_inventory').select('*').range(0, 4999),
         supabaseClient.from('profile_catalog').select('*').order('item_no', { ascending: true }).range(0, 4999),
         supabaseClient.from('part_catalog').select('*').order('item_no', { ascending: true }).range(0, 4999),
-        supabaseClient.from('catalog_items').select('*').order('item_no', { ascending: true }).range(0, 4999)
+        supabaseClient.from('catalog_items').select('*').order('item_no', { ascending: true }).range(0, 4999),
+        supabaseClient.from('erp_settings').select('setting_value').eq('setting_key', PART_SETTINGS_CLOUD_KEY).maybeSingle()
     ]);
 
     if (rackRes.error) throw rackRes.error;
@@ -5101,21 +5933,125 @@ async function fetchNormalizedFromSupabase() {
     if (invRes.error) throw invRes.error;
     if (catRes.error && !isMissingCatalogTableError(catRes.error)) throw catRes.error;
 
-    const hasSplitProfiles = !profCatRes.error && Array.isArray(profCatRes.data);
-    const hasSplitParts = !partCatRes.error && Array.isArray(partCatRes.data);
-    let mergedCatalog = null;
-    if (hasSplitProfiles || hasSplitParts) {
-        const legacyRows = (!catRes.error && Array.isArray(catRes.data)) ? catRes.data : [];
-        const profList = hasSplitProfiles
-            ? profCatRes.data.map(r => ({ ...r, item_type: 'PROFILE' }))
-            : legacyRows.filter(r => String(r.item_type || 'PROFILE').toUpperCase() !== 'PART');
-        const partList = hasSplitParts
-            ? partCatRes.data.map(r => ({ ...r, item_type: 'PART' }))
-            : legacyRows.filter(r => String(r.item_type || '').toUpperCase() === 'PART');
-        mergedCatalog = [...profList, ...partList];
-    } else if (!catRes.error && Array.isArray(catRes.data)) {
-        mergedCatalog = catRes.data;
+    const legacyRows = (!catRes.error && Array.isArray(catRes.data)) ? catRes.data : [];
+    const hasSplitProfiles = !profCatRes.error && Array.isArray(profCatRes.data) && profCatRes.data.length > 0;
+    const hasSplitParts = !partCatRes.error && Array.isArray(partCatRes.data) && partCatRes.data.length > 0;
+    const cloudFallbackParts = (!partSettingsRes.error && partSettingsRes.data && Array.isArray(partSettingsRes.data.setting_value))
+        ? partSettingsRes.data.setting_value
+        : [];
+
+    // 1. Resolve Profile List (exact parity with ERP Profile DB: profile_catalog -> catalog_items -> overlay rack-placed profiles)
+    const profListRaw = hasSplitProfiles
+        ? profCatRes.data.map(r => ({ ...r, item_type: 'PROFILE' }))
+        : legacyRows
+            .filter(r => String(r.item_type || 'PROFILE').toUpperCase() !== 'PART')
+            .map(r => ({ ...r, item_type: 'PROFILE' }));
+
+    // 2. Resolve Part List (exact parity with ERP Part DB: part_catalog -> erp_settings[part_inventory_db_v1] + catalog_items -> local Part DB fallback)
+    let partListRaw = [];
+    if (hasSplitParts) {
+        partListRaw = partCatRes.data.map(r => ({ ...r, item_type: 'PART' }));
+    } else {
+        const partMap = new Map();
+        legacyRows
+            .filter(r => String(r.item_type || '').toUpperCase() === 'PART')
+            .forEach(r => {
+                const k = String(r.code || '').trim().toUpperCase();
+                if (k) partMap.set(k, { ...r, item_type: 'PART' });
+            });
+        cloudFallbackParts.forEach(r => {
+            const k = String(r.code || r.sku || '').trim().toUpperCase();
+            if (k) {
+                partMap.set(k, {
+                    ...(partMap.get(k) || {}),
+                    ...r,
+                    code: String(r.code || r.sku).trim(),
+                    item_type: 'PART'
+                });
+            }
+        });
+        if (partMap.size === 0) {
+            try {
+                const rawLocalParts = localStorage.getItem('gsworld_erp_parts_db_v1');
+                const localParts = rawLocalParts ? JSON.parse(rawLocalParts) : [];
+                if (Array.isArray(localParts)) {
+                    localParts.forEach((p, idx) => {
+                        const code = String(p?.sku || p?.code || '').trim();
+                        if (!code) return;
+                        partMap.set(code.toUpperCase(), {
+                            item_no: Number(p.item_no) || (idx + 1),
+                            code,
+                            product: p.product_group || p.product || '',
+                            item_type: 'PART',
+                            part_type: p.part_type || p.type || 'PART',
+                            made_in: p.made_in || '',
+                            active: p.active || 'YES',
+                            manufacture: p.manufacture || '',
+                            part_name_eng: p.name || p.part_name_eng || code,
+                            oztech_name: p.oztech_name || '',
+                            colour: (p.colour && p.colour !== '-') ? p.colour : '',
+                            size: (p.size && p.size !== '-') ? p.size : '',
+                            length: (p.size && p.size !== '-') ? p.size : '',
+                            unit: p.unit || 'EA',
+                            stock_qty: Number(p.stock_qty) || 0,
+                            min_qty: Number(p.min_qty) || 0,
+                            unit_cost: Number(p.unit_cost) || 15,
+                            location: p.location || 'Parts Shelf',
+                            category: p.category || 'Hardware & Brackets',
+                            img: p.img || ''
+                        });
+                    });
+                }
+            } catch (_) {}
+        }
+        partListRaw = Array.from(partMap.values());
     }
+
+    // 3. Ensure any profile currently placed on a 3D rack (rack_inventory / profiles) is also included in Profile List (matching ERP Profile DB)
+    const partCodeSet = new Set(partListRaw.map(r => String(r.code || '').trim().toUpperCase()).filter(Boolean));
+    const profCodeSet = new Set(profListRaw.map(r => String(r.code || '').trim().toUpperCase()).filter(Boolean));
+    const profMasterByCode = new Map();
+    (profileRes.data || []).forEach(pr => {
+        if (pr && pr.code) profMasterByCode.set(String(pr.code).trim().toUpperCase(), pr);
+    });
+    let maxProfNo = profListRaw.reduce((mx, r) => Math.max(mx, Number(r.item_no ?? r.no) || 0), 0);
+    (invRes.data || []).forEach(inv => {
+        const rawCode = String(inv?.profile_code || '').trim();
+        if (!rawCode || rawCode.startsWith('__AUTO__')) return;
+        const codeUpper = rawCode.toUpperCase();
+        if (profCodeSet.has(codeUpper) || partCodeSet.has(codeUpper)) return;
+        profCodeSet.add(codeUpper);
+        const master = profMasterByCode.get(codeUpper);
+        const cleanLen = String(master?.length || '').replace(/mm$/i, '').trim();
+        const cleanCol = String(master?.color || '').trim();
+        const inferredProd = codeUpper.startsWith('FA-') ? 'FAA'
+            : (codeUpper.startsWith('WA-') ? 'WA'
+            : (codeUpper.startsWith('OZ-') ? 'OZTECH'
+            : (codeUpper.startsWith('GE-') ? 'Genius'
+            : (codeUpper.startsWith('TR-') ? 'TruScreen'
+            : (codeUpper.startsWith('LO-') ? 'Louvre' : '')))));
+        maxProfNo += 1;
+        profListRaw.push({
+            item_no: maxProfNo,
+            code: master ? master.code : rawCode,
+            product: inferredProd,
+            item_type: 'PROFILE',
+            made_in: '',
+            active: 'YES',
+            manufacture: '',
+            part_name_eng: (master && master.name) ? master.name : rawCode,
+            oztech_name: '',
+            colour: (cleanCol && cleanCol !== '-') ? cleanCol : '',
+            length: (cleanLen && cleanLen !== '-') ? cleanLen : '',
+            mold_no: '',
+            weight: '',
+            img: ''
+        });
+    });
+
+    const mergedCatalog = (profListRaw.length > 0 || partListRaw.length > 0)
+        ? [...profListRaw, ...partListRaw]
+        : null;
 
     return {
         rackRows: rackRes.data || [],
@@ -5248,6 +6184,7 @@ function subscribeSupabaseRealtime() {
         .on('postgres_changes', { event: '*', schema: 'public', table: 'profile_catalog' }, scheduleRealtimePull)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'part_catalog' }, scheduleRealtimePull)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'catalog_items' }, scheduleRealtimePull)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'erp_settings' }, scheduleRealtimePull)
         .subscribe((status) => {
             if (status === 'SUBSCRIBED') {
                 setCloudStatus('connected', currentLang === 'en' ? 'Connected (racks / profiles / rack_inventory)' : 'Supabase 정규화 테이블 실시간 동기화 연결됨');
@@ -5403,7 +6340,7 @@ async function pushDataToSupabase({ silent = false, reportErrors = !silent } = {
             }
         } catch (_) {}
 
-        // 2) part_catalog sync
+        // 2) part_catalog sync (+ erp_settings fallback snapshot so ERP Part DB always matches)
         try {
             if (splitPartRows.length > 0) {
                 let { error: ptCatErr } = await supabaseClient.from('part_catalog').upsert(splitPartRows, { onConflict: 'code' });
@@ -5420,6 +6357,7 @@ async function pushDataToSupabase({ silent = false, reportErrors = !silent } = {
                         if (delCodes.length > 0) await supabaseClient.from('part_catalog').delete().in('code', delCodes);
                     }
                 }
+                await syncPartsFallbackSnapshotToErpSettings(masterCatalogData);
             }
         } catch (_) {}
 
@@ -6272,14 +7210,35 @@ function deleteCatalogItem(code) {
         currentLang === 'en'
             ? `Remove [${item.code}] '${item.partNameEng || item.oztechName}' from the ${item.type} List?`
             : `[${item.code}] '${item.partNameEng || item.oztechName}' 항목을 ${item.type} 리스트에서 삭제하시겠습니까?`,
-        () => {
-            masterCatalogData = masterCatalogData.filter(it => it.code.toUpperCase() !== item.code.toUpperCase());
-            saveMasterCatalog();
-            if (editingCatalogCode && editingCatalogCode.toUpperCase() === item.code.toUpperCase()) {
+        async () => {
+            const delCode = item.code;
+            const delUpper = delCode.toUpperCase();
+            masterCatalogData = masterCatalogData.filter(it => it.code.toUpperCase() !== delUpper);
+            saveMasterCatalog(false);
+            if (editingCatalogCode && editingCatalogCode.toUpperCase() === delUpper) {
                 resetCatalogForm();
             }
             renderCatalogTable();
-            showToast(currentLang === 'en' ? `Deleted [${item.code}].` : `[${item.code}] 삭제 완료`);
+
+            // Immediately delete from Supabase across split + legacy tables under cloud push lock
+            if (isSupabaseConfigured() && supabaseClient) {
+                isPushingToCloud = true;
+                try {
+                    const targetTables = item.type === 'PART'
+                        ? ['part_catalog', 'catalog_items']
+                        : ['profile_catalog', 'catalog_items'];
+                    await Promise.allSettled(
+                        targetTables.map(tbl => supabaseClient.from(tbl).delete().eq('code', delCode))
+                    );
+                    if (item.type === 'PART') {
+                        await syncPartsFallbackSnapshotToErpSettings(masterCatalogData);
+                    }
+                } catch (_) {} finally {
+                    setTimeout(() => { isPushingToCloud = false; }, 500);
+                }
+            }
+            scheduleCloudPush();
+            showToast(currentLang === 'en' ? `Deleted [${delCode}].` : `[${delCode}] 삭제 완료`);
         }
     );
 }
@@ -6772,8 +7731,34 @@ window.addEventListener('message', (e) => {
         handleErp3dFocusOrCatalogCommand(data.query);
     } else if (data.type === 'ERP_OPEN_CATALOG') {
         handleErp3dFocusOrCatalogCommand(`__CATALOG__:${data.tab === 'PART' ? 'PART' : 'PROFILE'}`);
+    } else if (data.type === 'ERP_3D_SET_PAGE') {
+        const targetPage = data.page === 'inventory' ? 'inventory' : 'map';
+        if (currentPage !== targetPage) {
+            switchPage(targetPage);
+        }
     } else if (data.type === 'ERP_PULL_SUPABASE_NOW') {
         pullDataFromSupabase({ silent: true });
+    } else if (data.type === 'ERP_THEME_CHANGE' && data.theme) {
+        apply3dTheme(data.theme);
+    } else if (data.type === 'ERP_LANG_CHANGE' && data.lang) {
+        const nextLang = data.lang === 'ko' ? 'ko' : 'en';
+        if (currentLang !== nextLang) {
+            currentLang = nextLang;
+            try { localStorage.setItem(LANG_STORAGE_KEY, currentLang); } catch (_) {}
+            applyLanguage();
+        }
+    }
+});
+
+window.addEventListener('storage', (e) => {
+    if (e.key === ERP_THEME_STORAGE_KEY && e.newValue) {
+        apply3dTheme(e.newValue);
+    } else if (e.key === ERP_LANG_STORAGE_KEY && e.newValue) {
+        const nextLang = e.newValue === 'ko' ? 'ko' : 'en';
+        if (currentLang !== nextLang) {
+            currentLang = nextLang;
+            applyLanguage();
+        }
     }
 });
 
@@ -6791,8 +7776,11 @@ window.onload = async function() {
     updateInventoryNavBadge();
     updateCatalogTabBadges();
     updateCloudStatusBadge();
-    if (window.location.hash === '#inventory') {
+    if (window.location.hash === '#inventory' || _urlParams3D.get('page') === 'inventory') {
         switchPage('inventory');
+    } else {
+        const mainTitle = document.getElementById('header-main-title');
+        if (mainTitle) mainTitle.innerHTML = '3D <span class="text-sky-400">MAP</span>';
     }
     const initCatalogParam = _urlParams3D.get('catalog');
     const initFocusParam = _urlParams3D.get('focus');

@@ -93,7 +93,8 @@
             : null;
         if (!emp) {
             try {
-                const raw = sessionStorage.getItem('gsworld_erp_employee_auth_v1');
+                const raw = sessionStorage.getItem('gsworld_erp_employee_auth_v1')
+                    || localStorage.getItem('gsworld_erp_active_auth_mirror_v1');
                 if (raw) emp = JSON.parse(raw);
             } catch (_) {}
         }
@@ -102,13 +103,38 @@
         const candidates = [emp.level, emp.employee_level, emp.role]
             .map(v => String(v || '').trim().toUpperCase())
             .filter(Boolean);
-        return candidates.some(v =>
+        if (candidates.some(v =>
             v === 'LEVEL A' ||
             v === 'LEVEL S' ||
             v === 'ADMIN' ||
             v === 'SUPER ADMIN' ||
             v === 'MASTER'
-        );
+        )) {
+            return true;
+        }
+        // Resolve employee card level from contacts store when auth object only holds login_id/card_id
+        try {
+            const rawContacts = localStorage.getItem('gsworld_erp_contacts_v2') || localStorage.getItem('gsworld_erp_contacts');
+            if (rawContacts) {
+                const contacts = JSON.parse(rawContacts);
+                const key = String(emp.login_id || emp.card_id || emp.email || '').trim().toLowerCase();
+                if (key && Array.isArray(contacts)) {
+                    const card = contacts.find(c =>
+                        c && (
+                            String(c.login_id || '').trim().toLowerCase() === key ||
+                            String(c.card_id || '').trim().toLowerCase() === key ||
+                            String(c.email || '').trim().toLowerCase() === key
+                        )
+                    );
+                    if (card) {
+                        if (Boolean(card.is_admin)) return true;
+                        const cLvl = String(card.employee_level || card.role || '').trim().toUpperCase();
+                        if (cLvl === 'LEVEL A' || cLvl === 'LEVEL S' || cLvl === 'ADMIN') return true;
+                    }
+                }
+            }
+        } catch (_) {}
+        return false;
     }
 
     function resolveLinkedOrder(job, explicitOrder = null) {
@@ -135,10 +161,12 @@
     // ------------------------------------------------------------------------
     // Inventory Profile Image Lookup & Live Supabase Hydration (profile_catalog)
     // ------------------------------------------------------------------------
-    const wdProfileImgCache = new Map();     // EXACT_CODE -> imgUrl
-    const wdProfileBaseImgCache = new Map(); // BASE_CODE (e.g. FA-PKO-A1) -> imgUrl
-    const wdProfileNameImgList = [];         // [{ searchText, img }]
+    const wdProfileImgCache = new Map();        // EXACT_CODE -> imgUrl
+    const wdProfileBaseImgCache = new Map();    // BASE_CODE (e.g. FA-PMA-A2) -> imgUrl
+    const wdProfileNoImgCache = new Map();      // ORIGIN-AGNOSTIC KEY (e.g. FA-P-A2) -> imgUrl
+    const wdProfileNameImgList = [];            // [{ searchText, img }]
     let wdProfileImgHydrationPromise = null;
+    let wdProfileImgHydratedAt = 0;
 
     function extractBaseProfileCode(rawCode) {
         const clean = String(rawCode || '').trim().toUpperCase();
@@ -150,56 +178,94 @@
         return clean.replace(/(?:-(?:\d+(?:\.\d+)?(?:MM|M)?(?:WH|BL|CH|WO|WG|MF|SI|GR|BK|SV)|\d+(?:\.\d+)?M|\d{4,5}(?:MM)?|WH|BL|CH|WO|WG|MF|SI|GR|BK|SV))+$/i, '');
     }
 
-    function registerProfileImgEntry(code, img, label = '') {
+    // Origin-agnostic key: FA-PKO-A2-4.7WH & FA-PMA-A2-6.7WO -> both map to "FA-P-A2"
+    function extractOriginAgnosticCodeKey(rawCode) {
+        const base = extractBaseProfileCode(rawCode);
+        if (!base) return '';
+        const m = base.match(/^([A-Z0-9]{2})-([A-Z])[A-Z]{2}-([AN]\d+)$/);
+        if (!m) return '';
+        return `${m[1]}-${m[2]}-${m[3]}`;
+    }
+
+    function inferImgEntryKind(code, explicitKind = '') {
+        const exp = String(explicitKind || '').trim().toUpperCase();
+        if (exp === 'PROFILE' || exp === 'PART') return exp;
+        const c = String(code || '').trim().toUpperCase();
+        if (/^[A-Z0-9]{2}-[BI][A-Z]{2}-/.test(c)) return 'PART';
+        return 'PROFILE';
+    }
+
+    function registerProfileImgEntry(code, img, label = '', explicitKind = '', overwrite = false) {
         const cleanImg = String(img || '').trim();
         const cleanCode = String(code || '').trim().toUpperCase();
         if (!cleanCode || !cleanImg) return;
+        const kind = inferImgEntryKind(cleanCode, explicitKind);
         wdProfileImgCache.set(cleanCode, cleanImg);
         const base = extractBaseProfileCode(cleanCode);
-        if (base && !wdProfileBaseImgCache.has(base)) {
+        if (base && (overwrite || !wdProfileBaseImgCache.has(base))) {
             wdProfileBaseImgCache.set(base, cleanImg);
         }
+        const agnostic = extractOriginAgnosticCodeKey(cleanCode);
+        if (agnostic && (overwrite || !wdProfileNoImgCache.has(agnostic))) {
+            wdProfileNoImgCache.set(agnostic, cleanImg);
+        }
         const searchText = `${cleanCode} ${String(label || '').trim().toUpperCase()}`.trim();
-        if (searchText && !wdProfileNameImgList.some(x => x.searchText === searchText)) {
-            wdProfileNameImgList.push({ searchText, img: cleanImg });
+        if (searchText) {
+            const existing = wdProfileNameImgList.find(x => x.searchText === searchText && x.kind === kind);
+            if (existing) {
+                if (overwrite) existing.img = cleanImg;
+            } else {
+                wdProfileNameImgList.push({ searchText, img: cleanImg, kind });
+            }
         }
     }
 
     function seedProfileImgCacheFromLocalSources() {
         if (window.ERPState && Array.isArray(window.ERPState.inventory)) {
             window.ERPState.inventory.forEach(it => {
-                if (it && it.img) registerProfileImgEntry(it.sku || it.code, it.img, it.name || it.part_name_eng || '');
+                if (it && it.img) registerProfileImgEntry(it.sku || it.code, it.img, it.name || it.part_name_eng || '', it.item_type || '');
             });
         }
         if (Array.isArray(window.GSWORLD_PART_MASTER_LIST)) {
             window.GSWORLD_PART_MASTER_LIST.forEach(it => {
-                if (it && it.img) registerProfileImgEntry(it.code || it.sku, it.img, it.part_name_eng || it.name || '');
+                if (it && it.img) registerProfileImgEntry(it.code || it.sku, it.img, it.part_name_eng || it.name || '', 'PART');
             });
         }
-        ['gsworld_erp_profiles_db_v1', 'gsworld_erp_parts_db_v1', 'smart_factory_master_catalog_v1'].forEach(key => {
+        [
+            { key: 'gsworld_erp_profiles_db_v1', kind: 'PROFILE' },
+            { key: 'gsworld_erp_parts_db_v1', kind: 'PART' },
+            { key: 'smart_factory_master_catalog_v1', kind: '' }
+        ].forEach(({ key, kind }) => {
             try {
                 const raw = localStorage.getItem(key);
                 if (!raw) return;
                 const parsed = JSON.parse(raw);
                 const arr = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.items) ? parsed.items : []);
                 arr.forEach(it => {
-                    if (it && it.img) registerProfileImgEntry(it.code || it.sku, it.img, it.part_name_eng || it.name || '');
+                    if (it && it.img) registerProfileImgEntry(it.code || it.sku, it.img, it.part_name_eng || it.name || '', it.item_type || it.type || kind);
                 });
             } catch (_) {}
         });
     }
 
-    function resolveProfileImageUrl(sku, fallbackKeyword = '') {
+    function resolveProfileImageUrl(sku, fallbackKeyword = '', expectedKind = '') {
         seedProfileImgCacheFromLocalSources();
         const cleanSku = String(sku || '').trim().toUpperCase();
         if (cleanSku) {
             if (wdProfileImgCache.has(cleanSku)) return wdProfileImgCache.get(cleanSku);
             const base = extractBaseProfileCode(cleanSku);
             if (base && wdProfileBaseImgCache.has(base)) return wdProfileBaseImgCache.get(base);
+            const agnostic = extractOriginAgnosticCodeKey(cleanSku);
+            if (agnostic && wdProfileNoImgCache.has(agnostic)) return wdProfileNoImgCache.get(agnostic);
         }
         if (fallbackKeyword) {
             const tokens = String(fallbackKeyword).trim().toUpperCase().split(/\s+/).filter(Boolean);
             if (tokens.length > 0) {
+                const expKind = String(expectedKind || '').trim().toUpperCase();
+                if (expKind) {
+                    const sameKindHit = wdProfileNameImgList.find(x => x.kind === expKind && tokens.every(t => x.searchText.includes(t)));
+                    if (sameKindHit && sameKindHit.img) return sameKindHit.img;
+                }
                 const hit = wdProfileNameImgList.find(x => tokens.every(t => x.searchText.includes(t)));
                 if (hit && hit.img) return hit.img;
             }
@@ -207,8 +273,8 @@
         return '';
     }
 
-    function renderProfileImgInnerHtml(sku, fallbackKeyword = '', compact = false) {
-        const imgUrl = resolveProfileImageUrl(sku, fallbackKeyword);
+    function renderProfileImgInnerHtml(sku, fallbackKeyword = '', compact = false, expectedKind = '') {
+        const imgUrl = resolveProfileImageUrl(sku, fallbackKeyword, expectedKind);
         if (!imgUrl) {
             return `<span style="color:#94a3b8; font-size:9.5px; font-weight:700;">-</span>`;
         }
@@ -222,7 +288,7 @@
         if (isNa) {
             return `<td style="padding:3px; color:#94a3b8; font-size:10px;">-</td>`;
         }
-        return `<td style="padding:3px; background:#fff;" data-wd-profile-img-sku="${esc(sku || '')}" data-wd-profile-img-kw="${esc(fallbackKeyword || '')}">${renderProfileImgInnerHtml(sku, fallbackKeyword, false)}</td>`;
+        return `<td style="padding:3px; background:#fff;" data-wd-profile-img-sku="${esc(sku || '')}" data-wd-profile-img-kw="${esc(fallbackKeyword || '')}" data-wd-img-kind="PROFILE">${renderProfileImgInnerHtml(sku, fallbackKeyword, false, 'PROFILE')}</td>`;
     }
 
     function resolvePartDefaultImgSku(partName, d) {
@@ -234,7 +300,7 @@
             if (d?.isFamilyFlex) return 'FA-PKO-A5';
             return 'FA-PKO-A9';
         }
-        if (nm === 'FRONT PROFILE BRACKET') return 'FA-BKO-A13';
+        if (nm === 'FRONT PROFILE BRACKET' || nm === 'FRONT POLE BAR BRACKET') return 'FA-BKO-A13';
         if (nm === 'ROLLER TUBE BRACKET') return 'FA-BKO-A14';
         if (nm === 'NYLON BUSH') return 'FA-BKO-A15';
         if (nm === 'TRAY BRACKET') return 'FA-BKO-A16';
@@ -267,7 +333,7 @@
     function renderPartThumbTd(p, d) {
         const sku = (p && (p.code || p.imgSku)) || resolvePartDefaultImgSku(p?.name, d);
         const kw = (p && (p.imgKw || p.name)) || '';
-        return `<td style="padding:2px 3px; background:#fff;" data-wd-profile-img-sku="${esc(sku || '')}" data-wd-profile-img-kw="${esc(kw)}" data-wd-img-compact="1">${renderProfileImgInnerHtml(sku, kw, true)}</td>`;
+        return `<td style="padding:2px 3px; background:#fff;" data-wd-profile-img-sku="${esc(sku || '')}" data-wd-profile-img-kw="${esc(kw)}" data-wd-img-compact="1" data-wd-img-kind="PART">${renderProfileImgInnerHtml(sku, kw, true, 'PART')}</td>`;
     }
 
     function getWorkDirectionSupabaseClient() {
@@ -294,31 +360,32 @@
     function hydrateProfileImagesFromSupabase(onUpdated) {
         const sb = getWorkDirectionSupabaseClient();
         if (!sb) return Promise.resolve(false);
-        if (!wdProfileImgHydrationPromise) {
+        const isStale = (Date.now() - wdProfileImgHydratedAt) > 5000;
+        if (!wdProfileImgHydrationPromise || isStale) {
             wdProfileImgHydrationPromise = (async () => {
                 try {
-                    const [profRes, partRes] = await Promise.all([
+                    const [profRes, partRes, legRes] = await Promise.all([
                         sb.from('profile_catalog').select('code, img, part_name_eng').neq('img', '').range(0, 4999),
-                        sb.from('part_catalog').select('code, img, part_name_eng').neq('img', '').range(0, 4999)
+                        sb.from('part_catalog').select('code, img, part_name_eng').neq('img', '').range(0, 4999),
+                        sb.from('catalog_items').select('code, img, part_name_eng, item_type').neq('img', '').range(0, 4999)
                     ]);
                     let rows = [];
-                    if (profRes && !profRes.error && Array.isArray(profRes.data) && profRes.data.length > 0) {
-                        rows = rows.concat(profRes.data);
-                    } else {
-                        const { data: legRows } = await sb
-                            .from('catalog_items')
-                            .select('code, img, part_name_eng')
-                            .neq('img', '')
-                            .range(0, 4999);
-                        if (Array.isArray(legRows)) rows = rows.concat(legRows);
+                    if (profRes && !profRes.error && Array.isArray(profRes.data)) {
+                        rows = rows.concat(profRes.data.map(r => ({ ...r, _kind: 'PROFILE' })));
                     }
-                    if (partRes && !partRes.error && Array.isArray(partRes.data) && partRes.data.length > 0) {
-                        rows = rows.concat(partRes.data);
+                    if (partRes && !partRes.error && Array.isArray(partRes.data)) {
+                        rows = rows.concat(partRes.data.map(r => ({ ...r, _kind: 'PART' })));
+                    }
+                    if (legRes && !legRes.error && Array.isArray(legRes.data)) {
+                        rows = rows.concat(legRes.data.map(r => ({
+                            ...r,
+                            _kind: String(r.item_type || '').toUpperCase() === 'PART' ? 'PART' : 'PROFILE'
+                        })));
                     }
                     let added = 0;
                     rows.forEach(r => {
                         if (r && r.code && r.img) {
-                            registerProfileImgEntry(r.code, r.img, r.part_name_eng || '');
+                            registerProfileImgEntry(r.code, r.img, r.part_name_eng || '', r._kind || '', true);
                             added++;
                             if (window.ERPState && Array.isArray(window.ERPState.inventory)) {
                                 const codeUp = String(r.code).trim().toUpperCase();
@@ -327,6 +394,7 @@
                             }
                         }
                     });
+                    wdProfileImgHydratedAt = Date.now();
                     return added > 0;
                 } catch (_) {
                     return false;
@@ -345,9 +413,13 @@
             const sku = td.getAttribute('data-wd-profile-img-sku') || '';
             const kw = td.getAttribute('data-wd-profile-img-kw') || '';
             const compact = td.getAttribute('data-wd-img-compact') === '1';
-            const imgUrl = resolveProfileImageUrl(sku, kw);
-            if (imgUrl && !td.querySelector('img')) {
-                td.innerHTML = renderProfileImgInnerHtml(sku, kw, compact);
+            const kind = td.getAttribute('data-wd-img-kind') || '';
+            const imgUrl = resolveProfileImageUrl(sku, kw, kind);
+            if (imgUrl) {
+                const existingImg = td.querySelector('img');
+                if (!existingImg || existingImg.getAttribute('src') !== imgUrl) {
+                    td.innerHTML = renderProfileImgInnerHtml(sku, kw, compact, kind);
+                }
             }
         });
     }
@@ -586,9 +658,9 @@
         return resolveFourColorStandardProfileInfo('FA-PKO-A1', cutOffsetMm, widthMm, pcColorRaw, qty);
     }
 
-    // Family, Family-Basic, Family-Flex, Family-Kompakt Hood uses FA-PKO-A2
+    // Family, Family-Basic, Family-Flex, Family-Kompakt Hood uses FA-PMA-A2
     function resolveFamilyHoodProfileInfo(widthMm, pcColorRaw, qty = 1) {
-        return resolveFourColorStandardProfileInfo('FA-PKO-A2', 40, widthMm, pcColorRaw, qty);
+        return resolveFourColorStandardProfileInfo('FA-PMA-A2', 40, widthMm, pcColorRaw, qty);
     }
 
     function resolveKompaktHoodProfileInfo(widthMm, pcColorRaw, qty = 1) {
@@ -599,9 +671,9 @@
         return resolveFourColorStandardProfileInfo('FA-PMA-A9', 40, widthMm, pcColorRaw, qty);
     }
 
-    // Family, Family-Basic, Family-Flex, Family-Kompakt Tray uses FA-PKO-A3
+    // Family, Family-Basic, Family-Flex, Family-Kompakt Tray uses FA-PMA-A3
     function resolveFamilyTrayProfileInfo(widthMm, pcColorRaw, qty = 1, explicitCutLenMm = null) {
-        return resolveFourColorStandardProfileInfo('FA-PKO-A3', 40, widthMm, pcColorRaw, qty, explicitCutLenMm);
+        return resolveFourColorStandardProfileInfo('FA-PMA-A3', 40, widthMm, pcColorRaw, qty, explicitCutLenMm);
     }
 
     function resolveKompaktTrayProfileInfo(widthMm, pcColorRaw, qty = 1) {
@@ -685,6 +757,733 @@
         return resolveMillenniumMfProfileInfo('FA-PKO-A13', 35, widthMm, pcColorRaw, qty);
     }
 
+    // ========================================================================
+    // LOUVRE FLEX ENGINEERING ENGINE (Single / Double / Triple Module)
+    // Exact formulas derived from Official LouvreFlex Work Direction Excel:
+    //   - PROJECTION (4~30 blades, 229mm pitch, 176mm moveable range, 63mm cover)
+    //   - STOPPER POSITION (Front 162mm base / Back 101mm) & FOLDED DIMENSION
+    //   - MOTORTABLE (Blade unit weight 3.18 kg/m -> 100 / 120 / 120x2 / NOT SUPPORTED)
+    //   - MAXI LIGHT (Light Box Driver 40W~600W-24V, LED Covers & 50mm-step LED Strips)
+    //   - MODULE PROFILES & PART BOX BOM (Single / Double / Triple)
+    // ========================================================================
+    const LOUVRE_FLEX_BLADE_RANGES = Array.from({ length: 27 }, (_, idx) => {
+        const blades = 4 + idx;
+        const min = 1050 + idx * 229;
+        const max = min + 176;
+        return { blades, min, max };
+    });
+
+    function resolveLouvreFlexBladeRange(projMm) {
+        const p = Math.round(Number(projMm) || 0);
+        const exact = LOUVRE_FLEX_BLADE_RANGES.find(r => p >= r.min && p <= r.max) || null;
+        if (exact) return { valid: true, ...exact, prev: null, next: null };
+        let prev = null;
+        let next = null;
+        for (const r of LOUVRE_FLEX_BLADE_RANGES) {
+            if (r.max < p) prev = r;
+            else if (r.min > p && !next) next = r;
+        }
+        return { valid: false, blades: 'X', min: null, max: null, prev, next };
+    }
+
+    function resolveLouvreFlexMotorSize(widthMm, bladeCount) {
+        if (bladeCount === 'X' || !Number.isFinite(Number(bladeCount))) {
+            return { motorSize: 'CHECK PROJECTION', bladeWeightKg: 0, matchedWidthTier: 2000 };
+        }
+        const n = Number(bladeCount);
+        const w = Number(widthMm) || 2000;
+        // MOTORTABLE width columns: 2000, 2500, ..., 14000 (Excel MATCH type 1: largest tier <= width, clamped >= 2000)
+        const matchedWidthTier = Math.min(14000, Math.max(2000, Math.floor(w / 500) * 500));
+        const bladeWeightKg = Math.ceil((((matchedWidthTier / 1000) * n * 3.18) - 1e-9) * 100) / 100;
+        let motorSize = '100';
+        if (bladeWeightKg > 800) motorSize = 'NOT SUPPORTED';
+        else if (bladeWeightKg > 500) motorSize = '120x2';
+        else if (bladeWeightKg > 416) motorSize = '120';
+        return { motorSize, bladeWeightKg, matchedWidthTier };
+    }
+
+    function resolveLouvreFlexLightDriver(widthMm, projMm) {
+        const load = ((Number(widthMm) || 0) * 2 + (Number(projMm) || 0) * 2) / 100;
+        let driver = '40W - 24V';
+        if (load >= 600) driver = 'X (OVER 600W)';
+        else if (load >= 480) driver = '600W - 24V';
+        else if (load >= 320) driver = '480W - 24V';
+        else if (load >= 240) driver = '320W - 24V';
+        else if (load >= 150) driver = '240W - 24V';
+        else if (load >= 90) driver = '150W - 24V';
+        else if (load >= 40) driver = '90W - 24V';
+        return { lightLoad: Number(load.toFixed(1)), driver };
+    }
+
+    function fmtLfMm(val) {
+        if (val === '' || val === null || val === undefined) return '';
+        if (typeof val === 'string') return val;
+        const num = Number(val);
+        if (!Number.isFinite(num)) return String(val);
+        return Number.isInteger(num) ? String(num) : String(Number(num.toFixed(1)));
+    }
+
+    function computeLouvreFlexSpec(params = {}) {
+        const widthMm = Math.max(500, Math.round(Number(params.widthMm) || 3000));
+        const projMm = Math.max(500, Math.round(Number(params.projMm) || 3000));
+        const rawModel = String(params.rawModel || 'LouvreFlex').trim();
+        const ov = (params.ov && typeof params.ov === 'object') ? params.ov : {};
+
+        // 1. Module Count (SINGLE=1, DOUBLE=2, TRIPLE=3)
+        let moduleCount = 1;
+        const ovMod = String(ov.lfModule || '').trim().toUpperCase();
+        if (ovMod === 'TRIPLE') moduleCount = 3;
+        else if (ovMod === 'DOUBLE') moduleCount = 2;
+        else if (ovMod === 'SINGLE') moduleCount = 1;
+        else if (/triple/i.test(rawModel)) moduleCount = 3;
+        else if (/double/i.test(rawModel)) moduleCount = 2;
+        else if (/single/i.test(rawModel)) moduleCount = 1;
+        else if (widthMm > 6000) moduleCount = 3;
+        else if (widthMm > 3500) moduleCount = 2;
+        else moduleCount = 1;
+
+        const moduleName = moduleCount === 3 ? 'TRIPLE' : (moduleCount === 2 ? 'DOUBLE' : 'SINGLE');
+        const rafterCount = moduleCount + 1;
+
+        // 2. Blades, Stopper Position & Folded Dimension
+        const bladeInfo = resolveLouvreFlexBladeRange(projMm);
+        const isValidProj = bladeInfo.valid;
+        const bladeCount = bladeInfo.blades;
+        const backStopper = 101;
+        let frontStopper = null;
+        let projDiff = 0;
+        let stopperPositionStr = 'CHECK PROJECTION';
+        let foldedDimension = 'CHECK PROJECTION';
+        if (isValidProj) {
+            projDiff = projMm - bladeInfo.min;
+            frontStopper = projDiff <= 63 ? 162 : ((projDiff - 63) + 162);
+            stopperPositionStr = `${frontStopper} / ${backStopper}`;
+            foldedDimension = Number((410 + (frontStopper - 162) + (bladeCount - 2) * 50.7).toFixed(1));
+        }
+
+        // 3. Motor Size (MOTORTABLE)
+        const motorLookup = resolveLouvreFlexMotorSize(widthMm, bladeCount);
+        const motorSize = (ov.motorSize !== undefined && String(ov.motorSize).trim() !== '')
+            ? String(ov.motorSize).trim()
+            : motorLookup.motorSize;
+        const isDoubleMotor = /x2$/i.test(motorSize);
+
+        // 4. Front Height, Post Length/Qty, Post Base Type, Angle Bar, Gutter LED & Dimmer
+        const defaultFrontH = Number(params.frontHeightMm) > 0 ? Math.round(Number(params.frontHeightMm)) : 2400;
+        const frontHeightMm = (ov.lfFrontHeight !== undefined && String(ov.lfFrontHeight).trim() !== '')
+            ? Math.max(0, Math.round(Number(ov.lfFrontHeight) || 0))
+            : defaultFrontH;
+        const postLenReduce = Math.max(0, Math.round(Number(ov.lfPostLenReduce ?? 0) || 0));
+        const defaultPostQtyReduce = Math.max(0, Math.round(Number(params.excludedPostQty || 0) || 0));
+        const postQtyReduce = (ov.lfPostQtyReduce !== undefined && String(ov.lfPostQtyReduce).trim() !== '')
+            ? Math.max(0, Math.round(Number(ov.lfPostQtyReduce) || 0))
+            : defaultPostQtyReduce;
+        const basePostQty = (moduleCount + 1) * 2; // Single=4, Double=6, Triple=8
+        const frontPostQty = Math.max(0, basePostQty - postQtyReduce);
+        const frontPostLen = frontHeightMm > 0 ? Math.max(0, frontHeightMm - 9 - 10 - postLenReduce) : 0;
+
+        const postBaseType = String(ov.lfPostBaseType || 'PLATE').trim().toUpperCase() === 'BASE BRACKET' ? 'BASE BRACKET' : 'PLATE';
+        const angleBar100x150 = String(ov.lfAngleBar100x150 || 'NO').trim().toUpperCase() === 'YES' ? 'YES' : 'NO';
+        const hasAngleBar100x150 = angleBar100x150 === 'YES';
+
+        const gutterLighting = ov.lfGutterLighting !== undefined
+            ? String(ov.lfGutterLighting).trim().toUpperCase()
+            : (params.hasGutterLed ? 'GUTTER LED ONLY' : 'NO');
+        const hasGutterLed = /^GUT/i.test(gutterLighting);
+        const dimmerVal = ov.lfDimmer !== undefined
+            ? String(ov.lfDimmer).trim().toUpperCase()
+            : (params.hasDimmer ? 'YES' : 'NO');
+
+        // 5. Module Width & Bay Split (EVEN vs UNEVEN)
+        const moduleTotalWidth = Math.max(100, widthMm - 161);
+        const w1Override = Math.max(0, Number(ov.lfW1 || 0) || 0);
+        const w2Override = Math.max(0, Number(ov.lfW2 || 0) || 0);
+        const w3Override = Math.max(0, Number(ov.lfW3 || 0) || 0);
+
+        let distributionMode = 'EVEN';
+        let w1 = moduleTotalWidth;
+        let w2 = 0;
+        let w3 = 0;
+        let unevenAlert = '';
+
+        if (moduleCount === 2) {
+            const evenW = ((widthMm - 100 - 161) / 2) + 50; // (W - 161) / 2
+            const isUneven = w1Override > 0 || w2Override > 0;
+            distributionMode = isUneven ? 'UNEVEN' : 'EVEN';
+            w1 = isUneven ? w1Override : evenW;
+            w2 = isUneven ? w2Override : evenW;
+            if (isUneven) {
+                unevenAlert = Math.abs((w1 + w2) - moduleTotalWidth) > 0.5
+                    ? 'CHECK THE MODULE DISTANCE'
+                    : 'CHECK THE CUTTING LENGTH';
+            }
+        } else if (moduleCount === 3) {
+            const evenW1 = Math.floor(((widthMm - 161 - 100) / 3) + 50);
+            const evenW2 = Math.floor((widthMm - 100 - 161) / 3);
+            const evenW3 = evenW1;
+            const isUneven = w1Override > 0 || w2Override > 0 || w3Override > 0;
+            distributionMode = isUneven ? 'UNEVEN' : 'EVEN';
+            w1 = isUneven ? w1Override : evenW1;
+            w2 = isUneven ? w2Override : evenW2;
+            w3 = isUneven ? w3Override : evenW3;
+            if (isUneven) {
+                unevenAlert = Math.abs((w1 + w2 + w3) - moduleTotalWidth) > 0.5
+                    ? 'CHECK THE MODULE DISTANCE'
+                    : 'CHECK THE CUTTING LENGTH';
+            }
+        }
+
+        // 6. Lighting & Bracket Calculations
+        const lightDriverInfo = resolveLouvreFlexLightDriver(widthMm, projMm);
+        const lightBoxDriver = hasGutterLed ? lightDriverInfo.driver : 'No light';
+        const gutterLedCoverW = hasGutterLed ? Math.max(0, widthMm - 363) : 'No light';
+        const gutterLedCoverP = hasGutterLed ? Math.max(0, projMm - 363) : 'No light';
+        const gutterLedCoverQty = hasGutterLed ? 2 : 0;
+        const ledStripW = hasGutterLed ? Math.ceil(Math.max(0, widthMm - 363) / 50) * 50 : '';
+        const ledStripP = hasGutterLed ? Math.ceil(Math.max(0, projMm - 363) / 50) * 50 : '';
+
+        const t51 = (projMm <= 3000 ? 2 : (Math.floor(projMm / 3000) + 1)) * 2;
+        const u51 = moduleCount * 4;
+        const gutterCoverBracketQty = t51 + u51;
+        const rafterHoldBracketQty = t51;
+
+        const conveyorRafterLen = Math.max(0, projMm - 305);
+        const angleBar150WLen = Math.max(0, widthMm - 415);
+        const angleBar150PLen = Math.max(0, projMm - 415);
+        const angleBar150Qty = hasAngleBar100x150 ? 'CHECK TO MANAGER' : 0;
+
+        const pcYesNo = String(params.pcApplied || 'YES').toUpperCase() === 'YES' ? 'YES' : 'NO';
+        const nVal = isValidProj ? bladeCount : 0;
+        const midSliderQty = isValidProj ? Math.max(0, (bladeCount - 2) * rafterCount) : 0;
+        const boltNutQty = isValidProj ? ((bladeCount + 1) * rafterCount * 2) : 0;
+
+        // 7. Build Exact Profile Cutting Rows (Left & Right) + Part Box Rows (Left & Right)
+        let profileLeft = [];
+        let profileRight = [];
+        let partLeft = [];
+        let partRight = [];
+        let pcItems = [];
+
+        if (moduleCount === 1) {
+            const modGapSingle = Math.floor(widthMm - 261 - 100);
+            const motorSupLen = Math.floor(widthMm - 261 - 100 - 16);
+            const bladePanelLen = Math.floor(widthMm - 261 - 33);
+            const angleBarLen = motorSupLen + 14;
+            const transBar1Len = Math.max(0, Math.floor((modGapSingle - 950 - 50) / 2));
+
+            profileLeft = [
+                { name: 'LED GUTTER(W)', sub: '45 DEGREE CUT BOTH SIDES', len: widthMm, qty: 2, coating: pcYesNo },
+                { name: 'LED GUTTER(P)', sub: '45 DEGREE CUT BOTH SIDES', len: projMm, qty: 2, coating: pcYesNo },
+                { name: 'CONVEYOR RAFTER FOR LOUVRE', sub: '100 x 155', len: conveyorRafterLen, qty: rafterCount, coating: pcYesNo },
+                { name: 'FRONT POST FOR LOUVRE', sub: '100 x 130', len: frontPostLen, qty: frontPostQty, coating: pcYesNo },
+                { name: 'MOTOR SUPPORT BAR FOR ARISTO', sub: '40 x 155', len: motorSupLen, qty: 2, coating: pcYesNo },
+                { name: 'LOUVRE BLADE PANEL', sub: '', len: bladePanelLen, qty: isValidProj ? bladeCount : 'CHECK', coating: pcYesNo },
+                { name: 'ANGLE BAR', sub: '25 X 75 X 1.5T', len: angleBarLen, qty: 1, coating: pcYesNo },
+                { name: 'CORNER COVER - 40X40 OR 50x50 - 1.6T', sub: '※ CUTTING - 350mm, AFTER P/C CUT AGAIN', len: 308, qty: 4, coating: pcYesNo },
+                { name: 'TRANSMISSION BAR 1', sub: '', len: transBar1Len, qty: 2, coating: pcYesNo },
+                { name: 'GUTTER COVER PROFILE(W)', sub: '', len: widthMm, qty: 2, coating: pcYesNo },
+                { name: 'GUTTER COVER PROFILE(P)', sub: '', len: projMm, qty: 2, coating: pcYesNo }
+            ];
+            profileRight = [
+                { name: 'GUIDE FRONT CAP KIT OZTECH', sub: '', len: '', qty: rafterCount, coating: pcYesNo },
+                { name: 'GUIDE BACK CAP KIT OZTECH', sub: '', len: '', qty: rafterCount, coating: pcYesNo },
+                { name: 'POST BASE FOR LOUVRE', sub: postBaseType, len: '', qty: frontPostQty, coating: pcYesNo },
+                { name: 'POST-GUTTER PLATE LEFT, RIGHT PAIR', sub: '', len: '', qty: '2 PAIRS', coating: pcYesNo },
+                { name: 'RAFTER L BRACKET FOR MOTOR SIDE PAIR', sub: '', len: '', qty: moduleCount, coating: pcYesNo },
+                { name: 'CORNER L BRACKET', sub: '', len: '', qty: 8, coating: pcYesNo },
+                { name: 'GUTTER COVER BRACKET', sub: '2 HOLES', len: '', qty: gutterCoverBracketQty, coating: pcYesNo },
+                { name: 'RAFTER HOLD BRACKET', sub: '', len: '', qty: rafterHoldBracketQty, coating: pcYesNo },
+                { name: 'GUTTER LED COVER(W)', sub: '', len: gutterLedCoverW, qty: gutterLedCoverQty, coating: '' },
+                { name: 'GUTTER LED COVER(P)', sub: '', len: gutterLedCoverP, qty: gutterLedCoverQty, coating: '' },
+                { name: 'LIGHT BOX DRIVER', sub: hasGutterLed ? `Load: ${lightDriverInfo.lightLoad}W` : '', len: '', qty: lightBoxDriver, coating: '' },
+                { name: 'MOTOR BOX + MOTOR BOX BRACKET PAIR', sub: '', len: '', qty: motorSize, coating: '' }
+            ];
+            partLeft = [
+                { name: 'SQUARE PIN SMALL (165)', len: '', qty: 2, box: 'PART BOX' },
+                { name: 'SQUARE PIN LONG (245)', len: '', qty: 0, box: 'PART BOX' },
+                { name: 'RAFTER CAP GEAR KIT INC. TENSION BRACKET', len: '', qty: rafterCount, box: '' },
+                { name: 'SLIDER LOCKING KIT (BENDED)', len: '', qty: rafterCount * 2, box: '' },
+                { name: 'BELT FIXING KIT', len: '', qty: rafterCount, box: '' },
+                { name: 'LIGHT CONNECTOR (50mm)', len: '', qty: hasGutterLed ? 4 : 0, box: '' },
+                { name: 'LED STRIP(W)', len: ledStripW ? `${ledStripW}MM` : '-', qty: hasGutterLed ? 2 : '', box: '' },
+                { name: 'LED STRIP(P)', len: ledStripP ? `${ledStripP}MM` : '-', qty: hasGutterLed ? 2 : '', box: '' },
+                { name: 'MOTOR SUPPORT BAR BRACKET FOR FRONT (7T)', len: '', qty: 2, box: pcYesNo },
+                { name: 'MOTOR SUPPORT BAR BRACKET FOR BACK (7T)', len: '', qty: 2, box: pcYesNo },
+                { name: '150 X 100 X 10T L ANGLE BAR (WIDTH)', len: angleBar150WLen, qty: angleBar150Qty, box: '' },
+                { name: '150 X 100 X 10T L ANGLE BAR (PROJECTION)', len: angleBar150PLen, qty: angleBar150Qty, box: '' }
+            ];
+            partRight = [
+                { name: 'PULLER SLIDER + FIXED PLATE', len: '', qty: rafterCount, box: '' },
+                { name: 'MIDDLE SLIDER', len: '', qty: midSliderQty, box: '' },
+                { name: 'FRONT TENSION BRACKET', len: '', qty: rafterCount, box: 'PART BOX' },
+                { name: 'MIDDLE TENSION BRACKET', len: '', qty: midSliderQty, box: 'PART BOX' },
+                { name: 'END TENSION BRACKET', len: '', qty: rafterCount, box: 'PART BOX' },
+                { name: 'BLADE PANEL END COVER PAIR (LEFT & RIGHT)', len: '', qty: nVal, box: 'PART BOX' },
+                { name: 'END COVER PAIR (LEFT & RIGHT)', len: '', qty: nVal * moduleCount, box: '' },
+                { name: 'BOLT AND NUT SET', len: '', qty: boltNutQty, box: 'PART BOX' },
+                { name: 'SMART PANEL RUBBER SEAL', len: bladePanelLen, qty: nVal, box: '' }
+            ];
+        } else if (moduleCount === 2) {
+            const motorSupR = Number((w1 - 16 - 150).toFixed(1));
+            const motorSupL = Number((w2 - 150 - 16).toFixed(1));
+            const angleBarR = Number((motorSupR + 14).toFixed(1));
+            const angleBarL = Number((motorSupL + 14).toFixed(1));
+            const bladeLeft = Number((w1 + 68 - 50 - 100).toFixed(1));
+            const bladeRight = Number((w2 + 68 - 50 - 100).toFixed(1));
+            const tb1Raw = ((w1 - 950 - 150) / 2) - 10;
+            const transBar1Len = Math.max(0, Math.floor(tb1Raw));
+            const transBar2Len = isDoubleMotor
+                ? Math.max(0, Math.floor(tb1Raw))
+                : Math.max(0, Math.floor(w2 - 50 - 150));
+            const transBar2Qty = isDoubleMotor ? 2 : 1;
+
+            profileLeft = [
+                { name: 'LED GUTTER(W)', sub: '45 DEGREE CUT BOTH SIDES', len: widthMm, qty: 2, coating: pcYesNo },
+                { name: 'LED GUTTER(P)', sub: '45 DEGREE CUT BOTH SIDES', len: projMm, qty: 2, coating: pcYesNo },
+                { name: 'CONVEYOR RAFTER FOR LOUVRE', sub: '100 x 155', len: conveyorRafterLen, qty: rafterCount, coating: pcYesNo },
+                { name: 'FRONT POST FOR LOUVRE', sub: '100 x 130', len: frontPostLen, qty: frontPostQty, coating: pcYesNo },
+                { name: 'MOTOR SUPPORT BAR FOR ARISTO - RIGHT', sub: '40 x 155', len: motorSupR, qty: 2, coating: pcYesNo },
+                { name: 'MOTOR SUPPORT BAR FOR ARISTO - LEFT', sub: '40 x 155', len: motorSupL, qty: 2, coating: pcYesNo },
+                { name: 'CORNER COVER - 40X40 OR 50x50 - 1.6T', sub: '※ CUTTING - 350mm, AFTER P/C CUT AGAIN', len: 308, qty: 4, coating: pcYesNo },
+                { name: 'ANGLE BAR - RIGHT', sub: '25 X 75 X 1.5T', len: angleBarR, qty: 1, coating: pcYesNo },
+                { name: 'ANGLE BAR - LEFT', sub: '25 X 75 X 1.5T', len: angleBarL, qty: 1, coating: pcYesNo },
+                { name: 'TRANSMISSION BAR - 1', sub: '', len: transBar1Len, qty: 2, coating: pcYesNo },
+                { name: 'TRANSMISSION BAR - 2', sub: isDoubleMotor ? 'Double Motor (x2)' : '', len: transBar2Len, qty: transBar2Qty, coating: pcYesNo },
+                { name: 'GUTTER COVER PROFILE(W)', sub: '', len: widthMm, qty: 2, coating: pcYesNo },
+                { name: 'GUTTER COVER PROFILE(P)', sub: '', len: projMm, qty: 2, coating: pcYesNo }
+            ];
+            profileRight = [
+                { name: 'GUIDE FRONT CAP KIT OZTECH', sub: '', len: '', qty: rafterCount, coating: pcYesNo },
+                { name: 'GUIDE BACK CAP KIT OZTECH', sub: '', len: '', qty: rafterCount, coating: pcYesNo },
+                { name: 'POST BASE FOR LOUVRE', sub: postBaseType, len: '', qty: frontPostQty, coating: pcYesNo },
+                { name: 'POST-GUTTER PLATE LEFT, RIGHT PAIR', sub: '', len: '', qty: '2 PAIRS', coating: pcYesNo },
+                { name: 'RAFTER L BRACKET FOR MOTOR SIDE PAIR', sub: '', len: '', qty: moduleCount, coating: pcYesNo },
+                { name: 'CORNER L BRACKET', sub: '', len: '', qty: 8, coating: pcYesNo },
+                { name: 'GUTTER COVER BRACKET', sub: '2 HOLES', len: '', qty: gutterCoverBracketQty, coating: pcYesNo },
+                { name: 'RAFTER HOLD BRACKET', sub: '', len: '', qty: rafterHoldBracketQty, coating: pcYesNo },
+                { name: 'GUTTER LED COVER(W)', sub: '', len: gutterLedCoverW, qty: gutterLedCoverQty, coating: '' },
+                { name: 'GUTTER LED COVER(P)', sub: '', len: gutterLedCoverP, qty: gutterLedCoverQty, coating: '' },
+                { name: 'LIGHT BOX DRIVER', sub: hasGutterLed ? `Load: ${lightDriverInfo.lightLoad}W` : '', len: '', qty: lightBoxDriver, coating: '' },
+                { name: 'LOUVRE BLADE PANEL - LEFT', sub: '', len: bladeLeft, qty: isValidProj ? bladeCount : 'CHECK', coating: pcYesNo },
+                { name: 'LOUVRE BLADE PANEL - RIGHT', sub: '', len: bladeRight, qty: isValidProj ? bladeCount : 'CHECK', coating: pcYesNo }
+            ];
+            partLeft = [
+                { name: 'SQUARE PIN SMALL (165)', len: '', qty: 2, box: 'PART BOX' },
+                { name: 'SQUARE PIN LONG (245)', len: '', qty: 1, box: 'PART BOX' },
+                { name: 'RAFTER CAP GEAR KIT INC. TENSION BRACKET', len: '', qty: rafterCount, box: '' },
+                { name: 'SLIDER LOCKING KIT (BENDED)', len: '', qty: rafterCount * 2, box: '' },
+                { name: 'BELT FIXING KIT', len: '', qty: rafterCount, box: '' },
+                { name: 'LIGHT CONNECTOR (50mm)', len: '', qty: hasGutterLed ? 4 : 0, box: '' },
+                { name: 'LED STRIP(W)', len: ledStripW ? `${ledStripW}MM` : '-', qty: hasGutterLed ? 2 : '', box: '' },
+                { name: 'LED STRIP(P)', len: ledStripP ? `${ledStripP}MM` : '-', qty: hasGutterLed ? 2 : '', box: '' },
+                { name: 'MOTOR SUPPORT BAR BRACKET FOR FRONT (7T)', len: '', qty: 4, box: pcYesNo },
+                { name: 'MOTOR SUPPORT BAR BRACKET FOR BACK (7T)', len: '', qty: 4, box: pcYesNo },
+                { name: 'FRONT MOTOR SUP BAR BRACKET', len: '', qty: '', box: pcYesNo },
+                { name: 'MOTOR BOX + MOTOR BOX BRACKET PAIR', len: '', qty: motorSize, box: '' }
+            ];
+            partRight = [
+                { name: 'PULLER SLIDER + FIXED PLATE', len: '', qty: rafterCount, box: '' },
+                { name: 'MIDDLE SLIDER', len: '', qty: midSliderQty, box: '' },
+                { name: 'FRONT TENSION BRACKET', len: '', qty: rafterCount, box: 'PART BOX' },
+                { name: 'MIDDLE TENSION BRACKET', len: '', qty: midSliderQty, box: 'PART BOX' },
+                { name: 'END TENSION BRACKET', len: '', qty: rafterCount, box: 'PART BOX' },
+                { name: 'BLADE PANEL END COVER PAIR (LEFT & RIGHT)', len: '', qty: nVal, box: 'PART BOX' },
+                { name: 'END COVER PAIR (LEFT & RIGHT)', len: '', qty: nVal * moduleCount, box: '' },
+                { name: 'BOLT AND NUT SET', len: '', qty: boltNutQty, box: 'PART BOX' },
+                { name: 'SMART PANEL RUBBER SEAL', len: motorSupL, qty: nVal * 2, box: '' },
+                { name: '150 X 100 X 10T L ANGLE BAR (WIDTH)', len: angleBar150WLen, qty: angleBar150Qty, box: '' },
+                { name: '150 X 100 X 10T L ANGLE BAR (PROJECTION)', len: angleBar150PLen, qty: angleBar150Qty, box: '' }
+            ];
+        } else {
+            // TRIPLE MODULE (M = 3)
+            const motorSupL = Number((w1 - 16 - 50 - 100).toFixed(1));
+            const motorSupC = Number((w2 - 16 - 100).toFixed(1));
+            const motorSupR = Number((w3 - 16 - 50 - 100).toFixed(1));
+            const bladeL = Number((w1 + 68 - 50 - 100).toFixed(1));
+            const bladeC = Number((w2 + 68 - 100).toFixed(1));
+            const bladeR = Number((w3 + 68 - 50 - 100).toFixed(1));
+            const angleBarL = Number((motorSupL + 14).toFixed(1));
+            const angleBarC = Number((motorSupC + 14).toFixed(1));
+            const angleBarR = Number((motorSupR + 14).toFixed(1));
+
+            // Transmission bars switch between x1 (single motor in center) and x2 (double motor in outer bays)
+            const tb1Len = isDoubleMotor ? Math.max(0, Math.floor((w1 - 1100) / 2)) : Math.max(0, Math.floor(w1 - 50 - 150));
+            const tb1Qty = isDoubleMotor ? 2 : 1;
+            const tb2Len = isDoubleMotor ? Math.max(0, Math.floor(w2 - 50 - 100)) : Math.max(0, Math.floor((w2 - 1050) / 2));
+            const tb2Qty = isDoubleMotor ? 1 : 2;
+            const tb3Len = isDoubleMotor ? Math.max(0, Math.floor((w3 - 1100) / 2)) : Math.max(0, Math.floor(w3 - 50 - 150));
+            const tb3Qty = isDoubleMotor ? 2 : 1;
+
+            profileLeft = [
+                { name: 'LED GUTTER(W)', sub: '45 DEGREE CUT BOTH SIDES', len: widthMm, qty: 2, coating: pcYesNo },
+                { name: 'LED GUTTER(P)', sub: '45 DEGREE CUT BOTH SIDES', len: projMm, qty: 2, coating: pcYesNo },
+                { name: 'CONVEYOR RAFTER FOR LOUVRE', sub: '100 x 155', len: conveyorRafterLen, qty: rafterCount, coating: pcYesNo },
+                { name: 'FRONT POST FOR LOUVRE', sub: '100 x 130', len: frontPostLen, qty: frontPostQty, coating: pcYesNo },
+                { name: 'MOTOR SUPPORT BAR FOR ARISTO - LEFT', sub: '40 x 155', len: motorSupL, qty: 2, coating: pcYesNo },
+                { name: 'MOTOR SUPPORT BAR FOR ARISTO - CENTER', sub: '40 x 155', len: motorSupC, qty: 2, coating: pcYesNo },
+                { name: 'MOTOR SUPPORT BAR FOR ARISTO - RIGHT', sub: '40 x 155', len: motorSupR, qty: 2, coating: pcYesNo },
+                { name: 'CORNER COVER - 40X40 OR 50x50 - 1.6T', sub: '※ CUTTING - 350mm, AFTER P/C CUT AGAIN', len: 308, qty: 4, coating: pcYesNo },
+                { name: 'TRANSMISSION BAR - 1', sub: isDoubleMotor ? 'Double Motor (x2)' : '', len: tb1Len, qty: tb1Qty, coating: pcYesNo },
+                { name: 'TRANSMISSION BAR - 2', sub: isDoubleMotor ? 'Double Motor (x2)' : '', len: tb2Len, qty: tb2Qty, coating: pcYesNo },
+                { name: 'TRANSMISSION BAR - 3', sub: isDoubleMotor ? 'Double Motor (x2)' : '', len: tb3Len, qty: tb3Qty, coating: pcYesNo },
+                { name: 'GUTTER COVER PROFILE(W)', sub: '', len: widthMm, qty: 2, coating: pcYesNo },
+                { name: 'GUTTER COVER PROFILE(P)', sub: '', len: projMm, qty: 2, coating: pcYesNo }
+            ];
+            profileRight = [
+                { name: 'GUIDE FRONT, BACK CAP KIT OZTECH', sub: '', len: '', qty: rafterCount, coating: pcYesNo },
+                { name: 'POST BASE FOR LOUVRE', sub: postBaseType, len: '', qty: frontPostQty, coating: pcYesNo },
+                { name: 'POST-GUTTER PLATE LEFT, RIGHT PAIR', sub: '', len: '', qty: '2 PAIRS', coating: pcYesNo },
+                { name: 'RAFTER L BRACKET FOR MOTOR SIDE PAIR', sub: '', len: '', qty: moduleCount, coating: pcYesNo },
+                { name: 'LOUVRE BLADE PANEL - LEFT', sub: '40 x 155', len: bladeL, qty: isValidProj ? bladeCount : 'CHECK', coating: pcYesNo },
+                { name: 'LOUVRE BLADE PANEL - CENTER', sub: '40 x 155', len: bladeC, qty: isValidProj ? bladeCount : 'CHECK', coating: pcYesNo },
+                { name: 'LOUVRE BLADE PANEL - RIGHT', sub: '40 x 155', len: bladeR, qty: isValidProj ? bladeCount : 'CHECK', coating: pcYesNo },
+                { name: 'ANGLE BAR - LEFT', sub: '25 X 75 X 1.5T', len: angleBarL, qty: 1, coating: pcYesNo },
+                { name: 'ANGLE BAR - CENTER', sub: '25 X 75 X 1.5T', len: angleBarC, qty: 1, coating: pcYesNo },
+                { name: 'ANGLE BAR - RIGHT', sub: '25 X 75 X 1.5T', len: angleBarR, qty: 1, coating: pcYesNo },
+                { name: 'GUTTER LED COVER(W)', sub: '', len: gutterLedCoverW, qty: gutterLedCoverQty, coating: '' },
+                { name: 'GUTTER LED COVER(P)', sub: '', len: gutterLedCoverP, qty: gutterLedCoverQty, coating: '' },
+                { name: 'LIGHT BOX DRIVER', sub: hasGutterLed ? `Load: ${lightDriverInfo.lightLoad}W` : '', len: '', qty: lightBoxDriver, coating: '' }
+            ];
+            partLeft = [
+                { name: 'SQUARE PIN SMALL (165)', len: '', qty: 2, box: 'PART BOX' },
+                { name: 'SQUARE PIN LONG (245)', len: '', qty: 2, box: 'PART BOX' },
+                { name: 'RAFTER CAP GEAR KIT INC. TENSION BRACKET', len: '', qty: rafterCount, box: '' },
+                { name: 'SLIDER LOCKING KIT (BENDED)', len: '', qty: rafterCount * 2, box: '' },
+                { name: 'BELT FIXING KIT', len: '', qty: rafterCount, box: '' },
+                { name: 'LIGHT CONNECTOR (50mm)', len: '', qty: hasGutterLed ? 4 : 0, box: '' },
+                { name: 'LED STRIP(W)', len: ledStripW ? `${ledStripW}MM` : '-', qty: hasGutterLed ? 2 : '', box: '' },
+                { name: 'LED STRIP(P)', len: ledStripP ? `${ledStripP}MM` : '-', qty: hasGutterLed ? 2 : '', box: '' },
+                { name: 'MOTOR SUPPORT BAR BRACKET FOR FRONT (7T)', len: '', qty: 6, box: pcYesNo },
+                { name: 'MOTOR SUPPORT BAR BRACKET FOR BACK (7T)', len: '', qty: 6, box: pcYesNo },
+                { name: 'FRONT MOTOR SUP BAR BRACKET', len: '', qty: '', box: pcYesNo },
+                { name: 'MOTOR BOX + MOTOR BOX BRACKET PAIR', len: '', qty: motorSize, box: '' },
+                { name: '150 X 100 X 10T L ANGLE BAR (WIDTH)', len: angleBar150WLen, qty: angleBar150Qty, box: '' }
+            ];
+            partRight = [
+                { name: 'PULLER SLIDER + FIXED PLATE', len: '', qty: rafterCount, box: '' },
+                { name: 'MIDDLE SLIDER', len: '', qty: midSliderQty, box: '' },
+                { name: 'FRONT TENSION BRACKET', len: '', qty: rafterCount, box: 'PART BOX' },
+                { name: 'MIDDLE TENSION BRACKET', len: '', qty: midSliderQty, box: 'PART BOX' },
+                { name: 'END TENSION BRACKET', len: '', qty: rafterCount, box: 'PART BOX' },
+                { name: 'BLADE PANEL END COVER PAIR (LEFT & RIGHT)', len: '', qty: nVal, box: 'PART BOX' },
+                { name: 'END COVER PAIR (LEFT & RIGHT)', len: '', qty: nVal * moduleCount, box: '' },
+                { name: 'BOLT AND NUT SET', len: '', qty: boltNutQty, box: 'PART BOX' },
+                { name: 'SMART PANEL RUBBER SEAL', len: motorSupC, qty: nVal * 3, box: '' },
+                { name: 'CORNER L BRACKET', len: '', qty: 8, box: pcYesNo },
+                { name: 'GUTTER COVER BRACKET (2 HOLES)', len: '', qty: gutterCoverBracketQty, box: pcYesNo },
+                { name: 'RAFTER HOLD BRACKET', len: '', qty: rafterHoldBracketQty, box: pcYesNo },
+                { name: '150 X 100 X 10T L ANGLE BAR (PROJECTION)', len: angleBar150PLen, qty: angleBar150Qty, box: '' }
+            ];
+        }
+
+        // Collect all Powder Coating Order items (profiles + coated brackets)
+        [...profileLeft, ...profileRight].forEach(it => {
+            if (it.coating === 'YES' && it.qty && it.qty !== 0) {
+                pcItems.push({ item: it.name, len: it.len ? `${fmtLfMm(it.len)}MM` : '', qty: String(it.qty) });
+            }
+        });
+        [...partLeft, ...partRight].forEach(it => {
+            if (it.box === 'YES' && it.qty && it.qty !== 0) {
+                pcItems.push({ item: it.name, len: it.len ? `${fmtLfMm(it.len)}MM` : '', qty: String(it.qty) });
+            }
+        });
+
+        return {
+            version: 'VER.03042025',
+            moduleCount,
+            moduleName,
+            rafterCount,
+            widthMm,
+            projMm,
+            frontHeightMm,
+            postLenReduce,
+            postQtyReduce,
+            basePostQty,
+            frontPostQty,
+            frontPostLen,
+            postBaseType,
+            angleBar100x150,
+            hasAngleBar100x150,
+            gutterLighting,
+            hasGutterLed,
+            dimmerVal,
+            isValidProj,
+            bladeCount,
+            bladeInfo,
+            frontStopper,
+            backStopper,
+            stopperPositionStr,
+            foldedDimension,
+            motorSize,
+            autoMotorSize: motorLookup.motorSize,
+            bladeWeightKg: motorLookup.bladeWeightKg,
+            isDoubleMotor,
+            moduleTotalWidth,
+            distributionMode,
+            w1,
+            w2,
+            w3,
+            w1Override,
+            w2Override,
+            w3Override,
+            unevenAlert,
+            lightLoad: lightDriverInfo.lightLoad,
+            lightBoxDriver,
+            gutterLedCoverW,
+            gutterLedCoverP,
+            ledStripW,
+            ledStripP,
+            gutterCoverBracketQty,
+            rafterHoldBracketQty,
+            conveyorRafterLen,
+            profileLeft,
+            profileRight,
+            partLeft,
+            partRight,
+            pcItems
+        };
+    }
+
+    // ========================================================================
+    // GRAND LOUVRE ENGINEERING ENGINE (Single Module — Actuator Louvre)
+    // Exact formulas derived from Official Grand Louvre Work Direction Excel:
+    //   - PROJECTION (4~35 blades, 193mm pitch, 90mm max moveable, 40mm cover)
+    //   - Front Bracket Gap & Back Bracket Gap (J17 - 13, (P-26) - Back - (N-1)*193 - 92)
+    //   - MOTORTABLE (Blade unit weight 3.51 kg/m × 0.65 -> 750/1000/1500/2000/2500/3000N)
+    //   - POST QTY (4EA <= 5500mm, 6EA > 5500mm) & POST LEN (BASE PLATE: H-20 | POST BASE: H-79)
+    //   - ANGLE BAR 50x25x3T & 50x20x3T (split at 5920mm when >= 31 blades)
+    //   - PROFILES, PARTS & POWDER COATING ORDER
+    // ========================================================================
+    const LOUVRE_GRAND_BLADE_RANGES = Array.from({ length: 32 }, (_, idx) => {
+        const blades = 4 + idx;
+        const min = 875 + idx * 193;
+        const max = min + 90;
+        return { blades, min, max };
+    });
+
+    function resolveGrandLouvreBladeRange(projMm) {
+        const p = Math.round(Number(projMm) || 0);
+        const exact = LOUVRE_GRAND_BLADE_RANGES.find(r => p >= r.min && p <= r.max) || null;
+        if (exact) return { valid: true, ...exact, prev: null, next: null };
+        let prev = null;
+        let next = null;
+        for (const r of LOUVRE_GRAND_BLADE_RANGES) {
+            if (r.max < p) prev = r;
+            else if (r.min > p && !next) next = r;
+        }
+        return { valid: false, blades: 'X', min: null, max: null, prev, next };
+    }
+
+    function resolveGrandLouvreMotorSize(widthMm, bladeCount) {
+        if (bladeCount === 'X' || !Number.isFinite(Number(bladeCount))) {
+            return { motorSize: 'CHECK PROJECTION', bladeWeightKg: 0, effectiveForceKg: 0, matchedWidthTier: 2000 };
+        }
+        const n = Number(bladeCount);
+        const w = Number(widthMm) || 2000;
+        // MOTORTABLE width columns: 2000, 2500, 3000, 3500, 4000 (round up to safe 500mm tier)
+        const matchedWidthTier = Math.min(4000, Math.max(2000, Math.ceil(w / 500) * 500));
+        const bladeWeightKg = Math.ceil((((matchedWidthTier / 1000) * n * 3.51) - 1e-9) * 100) / 100;
+        const effectiveForceKg = Number((bladeWeightKg * 0.65).toFixed(3));
+        let motorSize = '750';
+        if (effectiveForceKg > 290) motorSize = '3000';
+        else if (effectiveForceKg >= 250) motorSize = '2500';
+        else if (effectiveForceKg >= 200) motorSize = '2000';
+        else if (effectiveForceKg > 150) motorSize = '1500';
+        else if (effectiveForceKg > 100) motorSize = '1000';
+        return { motorSize, bladeWeightKg, effectiveForceKg, matchedWidthTier };
+    }
+
+    function computeGrandLouvreSpec(params = {}) {
+        const widthMm = Math.max(500, Math.round(Number(params.widthMm) || 3000));
+        const projMm = Math.max(500, Math.round(Number(params.projMm) || 4000));
+        const ov = (params.ov && typeof params.ov === 'object') ? params.ov : {};
+
+        // 1. Blades & Front/Back Bracket Gaps (PROJECTION sheet)
+        const bladeInfo = resolveGrandLouvreBladeRange(projMm);
+        const isValidProj = bladeInfo.valid;
+        const bladeCount = bladeInfo.blades;
+        let projDiff = 0;
+        let lastBladeBracketPos = null;
+        let backBracketGap = null;
+        let frontBracketGap = null;
+        if (isValidProj) {
+            projDiff = projMm - bladeInfo.min;
+            lastBladeBracketPos = projDiff >= 40 ? (90 + projDiff - 40) : 90;
+            backBracketGap = lastBladeBracketPos - 13;
+            frontBracketGap = (projMm - 26) - backBracketGap - ((bladeCount - 1) * 193) - 92;
+        }
+
+        // 2. Actuator Motor Size (MOTORTABLE)
+        const motorLookup = resolveGrandLouvreMotorSize(widthMm, bladeCount);
+        const motorSize = (ov.motorSize !== undefined && String(ov.motorSize).trim() !== '')
+            ? String(ov.motorSize).trim()
+            : motorLookup.motorSize;
+        const motorTypeVal = (ov.glMotorType !== undefined && String(ov.glMotorType).trim() !== '')
+            ? String(ov.glMotorType).trim().toUpperCase()
+            : 'OTHER';
+        const motorBrandVal = (ov.glMotorBrand !== undefined && String(ov.glMotorBrand).trim() !== '')
+            ? String(ov.glMotorBrand).trim().toUpperCase()
+            : 'ANT38';
+
+        // 3. Front Height, Post Base Type, Post Length & Qty (4 posts <= 5500mm, 6 posts > 5500mm)
+        const defaultFrontH = Number(params.frontHeightMm) > 0 ? Math.round(Number(params.frontHeightMm)) : 2400;
+        const frontHeightMm = (ov.glFrontHeight !== undefined && String(ov.glFrontHeight).trim() !== '')
+            ? Math.max(0, Math.round(Number(ov.glFrontHeight) || 0))
+            : defaultFrontH;
+        const postLenReduce = Math.max(0, Math.round(Number(ov.glPostLenReduce ?? 0) || 0));
+        const defaultPostQtyReduce = Math.max(0, Math.round(Number(params.excludedPostQty || 0) || 0));
+        const postQtyReduce = (ov.glPostQtyReduce !== undefined && String(ov.glPostQtyReduce).trim() !== '')
+            ? Math.max(0, Math.round(Number(ov.glPostQtyReduce) || 0))
+            : defaultPostQtyReduce;
+        const basePostQty = projMm > 5500 ? 6 : 4;
+        const frontPostQty = Math.max(0, basePostQty - postQtyReduce);
+        const postBaseType = String(ov.glPostBaseType || 'BASE PLATE').trim().toUpperCase() === 'POST BASE'
+            ? 'POST BASE'
+            : 'BASE PLATE';
+        const frontPostLen = frontHeightMm > 0
+            ? Math.max(0, postBaseType === 'BASE PLATE'
+                ? (frontHeightMm - 20 - postLenReduce)
+                : (frontHeightMm - 9 - 70 - postLenReduce))
+            : 0;
+        const cornerPlateQty = Math.min(4, frontPostQty);
+        const middlePlateQty = Math.max(0, frontPostQty - 4);
+
+        // 4. Gutter LED & Dimmer
+        const gutterLighting = ov.glGutterLighting !== undefined
+            ? String(ov.glGutterLighting).trim().toUpperCase()
+            : (params.hasGutterLed ? 'GUTTER LED' : 'NO');
+        const hasGutterLed = /^GUT/i.test(gutterLighting);
+        const dimmerVal = ov.glDimmer !== undefined
+            ? String(ov.glDimmer).trim().toUpperCase()
+            : (params.hasDimmer ? 'YES' : 'NO');
+
+        // 5. Blade Panel, Angle Bars (split at 5920mm when >= 31 blades), LED & Screws
+        const bladePanelLen = Math.max(0, widthMm - 152);
+        const nVal = isValidProj ? bladeCount : 0;
+        const isSplitAngleBar = isValidProj && bladeCount >= 31;
+        let angleBarRawLen = isValidProj ? (((bladeCount - 1) * 193) + 70) : 0;
+        let angleBarLenDisp = isValidProj
+            ? (isSplitAngleBar ? `5920+${angleBarRawLen - 5920}` : angleBarRawLen)
+            : 'CHECK';
+        let angleBarQtyDisp = isValidProj ? (isSplitAngleBar ? '1+1' : 1) : 0;
+
+        const gutterLedCoverW = hasGutterLed ? Math.max(0, widthMm - 363) : 'No light';
+        const gutterLedCoverP = hasGutterLed ? Math.max(0, projMm - 363) : 'No light';
+        const gutterLedCoverQty = hasGutterLed ? 2 : 0;
+        const ledStripW = hasGutterLed ? Math.ceil(Math.max(0, widthMm - 363) / 50) * 50 : 0;
+        const ledStripP = hasGutterLed ? Math.ceil(Math.max(0, projMm - 363) / 50) * 50 : 0;
+        const totalLedWatt = hasGutterLed ? Number((((ledStripW + ledStripP) * 2) / 100).toFixed(1)) : 0;
+        const lightDriverInfo = resolveLouvreFlexLightDriver(widthMm, projMm);
+        const ledDriverSpec = hasGutterLed ? lightDriverInfo.driver : 'No light';
+        const bladeHoldingScrewsQty = Math.ceil(((widthMm + projMm) * 2) / 1000) * 4;
+
+        const pcYesNo = String(params.pcApplied || 'YES').toUpperCase() === 'YES' ? 'YES' : 'NO';
+
+        const profileLeft = [
+            { name: 'LED GUTTER(W)', sub: '45 DEGREE CUT BOTH SIDES', len: widthMm, qty: 2, coating: pcYesNo },
+            { name: 'LED GUTTER(P)', sub: '45 DEGREE CUT BOTH SIDES', len: projMm, qty: 2, coating: pcYesNo },
+            { name: 'BLADE HOLDING PROFILE(W)', sub: '45 DEGREE CUT BOTH SIDES', len: widthMm, qty: 2, coating: pcYesNo },
+            { name: 'BLADE HOLDING PROFILE(P)', sub: '45 DEGREE CUT BOTH SIDES', len: projMm, qty: 2, coating: pcYesNo },
+            { name: 'FRONT POST FOR LOUVRE', sub: '130 x 130', len: frontPostLen, qty: frontPostQty, coating: pcYesNo },
+            { name: 'GRAND LOUVRE BLADE PANEL', sub: '', len: bladePanelLen, qty: isValidProj ? bladeCount : 'CHECK', coating: pcYesNo },
+            { name: 'ANGLE BAR', sub: '50 X 25 X 3T', len: angleBarLenDisp, qty: angleBarQtyDisp, coating: pcYesNo },
+            { name: 'ANGLE BAR', sub: '50 X 20 X 3T', len: angleBarLenDisp, qty: angleBarQtyDisp, coating: pcYesNo },
+            { name: 'CORNER COVER', sub: '50(40) x 50(40) x 1.6T', len: 254, qty: 4, coating: pcYesNo }
+        ];
+        const profileRight = [
+            { name: `${postBaseType} FOR LOUVRE`, sub: '', len: '', qty: frontPostQty, coating: pcYesNo },
+            { name: 'New POST-GUTTER PLATE for Corner', sub: 'No direction, Welding Needed', len: '', qty: cornerPlateQty, coating: pcYesNo },
+            { name: 'New POST-GUTTER PLATE for Middle post', sub: 'Manual machining is needed', len: '', qty: middlePlateQty, coating: pcYesNo },
+            { name: 'CORNER L BRACKET', sub: '', len: '', qty: 4, coating: pcYesNo },
+            { name: 'GUTTER LED COVER(W)', sub: '', len: gutterLedCoverW, qty: gutterLedCoverQty, coating: '' },
+            { name: 'GUTTER LED COVER(P)', sub: '', len: gutterLedCoverP, qty: gutterLedCoverQty, coating: '' },
+            { name: 'MOTOR DRIVER', sub: 'Actuator Power Supply', len: '', qty: '150W', coating: '' },
+            { name: `${motorBrandVal} MOTOR + MOTOR BOX (RECEIVER + CONTROLLER) + LIGHT RECEIVER`, sub: `Force: ${motorSize}${/^\d+$/.test(String(motorSize)) ? 'N' : ''}`, len: '', qty: 1, coating: '' }
+        ];
+        const partLeft = [
+            { name: 'BLADE HOLDING BRACKET KIT', sub: '2 Plastic parts, 2 screws', len: '', qty: nVal * 2, box: 'PART BOX' },
+            { name: 'BLADE END BRACKET SET (LEFT, RIGHT)', sub: '', len: '', qty: nVal, box: pcYesNo },
+            { name: 'MOTOR HOLDING BRACKET', sub: '', len: '', qty: 1, box: pcYesNo },
+            { name: 'MOTOR CONNECTOR', sub: '', len: '', qty: 1, box: pcYesNo },
+            { name: 'ACTUATOR MOTOR', sub: `${motorBrandVal} (${motorSize}${/^\d+$/.test(String(motorSize)) ? 'N' : ''})`, len: /^\d+$/.test(String(motorSize)) ? `${motorSize}N` : motorSize, qty: 1, box: '' },
+            { name: 'LIGHT CONNECTOR (50mm)', sub: '', len: '', qty: hasGutterLed ? 4 : 0, box: '' },
+            { name: 'LED STRIP(W)', sub: '', len: ledStripW ? `${ledStripW}MM` : '-', qty: hasGutterLed ? 2 : 0, box: '' },
+            { name: 'LED STRIP(P)', sub: '', len: ledStripP ? `${ledStripP}MM` : '-', qty: hasGutterLed ? 2 : 0, box: '' },
+            { name: 'TOTAL LED WATT', sub: hasGutterLed ? `Driver: ${ledDriverSpec}` : 'No Gutter LED', len: hasGutterLed ? `${totalLedWatt}W` : '-', qty: hasGutterLed ? ledDriverSpec : 'No light', box: '' }
+        ];
+        const partRight = [
+            { name: 'SCREWS FOR BLADE HOLDING PROFILE', sub: '', len: '30mm', qty: bladeHoldingScrewsQty, box: 'PART BOX' },
+            { name: 'BLADE SPACER (ID 10mm)', sub: 'One side only', len: '', qty: nVal, box: 'PART BOX' },
+            { name: 'SMART PANEL RUBBER SEAL', sub: '', len: bladePanelLen, qty: nVal, box: '' }
+        ];
+
+        // Collect all Powder Coating Order items (expanding split 5920+ angle bars into 2 clear lines)
+        const pcItems = [];
+        [...profileLeft, ...profileRight].forEach(it => {
+            if (it.coating === 'YES' && it.qty && it.qty !== 0) {
+                if (it.qty === '1+1' && typeof it.len === 'string' && it.len.includes('+')) {
+                    const [l1, l2] = it.len.split('+');
+                    pcItems.push({ item: `${it.name}${it.sub ? ' (' + it.sub + ')' : ''} - PART 1`, len: `${l1}MM`, qty: '1' });
+                    pcItems.push({ item: `${it.name}${it.sub ? ' (' + it.sub + ')' : ''} - PART 2`, len: `${l2}MM`, qty: '1' });
+                } else {
+                    pcItems.push({ item: it.sub && it.name === 'ANGLE BAR' ? `${it.name} (${it.sub})` : it.name, len: it.len ? `${fmtLfMm(it.len)}MM` : '', qty: String(it.qty) });
+                }
+            }
+        });
+        [...partLeft, ...partRight].forEach(it => {
+            if (it.box === 'YES' && it.qty && it.qty !== 0) {
+                pcItems.push({ item: it.name, len: it.len ? `${fmtLfMm(it.len)}MM` : '', qty: String(it.qty) });
+            }
+        });
+
+        return {
+            moduleName: 'SINGLE',
+            widthMm,
+            projMm,
+            frontHeightMm,
+            postLenReduce,
+            postQtyReduce,
+            basePostQty,
+            frontPostQty,
+            frontPostLen,
+            postBaseType,
+            cornerPlateQty,
+            middlePlateQty,
+            gutterLighting,
+            hasGutterLed,
+            dimmerVal,
+            isValidProj,
+            bladeCount,
+            bladeInfo,
+            projDiff,
+            lastBladeBracketPos,
+            frontBracketGap,
+            backBracketGap,
+            motorType: motorTypeVal,
+            motorBrand: motorBrandVal,
+            motorSize,
+            autoMotorSize: motorLookup.motorSize,
+            bladeWeightKg: motorLookup.bladeWeightKg,
+            effectiveForceKg: motorLookup.effectiveForceKg,
+            bladePanelLen,
+            isSplitAngleBar,
+            angleBarLenDisp,
+            angleBarQtyDisp,
+            gutterLedCoverW,
+            gutterLedCoverP,
+            ledStripW,
+            ledStripP,
+            totalLedWatt,
+            ledDriverSpec,
+            bladeHoldingScrewsQty,
+            profileLeft,
+            profileRight,
+            partLeft,
+            partRight,
+            pcItems
+        };
+    }
+
     function deriveWorkDirectionData(job, order = null, itemObj = null) {
         const resolvedOrder = resolveLinkedOrder(job, order);
         const ord = resolvedOrder || order || job || {};
@@ -697,18 +1496,24 @@
 
         const prodCode = String(spec.product_code || job?.product_code || ord.product_code || 'FAA').trim();
         const rawModel = String(spec.product_model || job?.product_model || ord.product_model || prodCode).trim();
+        const isLouvreFlex = /louvre\s*flex/i.test(rawModel) || (prodCode.toLowerCase() === 'louvre' && /flex/i.test(rawModel));
+        const isGrandLouvre = !isLouvreFlex && (/grand\s*louvre/i.test(rawModel) || (prodCode.toLowerCase() === 'louvre' && /grand/i.test(rawModel)));
         const isKompakt = /kompakt/i.test(rawModel);
         const isMillennium = /millennium/i.test(rawModel);
         const isTitanOpen = /titan/i.test(rawModel) && /\bopen\b/i.test(rawModel);
         const isTitanTrendy = /titan/i.test(rawModel) && /\btrendy\b/i.test(rawModel);
         const isTitanSeries = isTitanOpen || isTitanTrendy || /\btitan\b/i.test(rawModel);
         const isFamilyBasic = /\bbasic\b/i.test(rawModel);
-        const isFamilyFlex = /\bflex\b/i.test(rawModel);
-        const isFamilyComplete = /family/i.test(rawModel) && !isKompakt && !isFamilyBasic && !isFamilyFlex && !isMillennium && !isTitanSeries;
+        const isFamilyFlex = !isLouvreFlex && /\bflex\b/i.test(rawModel);
+        const isFamilyComplete = /family/i.test(rawModel) && !isKompakt && !isFamilyBasic && !isFamilyFlex && !isMillennium && !isTitanSeries && !isLouvreFlex;
         const isKit = rawModel.toUpperCase().includes('(KIT)') || String(spec.fabric_spec || '').includes('KIT Only') || ord.order_kind === 'kit_only';
 
         let titleBanner = `${rawModel.toUpperCase()} WORK DIRECTION`;
-        if (isMillennium) {
+        if (isLouvreFlex) {
+            titleBanner = `LOUVRE FLEX WORK DIRECTION`;
+        } else if (isGrandLouvre) {
+            titleBanner = `GRAND LOUVRE SINGLE MODULE`;
+        } else if (isMillennium) {
             titleBanner = `MILLENNIUM ${isKit ? 'KIT' : 'COMPLETE'} WORK DIRECTION`;
         } else if (isFamilyBasic) {
             titleBanner = `FAMILY BASIC ${isKit ? 'KIT' : 'COMPLETE'} WORK DIRECTION`;
@@ -1030,6 +1835,58 @@
         //   * Arm LED selected:                                         FA-PCH-A3-{LEN2}{COL2} (FAMILY ARM WITH LED)
         // - Managed in PAIRs: 2 arms = 1 pair, 3~4 arms = 2 pairs, 5~6 arms = 3 pairs -> Math.ceil(totalArms / 2)
         const isFamilyArmModel = isFamilyComplete || isFamilyBasic || isFamilyFlex || isKompakt || isMillennium;
+        const isFaaHardwareModel = prodCode.toUpperCase() === 'FAA' || isFamilyArmModel || isTitanSeries;
+
+        // Hardware / Bracket Part Code Resolution:
+        // - 5-colour stocked parts (MF, WHITE, BLACK, CHARCOAL, WOODLAND GREY):
+        //     Front Pole Bar Bracket: FA-BKO-A13-KI{COL}
+        //     Roller Tube Bracket:    FA-BKO-A14-EA{COL}
+        //     Tray Bracket:           FA-BKO-A16-EA{COL}
+        //     Hood Bracket:           FA-BKO-A17-EA{COL}
+        //     End Plate for Hood:     FA-PKO-A24-EA{COL} (Millennium: FA-PKO-A25-EAMF)
+        //     Wall Bracket:           FA-BKO-A35-EA{COL} (Millennium: FA-BCH-A36-KIMF)
+        // - MF-only stocked parts (always MF -> requires powder coating when qty > 0):
+        //     Top Mount Bracket:                  FA-BKO-A37-EAMF
+        //     22 Degree Rafter Bracket:           FA-BKO-A38-EAMF
+        //     10 Degree Rafter Bracket:           FA-BKO-A39-EAMF
+        //     Under Eave Mounting Rafter Bracket: FA-BKO-A40-EAMF
+        //     Roof Tile Mounting Rafter Bracket:  FA-BKO-A41-EAMF
+        const isCustomOthersHwColor = /^others\b/i.test(pcColor);
+        let hwCol2 = 'MF';
+        let hwFiveColorNeedsPc = true;
+        if (!isCustomOthersHwColor) {
+            if (/\bwhite\b|흰색|백색/i.test(pcColor) && !/off[\s-]*white|surfmist/i.test(pcColor)) {
+                hwCol2 = 'WH';
+                hwFiveColorNeedsPc = false;
+            } else if (/\bblack\b|검은색|검정|블랙/i.test(pcColor)) {
+                hwCol2 = 'BL';
+                hwFiveColorNeedsPc = false;
+            } else if (/\bcharcoal\b|차콜/i.test(pcColor)) {
+                hwCol2 = 'CH';
+                hwFiveColorNeedsPc = false;
+            } else if (/woodland\s*gr[ea]y|우드랜드/i.test(pcColor)) {
+                hwCol2 = 'WO';
+                hwFiveColorNeedsPc = false;
+            }
+        }
+        const hardwarePartCodes = isFaaHardwareModel ? {
+            col2: hwCol2,
+            fiveColorNeedsPc: hwFiveColorNeedsPc,
+            frontPoleBar: `FA-BKO-A13-KI${hwCol2}`,
+            rollerTube: `FA-BKO-A14-EA${hwCol2}`,
+            tray: `FA-BKO-A16-EA${hwCol2}`,
+            hood: `FA-BKO-A17-EA${hwCol2}`,
+            endPlateHood: isMillennium ? 'FA-PKO-A25-EAMF' : `FA-PKO-A24-EA${hwCol2}`,
+            endPlateHoodNeedsPc: isMillennium ? true : hwFiveColorNeedsPc,
+            wallBracket: isMillennium ? 'FA-BCH-A36-KIMF' : `FA-BKO-A35-EA${hwCol2}`,
+            wallBracketNeedsPc: isMillennium ? true : hwFiveColorNeedsPc,
+            topMount: 'FA-BKO-A37-EAMF',
+            rafter22: 'FA-BKO-A38-EAMF',
+            rafter10: 'FA-BKO-A39-EAMF',
+            underEave: 'FA-BKO-A40-EAMF',
+            roofTile: 'FA-BKO-A41-EAMF'
+        } : null;
+
         let foldingArmPart = null;
         if (isTitanSeries || isFamilyArmModel) {
             const isArmLedSelected = !isTitanSeries && ledCol1Val === 'YES';
@@ -1102,6 +1959,50 @@
                 })));
         const revisionCount = Number(job?.revision_count) || rawRevisions.length || 0;
 
+        // LouvreFlex Full Engineering Calculation (Single / Double / Triple Module)
+        const louvreFlex = isLouvreFlex
+            ? computeLouvreFlexSpec({
+                widthMm,
+                projMm,
+                rawModel,
+                frontHeightMm: spec.height_mm || job?.height_mm || ord.height_mm || 2400,
+                excludedPostQty: spec.excluded_post_qty ?? job?.excluded_post_qty ?? ord.excluded_post_qty ?? 0,
+                hasGutterLed: ledCol1Val === 'YES',
+                hasDimmer: ledCol2Val === 'YES',
+                pcApplied,
+                ov
+            })
+            : null;
+        if (isLouvreFlex && louvreFlex) {
+            titleBanner = `LOUVRE FLEX ${louvreFlex.moduleName} MODULE`;
+        }
+        // Grand Louvre Full Engineering Calculation (Single Module)
+        const grandLouvre = isGrandLouvre
+            ? computeGrandLouvreSpec({
+                widthMm,
+                projMm,
+                frontHeightMm: spec.height_mm || job?.height_mm || ord.height_mm || 2400,
+                excludedPostQty: spec.excluded_post_qty ?? job?.excluded_post_qty ?? ord.excluded_post_qty ?? 0,
+                hasGutterLed: ledCol1Val === 'YES',
+                hasDimmer: ledCol2Val === 'YES',
+                pcApplied,
+                ov
+            })
+            : null;
+        if (isGrandLouvre && grandLouvre) {
+            titleBanner = `GRAND LOUVRE SINGLE MODULE`;
+        }
+        const extraSensorText = stripPriceInfo(
+            ov.lfExtraSensor !== undefined
+                ? ov.lfExtraSensor
+                : (sensorsStr ? sensorsStr.split(',').filter(x => /sensor/i.test(x)).join(', ') : '')
+        );
+        const remoteControllerText = stripPriceInfo(
+            ov.lfRemoteController !== undefined
+                ? ov.lfRemoteController
+                : (sensorsStr ? sensorsStr.split(',').filter(x => /remote/i.test(x)).join(', ') : '')
+        );
+
         return {
             jobNo: job?.job_no || '26GSA0001',
             revisionCount,
@@ -1111,9 +2012,17 @@
             dateStr: formatDdMmYyyy(ord.order_date || job?.created_at),
             dueDateStr: formatDdMmYyyy(job?.due_date),
             titleBanner,
-            pcOrderTitle,
+            pcOrderTitle: isLouvreFlex && louvreFlex
+                ? `LOUVRE FLEX ${louvreFlex.moduleName} MODULE`
+                : (isGrandLouvre && grandLouvre ? 'GRAND LOUVRE SINGLE MODULE' : pcOrderTitle),
             rawModel,
             prodCode,
+            isLouvreFlex,
+            louvreFlex,
+            isGrandLouvre,
+            grandLouvre,
+            lfExtraSensor: extraSensorText,
+            lfRemoteController: remoteControllerText,
             isKit,
             isNoSkin,
             widthMm,
@@ -1197,6 +2106,7 @@
             armCount,
             armLengthNum,
             foldingArmPart,
+            hardwarePartCodes,
             millenniumPartsPcCount,
             basicPartsPcCount,
             flexPartsPcCount,
@@ -1755,7 +2665,7 @@
                             <td class="gswd-hdr" style="width:17%;">REMAINING LENGTH</td>
                         </tr>
                         <tr style="height:44px;">
-                            ${renderProfileThumbTd(sq.sku)}
+                            ${renderProfileThumbTd(sq.sku, false, 'SQUARE BAR')}
                             <td style="font-weight:900;">SQUARE BAR</td>
                             <td style="font-weight:900; font-size:13px;">${esc(unitQtyLabel)}</td>
                             <td class="gswd-val-lg">${d.squareBarMm}MM</td>
@@ -1764,7 +2674,7 @@
                             <td style="${offcutStyle(sq)}">${esc(sq.remainLabel)}</td>
                         </tr>
                         <tr style="height:44px;">
-                            ${renderProfileThumbTd(fp.sku)}
+                            ${renderProfileThumbTd(fp.sku, false, 'FRONT')}
                             <td style="font-weight:900;">FRONT PROFILE</td>
                             <td style="font-weight:900; font-size:13px;">${esc(unitQtyLabel)}</td>
                             <td class="gswd-val-lg">${d.frontProfileMm}MM</td>
@@ -1773,7 +2683,7 @@
                             <td style="${offcutStyle(fp)}">${esc(fp.remainLabel)}</td>
                         </tr>
                         <tr style="height:44px;">
-                            ${renderProfileThumbTd(hd ? hd.sku : '', !hasHood)}
+                            ${renderProfileThumbTd(hd ? hd.sku : '', !hasHood, 'HOOD')}
                             <td style="font-weight:${hasHood ? '900' : '800'}; color:${hasHood ? '#000' : '#64748b'};">HOOD PROFILE</td>
                             <td style="font-weight:${hasHood ? '900' : '700'}; color:${hasHood ? '#000' : '#64748b'};">${hasHood ? esc(unitQtyLabel) : '-'}</td>
                             <td class="gswd-val-lg" style="color:${hasHood ? '#000' : '#64748b'};">${hasHood ? `${d.hoodProfileMm}MM` : '-'}</td>
@@ -1785,7 +2695,7 @@
                             <td style="${offcutStyle(hd)}">${hd ? esc(hd.remainLabel) : '-'}</td>
                         </tr>
                         <tr style="height:44px;">
-                            ${renderProfileThumbTd(lb ? lb.sku : '', !lb)}
+                            ${renderProfileThumbTd(lb ? lb.sku : '', !lb, 'LED BAR')}
                             <td style="font-weight:900;">LED BAR</td>
                             <td style="font-weight:${lb ? '900' : '700'}; font-size:${lb ? '13px' : '12px'};">${esc(lbQtyLabel)}</td>
                             <td class="gswd-val-lg">${lb ? `${d.ledBarMm}MM` : '-'}</td>
@@ -1808,7 +2718,7 @@
                             <td style="color:#64748b;">-</td>
                         </tr>
                         <tr style="height:44px;">
-                            ${renderProfileThumbTd(tr.sku)}
+                            ${renderProfileThumbTd(tr.sku, false, 'TRAY')}
                             <td style="font-weight:900;">TRAY PROFILE</td>
                             <td style="font-weight:900; font-size:13px;">${esc(trayQtyLabel)}</td>
                             <td class="gswd-val-lg">${esc(trayLenLabel)}</td>
@@ -1855,7 +2765,7 @@
                             <td class="gswd-hdr" style="width:17%;">REMAINING LENGTH</td>
                         </tr>
                         <tr style="height:44px;">
-                            ${renderProfileThumbTd(sq.sku)}
+                            ${renderProfileThumbTd(sq.sku, false, 'SQUARE BAR')}
                             <td style="font-weight:900;">SQUARE BAR</td>
                             <td style="font-weight:900; font-size:13px;">${esc(unitQtyLabel)}</td>
                             <td class="gswd-val-lg">${d.squareBarMm}MM</td>
@@ -1864,7 +2774,7 @@
                             <td style="${offcutStyle(sq)}">${esc(sq.remainLabel)}</td>
                         </tr>
                         <tr style="height:44px;">
-                            ${renderProfileThumbTd(fp.sku)}
+                            ${renderProfileThumbTd(fp.sku, false, 'FRONT')}
                             <td style="font-weight:900;">FRONT PROFILE</td>
                             <td style="font-weight:900; font-size:13px;">${esc(unitQtyLabel)}</td>
                             <td class="gswd-val-lg">${d.frontProfileMm}MM</td>
@@ -1873,7 +2783,7 @@
                             <td style="${offcutStyle(fp)}">${esc(fp.remainLabel)}</td>
                         </tr>
                         <tr style="height:44px;">
-                            ${renderProfileThumbTd(hd.sku)}
+                            ${renderProfileThumbTd(hd.sku, false, 'HOOD')}
                             <td style="font-weight:900;">HOOD PROFILE</td>
                             <td style="font-weight:900; font-size:13px;">${esc(unitQtyLabel)}</td>
                             <td class="gswd-val-lg">${d.hoodProfileMm}MM</td>
@@ -1882,7 +2792,7 @@
                             <td style="${offcutStyle(hd)}">${esc(hd.remainLabel)}</td>
                         </tr>
                         <tr style="height:44px;">
-                            ${renderProfileThumbTd(lb ? lb.sku : '', !lb)}
+                            ${renderProfileThumbTd(lb ? lb.sku : '', !lb, 'LED BAR')}
                             <td style="font-weight:900;">LED BAR</td>
                             <td style="font-weight:${lb ? '900' : '700'}; font-size:${lb ? '13px' : '12px'};">${esc(lbQtyLabel)}</td>
                             <td class="gswd-val-lg">${lb ? `${d.ledBarMm}MM` : '-'}</td>
@@ -1905,7 +2815,7 @@
                             <td style="color:#64748b;">-</td>
                         </tr>
                         <tr style="height:44px;">
-                            ${renderProfileThumbTd(tr.sku)}
+                            ${renderProfileThumbTd(tr.sku, false, 'TRAY')}
                             <td style="font-weight:900;">TRAY PROFILE</td>
                             <td style="font-weight:900; font-size:13px;">${esc(unitQtyLabel)}</td>
                             <td class="gswd-val-lg">${d.trayProfileMm}MM</td>
@@ -1982,7 +2892,7 @@
                             <td class="gswd-hdr" style="width:17%;">REMAINING LENGTH</td>
                         </tr>
                         <tr style="height:44px;">
-                            ${renderProfileThumbTd(mf.sku)}
+                            ${renderProfileThumbTd(mf.sku, false, 'MILLENNIUM FRONT')}
                             <td style="font-weight:900;">MILLENNIUM FRONT<div style="font-size:10px; font-weight:700; color:#475569;">(FRONT PROFILE)</div></td>
                             <td style="font-weight:900; font-size:13px;">${esc(mfQtyLabel)}</td>
                             <td class="gswd-val-lg">${d.frontProfileMm}MM</td>
@@ -1995,7 +2905,7 @@
                             </td>
                         </tr>
                         <tr style="height:44px;">
-                            ${renderProfileThumbTd(mh.sku)}
+                            ${renderProfileThumbTd(mh.sku, false, 'MILLENNIUM HOOD')}
                             <td style="font-weight:900;">MILLENNIUM HOOD<div style="font-size:10px; font-weight:700; color:#475569;">(HOOD PROFILE)</div></td>
                             <td style="font-weight:900; font-size:13px;">${esc(mhQtyLabel)}</td>
                             <td class="gswd-val-lg">${d.hoodProfileMm}MM</td>
@@ -2008,7 +2918,7 @@
                             </td>
                         </tr>
                         <tr style="height:44px;">
-                            ${renderProfileThumbTd(lb ? lb.sku : '', !lb)}
+                            ${renderProfileThumbTd(lb ? lb.sku : '', !lb, 'LED BAR')}
                             <td style="font-weight:900;">LED BAR</td>
                             <td style="font-weight:${lb ? '900' : '700'}; font-size:${lb ? '13px' : '12px'};">${esc(lbQtyLabel)}</td>
                             <td class="gswd-val-lg">${lb ? `${d.ledBarMm}MM` : '-'}</td>
@@ -2022,7 +2932,7 @@
                             </td>
                         </tr>
                         <tr style="height:44px;">
-                            ${renderProfileThumbTd(mb.sku)}
+                            ${renderProfileThumbTd(mb.sku, false, 'MILLENNIUM BOTTOM')}
                             <td style="font-weight:900;">MILLENNIUM BOTTOM<div style="font-size:10px; font-weight:700; color:#475569;">(BOTTOM PROFILE)</div></td>
                             <td style="font-weight:900; font-size:13px;">${esc(mbQtyLabel)}</td>
                             <td class="gswd-val-lg">${d.bottomProfileMm}MM</td>
@@ -2035,7 +2945,7 @@
                             </td>
                         </tr>
                         <tr style="height:44px;">
-                            ${renderProfileThumbTd(mt.sku)}
+                            ${renderProfileThumbTd(mt.sku, false, 'MILLENNIUM TRAY')}
                             <td style="font-weight:900;">MILLENNIUM TRAY<div style="font-size:10px; font-weight:700; color:#475569;">(TRAY PROFILE)</div></td>
                             <td style="font-weight:900; font-size:13px;">${esc(mtQtyLabel)}</td>
                             <td class="gswd-val-lg">${d.trayProfileMm}MM</td>
@@ -2115,7 +3025,7 @@
                             <td class="gswd-hdr" style="width:17%;">REMAINING LENGTH</td>
                         </tr>
                         <tr style="height:44px;">
-                            ${renderProfileThumbTd(sq.sku)}
+                            ${renderProfileThumbTd(sq.sku, false, 'SQUARE BAR')}
                             <td style="font-weight:900;">SQUARE BAR</td>
                             <td style="font-weight:900; font-size:13px;">${esc(sqQtyLabel)}</td>
                             <td class="gswd-val-lg">${d.squareBarMm}MM</td>
@@ -2128,7 +3038,7 @@
                             </td>
                         </tr>
                         <tr style="height:44px;">
-                            ${renderProfileThumbTd(fp.sku)}
+                            ${renderProfileThumbTd(fp.sku, false, 'KOMPAKT FRONT')}
                             <td style="font-weight:900;">KOMPAKT FRONT<div style="font-size:10px; font-weight:700; color:#475569;">(FRONT PROFILE)</div></td>
                             <td style="font-weight:900; font-size:13px;">${esc(fpQtyLabel)}</td>
                             <td class="gswd-val-lg">${d.frontProfileMm}MM</td>
@@ -2141,7 +3051,7 @@
                             </td>
                         </tr>
                         <tr style="height:44px;">
-                            ${renderProfileThumbTd(hd.sku)}
+                            ${renderProfileThumbTd(hd.sku, false, 'HOOD')}
                             <td style="font-weight:900;">HOOD PROFILE</td>
                             <td style="font-weight:900; font-size:13px;">${esc(hdQtyLabel)}</td>
                             <td class="gswd-val-lg">${d.hoodProfileMm}MM</td>
@@ -2154,7 +3064,7 @@
                             </td>
                         </tr>
                         <tr style="height:44px;">
-                            ${renderProfileThumbTd(lb ? lb.sku : '', !lb)}
+                            ${renderProfileThumbTd(lb ? lb.sku : '', !lb, 'LED BAR')}
                             <td style="font-weight:900;">LED BAR</td>
                             <td style="font-weight:${lb ? '900' : '700'}; font-size:${lb ? '13px' : '12px'};">${esc(lbQtyLabel)}</td>
                             <td class="gswd-val-lg">${lb ? `${d.ledBarMm}MM` : '-'}</td>
@@ -2168,7 +3078,7 @@
                             </td>
                         </tr>
                         <tr style="height:44px;">
-                            ${renderProfileThumbTd(bt.sku)}
+                            ${renderProfileThumbTd(bt.sku, false, 'BOTTOM')}
                             <td style="font-weight:900;">BOTTOM PROFILE</td>
                             <td style="font-weight:900; font-size:13px;">${esc(btQtyLabel)}</td>
                             <td class="gswd-val-lg">${d.bottomProfileMm}MM</td>
@@ -2181,7 +3091,7 @@
                             </td>
                         </tr>
                         <tr style="height:44px;">
-                            ${renderProfileThumbTd(tr.sku)}
+                            ${renderProfileThumbTd(tr.sku, false, 'TRAY')}
                             <td style="font-weight:900;">TRAY PROFILE</td>
                             <td style="font-weight:900; font-size:13px;">${esc(trQtyLabel)}</td>
                             <td class="gswd-val-lg">${d.trayProfileMm}MM</td>
@@ -2253,7 +3163,7 @@
                             <td style="font-size:11px; color:#475569;">Lead Bar Extrusion</td>
                         </tr>
                         <tr style="height:56px;">
-                            ${renderProfileThumbTd('FA-PKO-A2', false, 'HOOD')}
+                            ${renderProfileThumbTd('FA-PMA-A2', false, 'HOOD')}
                             <td style="font-weight:800;">HOOD PROFILE</td>
                             <td class="gswd-val-lg">${d.hoodProfileMm}MM</td>
                             <td>${d.pcApplied === 'YES' ? esc(d.pcColor) : '-'}</td>
@@ -2285,7 +3195,7 @@
                             <td style="font-size:11px; color:#475569;">Cassette Base</td>
                         </tr>
                         <tr style="height:56px;">
-                            ${renderProfileThumbTd('FA-PKO-A3', false, 'TRAY')}
+                            ${renderProfileThumbTd('FA-PMA-A3', false, 'TRAY')}
                             <td style="font-weight:800;">TRAY PROFILE</td>
                             <td class="gswd-val-lg">${d.trayProfileMm}MM</td>
                             <td>${d.pcApplied === 'YES' ? esc(d.pcColor) : '-'}</td>
@@ -2330,35 +3240,36 @@
         const hasLed = d.ledCol1Val !== 'NO' || d.ledCol2Val !== 'NO';
         const armRowCode = d.foldingArmPart ? d.foldingArmPart.sku : '';
         const armRowQty = d.foldingArmPart ? d.foldingArmPart.qtyLabel : `${d.armCount} ARMS`;
+        const hw = d.hardwarePartCodes || {};
+        const fiveColPc = hw.fiveColorNeedsPc !== undefined ? hw.fiveColorNeedsPc : (d.pcApplied === 'YES');
         const renderPartNameCell = (p) => p.code
             ? `${esc(p.name)}<div style="font-family:'Consolas',monospace; font-size:10.5px; color:#1d4ed8; font-weight:900; margin-top:1px;">${esc(p.code)}</div>`
             : esc(p.name);
         if (d.isFamilyComplete) {
             const hasHood = String(d.hoodOption || 'NO').toUpperCase() === 'YES';
             const leftParts = [
-                { name: 'FOLDING ARM', code: armRowCode, qty: armRowQty, pc: true },
+                { name: 'FOLDING ARM', code: armRowCode, qty: armRowQty, pc: fiveColPc },
                 { name: 'ARM BRACKET', qty: `${d.armCount}PCS`, pc: true },
-                { name: 'FRONT PROFILE BRACKET', qty: `${d.armCount}PCS`, pc: true },
+                { name: 'FRONT POLE BAR BRACKET', code: hw.frontPoleBar, qty: `${d.armCount}PCS`, pc: fiveColPc },
                 { name: 'O RING', qty: '2PCS', pc: false },
-                { name: 'ROLLER TUBE BRACKET', qty: '2PCS', pc: true },
+                { name: 'ROLLER TUBE BRACKET', code: hw.rollerTube, qty: '2PCS', pc: fiveColPc },
                 { name: 'NYLON BUSH', qty: '1PCS', pc: false },
                 { name: 'IDLE PLUG 78MM', qty: '1PCS', pc: false },
                 { name: 'DRIVE END PLUG 78MM', qty: '1PCS', pc: false },
-                ...(hasHood ? [{ name: 'HOOD BRACKET', qty: `${d.familyTrayHoodQty}PCS`, pc: true }, { name: 'END PLATE FOR HOOD', qty: '2PCS', pc: true }] : []),
+                ...(hasHood ? [{ name: 'HOOD BRACKET', code: hw.hood, qty: `${d.familyTrayHoodQty}PCS`, pc: fiveColPc }, { name: 'END PLATE FOR HOOD', code: hw.endPlateHood, qty: '2PCS', pc: hw.endPlateHoodNeedsPc }] : []),
                 { name: 'GUIDE', qty: '2PCS', pc: true },
-                { name: 'TRAY BRACKET', qty: `${d.familyTrayHoodQty}PCS`, pc: true }
+                { name: 'TRAY BRACKET', code: hw.tray, qty: `${d.familyTrayHoodQty}PCS`, pc: fiveColPc }
             ];
             const rightParts = [
                 { name: 'GEARBOX', qty: d.isManual ? '1PCS' : '', pc: false },
                 { name: 'END PLATE FOR FRONT PROFILE', qty: '2PCS', pc: false },
                 { name: 'COVER CAP FOR FRONT PROFILE', qty: '2PCS', pc: false },
-                { name: 'WALL BRACKET', qty: `${d.wallBracketQty}PCS`, highlight: true, pc: true },
-                { name: 'UNIVERSAL TOP MOUNT BRACKET', qty: `${bMap.genius_ceiling_bracket || 0}PCS`, pc: (bMap.genius_ceiling_bracket || 0) > 0 },
-                { name: 'TOP MOUNT BRACKET', qty: `${bMap.top_mounting_alu || 0}PCS`, highlight: (bMap.top_mounting_alu || 0) > 0, pc: (bMap.top_mounting_alu || 0) > 0 },
-                { name: '22 DEGREE RAFTER BRACKET', qty: `${bMap.fascia_rafter_22 || 0}PCS`, highlight: (bMap.fascia_rafter_22 || 0) > 0, pc: (bMap.fascia_rafter_22 || 0) > 0 },
-                { name: '10 DEGREE RAFTER BRACKET', qty: `${bMap.fascia_rafter_10 || 0}PCS`, highlight: (bMap.fascia_rafter_10 || 0) > 0, pc: (bMap.fascia_rafter_10 || 0) > 0 },
-                { name: 'UNDER EAVE MOUNTING RAFTER BRACKET', qty: `${bMap.under_eave_rafter || 0}PCS`, highlight: (bMap.under_eave_rafter || 0) > 0, pc: (bMap.under_eave_rafter || 0) > 0 },
-                { name: 'ROOF TILE TOP MOUNTING RAFTER BRACKET', qty: `${bMap.roof_tile_rafter || 0}PCS`, highlight: (bMap.roof_tile_rafter || 0) > 0, pc: (bMap.roof_tile_rafter || 0) > 0 },
+                { name: 'WALL BRACKET', code: hw.wallBracket, qty: `${d.wallBracketQty}PCS`, highlight: true, pc: hw.wallBracketNeedsPc },
+                { name: 'TOP MOUNT BRACKET', code: hw.topMount, qty: `${bMap.top_mounting_alu || 0}PCS`, highlight: (bMap.top_mounting_alu || 0) > 0, pc: (bMap.top_mounting_alu || 0) > 0, forceMfPc: true },
+                { name: '22 DEGREE RAFTER BRACKET', code: hw.rafter22, qty: `${bMap.fascia_rafter_22 || 0}PCS`, highlight: (bMap.fascia_rafter_22 || 0) > 0, pc: (bMap.fascia_rafter_22 || 0) > 0, forceMfPc: true },
+                { name: '10 DEGREE RAFTER BRACKET', code: hw.rafter10, qty: `${bMap.fascia_rafter_10 || 0}PCS`, highlight: (bMap.fascia_rafter_10 || 0) > 0, pc: (bMap.fascia_rafter_10 || 0) > 0, forceMfPc: true },
+                { name: 'UNDER EAVE MOUNTING RAFTER BRACKET', code: hw.underEave, qty: `${bMap.under_eave_rafter || 0}PCS`, highlight: (bMap.under_eave_rafter || 0) > 0, pc: (bMap.under_eave_rafter || 0) > 0, forceMfPc: true },
+                { name: 'ROOF TILE TOP MOUNTING RAFTER BRACKET', code: hw.roofTile, qty: `${bMap.roof_tile_rafter || 0}PCS`, highlight: (bMap.roof_tile_rafter || 0) > 0, pc: (bMap.roof_tile_rafter || 0) > 0, forceMfPc: true },
                 { name: 'LED END COVER', qty: d.isMaxiLed ? '2PCS' : '0PCS', pc: false }
             ];
 
@@ -2378,7 +3289,7 @@
                                     ${renderPartThumbTd(p, d)}
                                     <td style="font-weight:800; font-size:11.5px;">${renderPartNameCell(p)}</td>
                                     <td style="font-weight:800;">${esc(p.qty)}</td>
-                                    <td style="font-weight:800;">${p.pc && d.pcApplied === 'YES' ? 'YES' : ''}</td>
+                                    <td style="font-weight:800;">${p.pc && (p.forceMfPc || d.pcApplied === 'YES') ? 'YES' : ''}</td>
                                 </tr>
                             `).join('')}
                         </table>
@@ -2395,7 +3306,7 @@
                                     ${renderPartThumbTd(p, d)}
                                     <td style="font-weight:800; font-size:11px;">${renderPartNameCell(p)}</td>
                                     <td style="font-weight:800;">${esc(p.qty)}</td>
-                                    <td style="font-weight:800;">${p.pc && d.pcApplied === 'YES' ? 'YES' : ''}</td>
+                                    <td style="font-weight:800;">${p.pc && (p.forceMfPc || d.pcApplied === 'YES') ? 'YES' : ''}</td>
                                 </tr>
                             `).join('')}
                         </table>
@@ -2406,17 +3317,17 @@
 
         if (d.isFamilyFlex) {
             const leftParts = [
-                { name: 'FOLDING ARM', code: armRowCode, qty: armRowQty, pc: true },
+                { name: 'FOLDING ARM', code: armRowCode, qty: armRowQty, pc: fiveColPc },
                 { name: 'ARM BRACKET', qty: `${d.armCount}PCS`, pc: true },
-                { name: 'FRONT PROFILE BRACKET', qty: `${d.armCount}PCS`, pc: true },
+                { name: 'FRONT POLE BAR BRACKET', code: hw.frontPoleBar, qty: `${d.armCount}PCS`, pc: fiveColPc },
                 { name: 'O RING', qty: '2PCS', pc: false },
-                { name: 'ROLLER TUBE BRACKET', qty: '2PCS', pc: true },
+                { name: 'ROLLER TUBE BRACKET', code: hw.rollerTube, qty: '2PCS', pc: fiveColPc },
                 { name: 'NYLON BUSH', qty: '1PCS', pc: false },
-                { name: 'TRAY BRACKET', qty: `${d.flexTrayHoodQty}PCS`, pc: true },
-                { name: 'HOOD BRACKET', qty: `${d.flexTrayHoodQty}PCS`, pc: true },
+                { name: 'TRAY BRACKET', code: hw.tray, qty: `${d.flexTrayHoodQty}PCS`, pc: fiveColPc },
+                { name: 'HOOD BRACKET', code: hw.hood, qty: `${d.flexTrayHoodQty}PCS`, pc: fiveColPc },
                 { name: 'IDLE PLUG 78MM', qty: '1PCS', pc: false },
                 { name: 'DRIVE END PLUG 78MM', qty: d.isManual ? '1PCS' : '', pc: false },
-                { name: 'END PLATE FOR HOOD', qty: '2PCS', pc: true },
+                { name: 'END PLATE FOR HOOD', code: hw.endPlateHood, qty: '2PCS', pc: hw.endPlateHoodNeedsPc },
                 { name: 'CRANK SHAFT', qty: `${d.crankHandleQty}PCS`, pcOverride: `${d.crankHandleLen}M` }
             ];
             const rightParts = [
@@ -2424,13 +3335,12 @@
                 { name: 'GEARBOX', qty: d.isManual ? '1PCS' : '', pc: false },
                 { name: 'END PLATE FOR FRONT PROFILE', qty: '2PCS', pc: false },
                 { name: 'COVER CAP FOR FRONT PROFILE', qty: '2PCS', pc: false },
-                { name: 'WALL BRACKET', qty: `${d.wallBracketQty}PCS`, highlight: true, pc: true },
-                { name: 'UNIVERSAL TOP MOUNT BRACKET', qty: `${bMap.genius_ceiling_bracket || 0}PCS`, pc: (bMap.genius_ceiling_bracket || 0) > 0 },
-                { name: 'TOP MOUNT BRACKET', qty: `${bMap.top_mounting_alu || 0}PCS`, highlight: (bMap.top_mounting_alu || 0) > 0, pc: (bMap.top_mounting_alu || 0) > 0 },
-                { name: '22 DEGREE RAFTER BRACKET', qty: `${bMap.fascia_rafter_22 || 0}PCS`, highlight: (bMap.fascia_rafter_22 || 0) > 0, pc: (bMap.fascia_rafter_22 || 0) > 0 },
-                { name: '10 DEGREE RAFTER BRACKET', qty: `${bMap.fascia_rafter_10 || 0}PCS`, highlight: (bMap.fascia_rafter_10 || 0) > 0, pc: (bMap.fascia_rafter_10 || 0) > 0 },
-                { name: 'UNDER EAVE MOUNTING RAFTER BRACKET', qty: `${bMap.under_eave_rafter || 0}PCS`, highlight: (bMap.under_eave_rafter || 0) > 0, pc: (bMap.under_eave_rafter || 0) > 0 },
-                { name: 'ROOF TILE TOP MOUNTING RAFTER BRACKET', qty: `${bMap.roof_tile_rafter || 0}PCS`, highlight: (bMap.roof_tile_rafter || 0) > 0, pc: (bMap.roof_tile_rafter || 0) > 0 },
+                { name: 'WALL BRACKET', code: hw.wallBracket, qty: `${d.wallBracketQty}PCS`, highlight: true, pc: hw.wallBracketNeedsPc },
+                { name: 'TOP MOUNT BRACKET', code: hw.topMount, qty: `${bMap.top_mounting_alu || 0}PCS`, highlight: (bMap.top_mounting_alu || 0) > 0, pc: (bMap.top_mounting_alu || 0) > 0, forceMfPc: true },
+                { name: '22 DEGREE RAFTER BRACKET', code: hw.rafter22, qty: `${bMap.fascia_rafter_22 || 0}PCS`, highlight: (bMap.fascia_rafter_22 || 0) > 0, pc: (bMap.fascia_rafter_22 || 0) > 0, forceMfPc: true },
+                { name: '10 DEGREE RAFTER BRACKET', code: hw.rafter10, qty: `${bMap.fascia_rafter_10 || 0}PCS`, highlight: (bMap.fascia_rafter_10 || 0) > 0, pc: (bMap.fascia_rafter_10 || 0) > 0, forceMfPc: true },
+                { name: 'UNDER EAVE MOUNTING RAFTER BRACKET', code: hw.underEave, qty: `${bMap.under_eave_rafter || 0}PCS`, highlight: (bMap.under_eave_rafter || 0) > 0, pc: (bMap.under_eave_rafter || 0) > 0, forceMfPc: true },
+                { name: 'ROOF TILE TOP MOUNTING RAFTER BRACKET', code: hw.roofTile, qty: `${bMap.roof_tile_rafter || 0}PCS`, highlight: (bMap.roof_tile_rafter || 0) > 0, pc: (bMap.roof_tile_rafter || 0) > 0, forceMfPc: true },
                 { name: 'LED END COVER', qty: d.isMaxiLed ? '2PCS' : '0PCS', pc: false }
             ];
 
@@ -2450,7 +3360,7 @@
                                     ${renderPartThumbTd(p, d)}
                                     <td style="font-weight:800; font-size:11.5px;">${renderPartNameCell(p)}</td>
                                     <td style="font-weight:800;">${esc(p.qty)}</td>
-                                    <td style="font-weight:800;">${p.pcOverride ? esc(p.pcOverride) : (p.pc && d.pcApplied === 'YES' ? 'YES' : '')}</td>
+                                    <td style="font-weight:800;">${p.pcOverride ? esc(p.pcOverride) : (p.pc && (p.forceMfPc || d.pcApplied === 'YES') ? 'YES' : '')}</td>
                                 </tr>
                             `).join('')}
                         </table>
@@ -2467,7 +3377,7 @@
                                     ${renderPartThumbTd(p, d)}
                                     <td style="font-weight:800; font-size:11px;">${renderPartNameCell(p)}</td>
                                     <td style="font-weight:800;">${esc(p.qty)}</td>
-                                    <td style="font-weight:800;">${p.pc && d.pcApplied === 'YES' ? 'YES' : ''}</td>
+                                    <td style="font-weight:800;">${p.pc && (p.forceMfPc || d.pcApplied === 'YES') ? 'YES' : ''}</td>
                                 </tr>
                             `).join('')}
                         </table>
@@ -2480,19 +3390,20 @@
             const pcTag = d.pcApplied === 'YES'
                 ? (/part\s*only/i.test(d.pcType) ? 'P/C PART ONLY' : esc(d.pcColor || 'YES'))
                 : '';
+            const mfPcTag = pcTag || esc(d.pcColor || 'YES');
             const isFullPc = d.pcApplied === 'YES' && !/part\s*only/i.test(d.pcType);
             const leftParts = [
-                { name: 'FOLDING ARM', code: armRowCode, qty: armRowQty, pc: isFullPc },
+                { name: 'FOLDING ARM', code: armRowCode, qty: armRowQty, pc: isFullPc && fiveColPc },
                 { name: 'ARM BRACKET', qty: `${d.armCount}PCS`, pc: true },
-                { name: 'FRONT PROFILE BRACKET', qty: `${d.armCount}PCS`, pc: true },
+                { name: 'FRONT POLE BAR BRACKET', code: hw.frontPoleBar, qty: `${d.armCount}PCS`, pc: fiveColPc },
                 { name: 'O RING', qty: '2PCS', pc: false },
-                { name: 'ROLLER TUBE BRACKET', qty: '2PCS', pc: true },
+                { name: 'ROLLER TUBE BRACKET', code: hw.rollerTube, qty: '2PCS', pc: fiveColPc },
                 { name: 'NYLON BUSH', qty: '1PCS', pc: false },
-                { name: 'TRAY BRACKET', qty: `${d.basicTrayHoodQty}PCS`, pc: true },
-                { name: 'HOOD BRACKET', qty: `${d.basicTrayHoodQty}PCS`, pc: true },
+                { name: 'TRAY BRACKET', code: hw.tray, qty: `${d.basicTrayHoodQty}PCS`, pc: fiveColPc },
+                { name: 'HOOD BRACKET', code: hw.hood, qty: `${d.basicTrayHoodQty}PCS`, pc: fiveColPc },
                 { name: 'IDLE PLUG 78MM', qty: '1PCS', pc: false },
                 { name: 'DRIVE END PLUG 78MM', qty: '1PCS', pc: false },
-                { name: 'END PLATE FOR HOOD', qty: '2PCS', pc: true },
+                { name: 'END PLATE FOR HOOD', code: hw.endPlateHood, qty: '2PCS', pc: hw.endPlateHoodNeedsPc },
                 { name: 'COVER CAP FOR ARM BRACKET', qty: `${d.armCount}PCS`, pc: false }
             ];
             const rightParts = [
@@ -2500,13 +3411,12 @@
                 { name: 'GEARBOX', qty: d.isManual ? '1PCS' : '', pc: false },
                 { name: 'END PLATE FOR FRONT PROFILE', qty: '2PCS', pc: false },
                 { name: 'COVER CAP FOR FRONT PROFILE', qty: '2PCS', pc: false },
-                { name: 'WALL BRACKET', qty: `${d.wallBracketQty}PCS`, highlight: true, pc: true },
-                { name: 'UNIVERSAL TOP MOUNT BRACKET', qty: `${bMap.genius_ceiling_bracket || 0}PCS`, pc: (bMap.genius_ceiling_bracket || 0) > 0 },
-                { name: 'TOP MOUNT BRACKET', qty: `${bMap.top_mounting_alu || 0}PCS`, highlight: (bMap.top_mounting_alu || 0) > 0, pc: (bMap.top_mounting_alu || 0) > 0 },
-                { name: '22 DEGREE RAFTER BRACKET', qty: `${bMap.fascia_rafter_22 || 0}PCS`, pc: (bMap.fascia_rafter_22 || 0) > 0 },
-                { name: '10 DEGREE RAFTER BRACKET', qty: `${bMap.fascia_rafter_10 || 0}PCS`, pc: (bMap.fascia_rafter_10 || 0) > 0 },
-                { name: 'UNDER EAVE MOUNTING RAFTER BRACKET', qty: `${bMap.under_eave_rafter || 0}PCS`, pc: (bMap.under_eave_rafter || 0) > 0 },
-                { name: 'ROOF MOUNTING RAFTER BRACKET', qty: `${bMap.roof_tile_rafter || 0}PCS`, pc: (bMap.roof_tile_rafter || 0) > 0 },
+                { name: 'WALL BRACKET', code: hw.wallBracket, qty: `${d.wallBracketQty}PCS`, highlight: true, pc: hw.wallBracketNeedsPc },
+                { name: 'TOP MOUNT BRACKET', code: hw.topMount, qty: `${bMap.top_mounting_alu || 0}PCS`, highlight: (bMap.top_mounting_alu || 0) > 0, pc: (bMap.top_mounting_alu || 0) > 0, forceMfPc: true },
+                { name: '22 DEGREE RAFTER BRACKET', code: hw.rafter22, qty: `${bMap.fascia_rafter_22 || 0}PCS`, pc: (bMap.fascia_rafter_22 || 0) > 0, forceMfPc: true },
+                { name: '10 DEGREE RAFTER BRACKET', code: hw.rafter10, qty: `${bMap.fascia_rafter_10 || 0}PCS`, pc: (bMap.fascia_rafter_10 || 0) > 0, forceMfPc: true },
+                { name: 'UNDER EAVE MOUNTING RAFTER BRACKET', code: hw.underEave, qty: `${bMap.under_eave_rafter || 0}PCS`, pc: (bMap.under_eave_rafter || 0) > 0, forceMfPc: true },
+                { name: 'ROOF MOUNTING RAFTER BRACKET', code: hw.roofTile, qty: `${bMap.roof_tile_rafter || 0}PCS`, pc: (bMap.roof_tile_rafter || 0) > 0, forceMfPc: true },
                 { name: 'GUIDE', qty: '2PCS', pc: true },
                 { name: 'LED END COVER', qty: d.isMaxiLed ? '2PCS' : '0PCS', pc: false }
             ];
@@ -2527,7 +3437,7 @@
                                     ${renderPartThumbTd(p, d)}
                                     <td style="font-weight:800; font-size:11.5px;">${renderPartNameCell(p)}</td>
                                     <td style="font-weight:800;">${esc(p.qty)}</td>
-                                    <td style="font-weight:800; font-size:11px;">${p.pc && pcTag ? pcTag : ''}</td>
+                                    <td style="font-weight:800; font-size:11px;">${p.pc ? (p.forceMfPc ? mfPcTag : pcTag) : ''}</td>
                                 </tr>
                             `).join('')}
                         </table>
@@ -2544,7 +3454,7 @@
                                     ${renderPartThumbTd(p, d)}
                                     <td style="font-weight:800; font-size:11px;">${renderPartNameCell(p)}</td>
                                     <td style="font-weight:800;">${esc(p.qty)}</td>
-                                    <td style="font-weight:800; font-size:11px;">${p.pc && pcTag ? pcTag : ''}</td>
+                                    <td style="font-weight:800; font-size:11px;">${p.pc ? (p.forceMfPc ? mfPcTag : pcTag) : ''}</td>
                                 </tr>
                             `).join('')}
                         </table>
@@ -2555,28 +3465,28 @@
 
         if (d.isMillennium) {
             const leftParts = [
-                { name: 'FOLDING ARM', code: armRowCode, qty: armRowQty, pc: true },
+                { name: 'FOLDING ARM', code: armRowCode, qty: armRowQty, pc: fiveColPc },
                 { name: 'ARM BRACKET SMALL', qty: `${d.armCount}PCS`, pc: true },
-                { name: 'FRONT PROFILE BRACKET', qty: `${d.armCount}PCS`, pc: true },
+                { name: 'FRONT POLE BAR BRACKET', code: hw.frontPoleBar, qty: `${d.armCount}PCS`, pc: fiveColPc },
                 { name: 'O RING', qty: '2PCS', pc: false },
-                { name: 'ROLLER TUBE BRACKET', qty: '2PCS', pc: true },
+                { name: 'ROLLER TUBE BRACKET', code: hw.rollerTube, qty: '2PCS', pc: fiveColPc },
                 { name: 'NYLON BUSH', qty: '1PCS', pc: false },
-                { name: 'TRAY BRACKET', qty: '1PCS', pc: true },
+                { name: 'TRAY BRACKET', code: hw.tray, qty: '1PCS', pc: fiveColPc },
                 { name: 'IDLE PLUG 78MM', qty: '1PCS', pc: false },
                 { name: 'DRIVE END PLUG 78MM', qty: d.opType === 'Motorised' ? '1PCS' : '', pc: false },
-                { name: 'END PLATE FOR HOOD', qty: '2PCS', pc: true }
+                { name: 'END PLATE FOR HOOD', code: hw.endPlateHood, qty: '2PCS', pc: hw.endPlateHoodNeedsPc, forceMfPc: true }
             ];
             const rightParts = [
                 { name: 'COVER CAP FOR END PLATE', qty: '2PCS', pc: false },
                 { name: 'GEARBOX', qty: d.opType === 'Manual' ? '1PCS' : '', pc: false },
                 { name: 'END PLATE FOR FRONT PROFILE', qty: '2PCS', pc: true },
                 { name: 'COVER CAP FOR FRONT PROFILE', qty: '2PCS', pc: false },
-                { name: 'WALL BRACKET', qty: `${d.wallBracketQty}PCS`, highlight: true, pc: true },
-                { name: 'TOP MOUNT BRACKET', qty: `${bMap.top_mounting_alu || 0}PCS`, highlight: (bMap.top_mounting_alu || 0) > 0, pc: (bMap.top_mounting_alu || 0) > 0 },
-                { name: '22 DEGREE RAFTER BRACKET', qty: `${bMap.fascia_rafter_22 || 0}PCS`, pc: (bMap.fascia_rafter_22 || 0) > 0 },
-                { name: '10 DEGREE RAFTER BRACKET', qty: `${bMap.fascia_rafter_10 || 0}PCS`, pc: (bMap.fascia_rafter_10 || 0) > 0 },
-                { name: 'UNDER EAVE MOUNTING RAFTER BRACKET', qty: `${bMap.under_eave_rafter || 0}PCS`, pc: (bMap.under_eave_rafter || 0) > 0 },
-                { name: 'ROOF TILE TOP MOUNTING RAFTER BRACKET', qty: `${bMap.roof_tile_rafter || 0}PCS`, pc: (bMap.roof_tile_rafter || 0) > 0 },
+                { name: 'WALL BRACKET', code: hw.wallBracket, qty: `${d.wallBracketQty}PCS`, highlight: true, pc: hw.wallBracketNeedsPc, forceMfPc: true },
+                { name: 'TOP MOUNT BRACKET', code: hw.topMount, qty: `${bMap.top_mounting_alu || 0}PCS`, highlight: (bMap.top_mounting_alu || 0) > 0, pc: (bMap.top_mounting_alu || 0) > 0, forceMfPc: true },
+                { name: '22 DEGREE RAFTER BRACKET', code: hw.rafter22, qty: `${bMap.fascia_rafter_22 || 0}PCS`, pc: (bMap.fascia_rafter_22 || 0) > 0, forceMfPc: true },
+                { name: '10 DEGREE RAFTER BRACKET', code: hw.rafter10, qty: `${bMap.fascia_rafter_10 || 0}PCS`, pc: (bMap.fascia_rafter_10 || 0) > 0, forceMfPc: true },
+                { name: 'UNDER EAVE MOUNTING RAFTER BRACKET', code: hw.underEave, qty: `${bMap.under_eave_rafter || 0}PCS`, pc: (bMap.under_eave_rafter || 0) > 0, forceMfPc: true },
+                { name: 'ROOF TILE TOP MOUNTING RAFTER BRACKET', code: hw.roofTile, qty: `${bMap.roof_tile_rafter || 0}PCS`, pc: (bMap.roof_tile_rafter || 0) > 0, forceMfPc: true },
                 { name: 'LED END COVER', qty: d.isMaxiLed ? '2PCS' : '0PCS', pc: false }
             ];
 
@@ -2596,7 +3506,7 @@
                                     ${renderPartThumbTd(p, d)}
                                     <td style="font-weight:800; font-size:11.5px;">${renderPartNameCell(p)}</td>
                                     <td style="font-weight:800;">${esc(p.qty)}</td>
-                                    <td style="font-weight:800;">${p.pc && d.pcApplied === 'YES' ? 'YES' : ''}</td>
+                                    <td style="font-weight:800;">${p.pc && (p.forceMfPc || d.pcApplied === 'YES') ? 'YES' : ''}</td>
                                 </tr>
                             `).join('')}
                         </table>
@@ -2613,7 +3523,7 @@
                                     ${renderPartThumbTd(p, d)}
                                     <td style="font-weight:800; font-size:11px;">${renderPartNameCell(p)}</td>
                                     <td style="font-weight:800;">${esc(p.qty)}</td>
-                                    <td style="font-weight:800;">${p.pc && d.pcApplied === 'YES' ? 'YES' : ''}</td>
+                                    <td style="font-weight:800;">${p.pc && (p.forceMfPc || d.pcApplied === 'YES') ? 'YES' : ''}</td>
                                 </tr>
                             `).join('')}
                         </table>
@@ -2623,33 +3533,32 @@
         }
 
         const leftParts = [
-            { name: 'FOLDING ARM', code: armRowCode, qty: armRowQty },
-            { name: 'ARM BRACKET', qty: `${d.armCount}PCS` },
-            { name: 'FRONT PROFILE BRACKET', qty: `${d.armCount}PCS` },
-            { name: 'O RING', qty: '2PCS' },
-            { name: 'ROLLER TUBE BRACKET', qty: '2PCS' },
-            { name: 'NYLON BUSH', qty: '1PCS' },
-            { name: 'TRAY BRACKET', qty: `${d.stdBracketQty}PCS` },
-            { name: 'HOOD BRACKET', qty: `${d.stdBracketQty}PCS` },
-            { name: 'BOTTOM BRACKET', qty: `${d.stdBracketQty}PCS` },
-            { name: 'IDLE PLUG 78MM', qty: '1PCS' },
-            { name: 'DRIVE END PLUG 78MM', qty: d.opType === 'Motorised' ? '1PCS' : '' },
-            { name: 'END PLATE FOR HOOD', qty: '2PCS' }
+            { name: 'FOLDING ARM', code: armRowCode, qty: armRowQty, pc: fiveColPc },
+            { name: 'ARM BRACKET', qty: `${d.armCount}PCS`, pc: true },
+            { name: 'FRONT POLE BAR BRACKET', code: hw.frontPoleBar, qty: `${d.armCount}PCS`, pc: fiveColPc },
+            { name: 'O RING', qty: '2PCS', pc: false },
+            { name: 'ROLLER TUBE BRACKET', code: hw.rollerTube, qty: '2PCS', pc: fiveColPc },
+            { name: 'NYLON BUSH', qty: '1PCS', pc: false },
+            { name: 'TRAY BRACKET', code: hw.tray, qty: `${d.stdBracketQty}PCS`, pc: fiveColPc },
+            { name: 'HOOD BRACKET', code: hw.hood, qty: `${d.stdBracketQty}PCS`, pc: fiveColPc },
+            { name: 'BOTTOM BRACKET', qty: `${d.stdBracketQty}PCS`, pc: fiveColPc },
+            { name: 'IDLE PLUG 78MM', qty: '1PCS', pc: false },
+            { name: 'DRIVE END PLUG 78MM', qty: d.opType === 'Motorised' ? '1PCS' : '', pc: false },
+            { name: 'END PLATE FOR HOOD', code: hw.endPlateHood, qty: '2PCS', pc: hw.endPlateHoodNeedsPc }
         ];
         const rightParts = [
-            { name: 'COVER CAP FOR END PLATE', qty: '2PCS' },
-            { name: 'GEARBOX', qty: d.opType === 'Manual' ? '1PCS' : '' },
-            { name: 'END PLATE FOR FRONT PROFILE', qty: '2PCS' },
-            { name: 'COVER CAP FOR FRONT PROFILE', qty: '2PCS' },
-            { name: 'WALL BRACKET', qty: `${d.wallBracketQty}PCS`, highlight: true },
-            { name: 'UNIVERSAL TOP MOUNT BRACKET', qty: `${bMap.genius_ceiling_bracket || 0}PCS` },
-            { name: 'TOP MOUNT BRACKET', qty: `${bMap.top_mounting_alu || 0}PCS` },
-            { name: '22 DEGREE RAFTER BRACKET', qty: `${bMap.fascia_rafter_22 || 0}PCS` },
-            { name: '10 DEGREE RAFTER BRACKET', qty: `${bMap.fascia_rafter_10 || 0}PCS` },
-            { name: 'UNDER EAVE MOUNTING RAFTER BRACKET', qty: `${bMap.under_eave_rafter || 0}PCS` },
-            { name: 'ROOF TILE TOP MOUNTING RAFTER BRACKET', qty: `${bMap.roof_tile_rafter || 0}PCS` },
-            { name: 'ARM PLASTIC CAP', qty: `${d.armCount}PCS` },
-            { name: 'LED END COVER', qty: hasLed ? '2PCS' : '0PCS' }
+            { name: 'COVER CAP FOR END PLATE', qty: '2PCS', pc: false },
+            { name: 'GEARBOX', qty: d.opType === 'Manual' ? '1PCS' : '', pc: false },
+            { name: 'END PLATE FOR FRONT PROFILE', qty: '2PCS', pc: false },
+            { name: 'COVER CAP FOR FRONT PROFILE', qty: '2PCS', pc: false },
+            { name: 'WALL BRACKET', code: hw.wallBracket, qty: `${d.wallBracketQty}PCS`, highlight: true, pc: hw.wallBracketNeedsPc },
+            { name: 'TOP MOUNT BRACKET', code: hw.topMount, qty: `${bMap.top_mounting_alu || 0}PCS`, highlight: (bMap.top_mounting_alu || 0) > 0, pc: (bMap.top_mounting_alu || 0) > 0, forceMfPc: true },
+            { name: '22 DEGREE RAFTER BRACKET', code: hw.rafter22, qty: `${bMap.fascia_rafter_22 || 0}PCS`, highlight: (bMap.fascia_rafter_22 || 0) > 0, pc: (bMap.fascia_rafter_22 || 0) > 0, forceMfPc: true },
+            { name: '10 DEGREE RAFTER BRACKET', code: hw.rafter10, qty: `${bMap.fascia_rafter_10 || 0}PCS`, highlight: (bMap.fascia_rafter_10 || 0) > 0, pc: (bMap.fascia_rafter_10 || 0) > 0, forceMfPc: true },
+            { name: 'UNDER EAVE MOUNTING RAFTER BRACKET', code: hw.underEave, qty: `${bMap.under_eave_rafter || 0}PCS`, highlight: (bMap.under_eave_rafter || 0) > 0, pc: (bMap.under_eave_rafter || 0) > 0, forceMfPc: true },
+            { name: 'ROOF TILE TOP MOUNTING RAFTER BRACKET', code: hw.roofTile, qty: `${bMap.roof_tile_rafter || 0}PCS`, highlight: (bMap.roof_tile_rafter || 0) > 0, pc: (bMap.roof_tile_rafter || 0) > 0, forceMfPc: true },
+            { name: 'ARM PLASTIC CAP', qty: `${d.armCount}PCS`, pc: false },
+            { name: 'LED END COVER', qty: hasLed ? '2PCS' : '0PCS', pc: false }
         ];
 
         return `
@@ -2668,7 +3577,7 @@
                                 ${renderPartThumbTd(p, d)}
                                 <td style="font-weight:800; font-size:11.5px;">${renderPartNameCell(p)}</td>
                                 <td style="font-weight:800;">${esc(p.qty)}</td>
-                                <td>${d.pcApplied === 'YES' ? esc(d.pcColor) : ''}</td>
+                                <td>${p.pc && (p.forceMfPc || d.pcApplied === 'YES') ? esc(d.pcColor) : ''}</td>
                             </tr>
                         `).join('')}
                     </table>
@@ -2685,7 +3594,7 @@
                                 ${renderPartThumbTd(p, d)}
                                 <td style="font-weight:800; font-size:11px;">${renderPartNameCell(p)}</td>
                                 <td style="font-weight:800;">${esc(p.qty)}</td>
-                                <td>${p.highlight && d.pcApplied === 'YES' ? esc(d.pcColor) : ''}</td>
+                                <td>${p.pc && (p.forceMfPc || d.pcApplied === 'YES') ? esc(d.pcColor) : ''}</td>
                             </tr>
                         `).join('')}
                     </table>
@@ -2869,6 +3778,697 @@
         `;
     }
 
+    // =========================================================================
+    // LOUVRE FLEX DEDICATED 4-PAGE WORK DIRECTION PACK
+    // (Single / Double / Triple Module — PRODUCTION_SHEET_SMART_LOUVRE VER.03042025)
+    // =========================================================================
+    function renderLouvreFlexPlanSvg(d) {
+        const lf = d.louvreFlex;
+        if (!lf) return '';
+        const W = 560;
+        const H = 250;
+        const padL = 74;
+        const padR = 34;
+        const padT = 46;
+        const padB = 34;
+        const boxW = W - padL - padR;
+        const boxH = H - padT - padB;
+
+        const modCount = lf.moduleCount;
+        const totalBayW = Math.max(1, (lf.w1 || 0) + (modCount >= 2 ? (lf.w2 || 0) : 0) + (modCount >= 3 ? (lf.w3 || 0) : 0));
+        const bays = modCount === 1
+            ? [{ label: 'W1', val: lf.w1 }]
+            : (modCount === 2
+                ? [{ label: 'W1 (L)', val: lf.w1 }, { label: 'W2 (R)', val: lf.w2 }]
+                : [{ label: 'W1 (L)', val: lf.w1 }, { label: 'W2 (C)', val: lf.w2 }, { label: 'W3 (R)', val: lf.w3 }]);
+
+        const foldedRatio = lf.projMm > 0 && typeof lf.foldedDimension === 'number'
+            ? Math.min(0.46, Math.max(0.16, lf.foldedDimension / lf.projMm))
+            : 0.28;
+        const foldedH = Math.round(boxH * foldedRatio);
+
+        // Compute rafter x-coordinates across boxW
+        const rafterXs = [padL];
+        let accW = 0;
+        bays.forEach((b, idx) => {
+            accW += Number(b.val) || (totalBayW / modCount);
+            const x = idx === bays.length - 1 ? (padL + boxW) : Math.round(padL + (accW / totalBayW) * boxW);
+            rafterXs.push(x);
+        });
+
+        const motorOnLeft = String(d.opSide || '').toUpperCase().startsWith('L');
+        const motorCx = motorOnLeft ? (padL + 22) : (padL + boxW - 22);
+        const motorCy = padT + Math.max(18, Math.round(foldedH / 2));
+
+        // Blade lines in each bay
+        let bladeLinesSvg = '';
+        for (let bi = 0; bi < bays.length; bi++) {
+            const bx1 = rafterXs[bi] + 6;
+            const bx2 = rafterXs[bi + 1] - 6;
+            const steps = Math.min(10, Math.max(4, Number(lf.bladeCount) ? Math.round(Number(lf.bladeCount) / 2.2) : 6));
+            for (let s = 1; s < steps; s++) {
+                const ly = padT + foldedH + Math.round(((boxH - foldedH) * s) / steps);
+                bladeLinesSvg += `<line x1="${bx1}" y1="${ly}" x2="${bx2}" y2="${ly}" stroke="#94a3b8" stroke-width="0.9" stroke-dasharray="3,2"/>`;
+            }
+            const midX = Math.round((bx1 + bx2) / 2);
+            const bayCenterY = padT + foldedH + Math.round((boxH - foldedH) / 2);
+            bladeLinesSvg += `
+                <rect x="${midX - 44}" y="${bayCenterY - 12}" width="88" height="24" rx="3" fill="#ffffff" fill-opacity="0.92" stroke="#1e293b" stroke-width="0.8"/>
+                <text x="${midX}" y="${bayCenterY - 1}" text-anchor="middle" font-size="9.5" font-weight="800" fill="#0f172a">${esc(bays[bi].label)}</text>
+                <text x="${midX}" y="${bayCenterY + 9}" text-anchor="middle" font-size="9.5" font-weight="900" fill="#1d4ed8">${esc(fmtLfMm(bays[bi].val))}mm</text>
+            `;
+        }
+
+        // Conveyor rafters + corner/intermediate posts
+        let raftersSvg = '';
+        rafterXs.forEach((rx, idx) => {
+            const isOuter = idx === 0 || idx === rafterXs.length - 1;
+            raftersSvg += `<rect x="${rx - (isOuter ? 4 : 3)}" y="${padT}" width="${isOuter ? 8 : 6}" height="${boxH}" fill="${isOuter ? '#334155' : '#475569'}" stroke="#000" stroke-width="0.9"/>`;
+            // Back post & Front post squares
+            raftersSvg += `<rect x="${rx - 6}" y="${padT - 6}" width="12" height="12" fill="#0f172a" stroke="#fff" stroke-width="1"/>`;
+            raftersSvg += `<rect x="${rx - 6}" y="${padT + boxH - 6}" width="12" height="12" fill="#0f172a" stroke="#fff" stroke-width="1"/>`;
+        });
+
+        const ledBorderSvg = lf.hasGutterLed
+            ? `<rect x="${padL + 4}" y="${padT + 4}" width="${boxW - 8}" height="${boxH - 8}" fill="none" stroke="#f59e0b" stroke-width="2.4" stroke-dasharray="6,3"/>`
+            : '';
+
+        const motorBadgeSvg = lf.isDoubleMotor
+            ? `
+                <rect x="${padL + 8}" y="${motorCy - 10}" width="54" height="20" rx="3" fill="#fef08a" stroke="#000" stroke-width="1"/>
+                <text x="${padL + 35}" y="${motorCy + 3}" text-anchor="middle" font-size="9" font-weight="900" fill="#000">M1 (120)</text>
+                <rect x="${padL + boxW - 62}" y="${motorCy - 10}" width="54" height="20" rx="3" fill="#fef08a" stroke="#000" stroke-width="1"/>
+                <text x="${padL + boxW - 35}" y="${motorCy + 3}" text-anchor="middle" font-size="9" font-weight="900" fill="#000">M2 (120)</text>
+            `
+            : `
+                <rect x="${motorCx - 26}" y="${motorCy - 10}" width="52" height="20" rx="3" fill="#fef08a" stroke="#000" stroke-width="1"/>
+                <text x="${motorCx}" y="${motorCy + 3}" text-anchor="middle" font-size="9" font-weight="900" fill="#000">M:${esc(String(lf.motorSize).slice(0, 6))}</text>
+            `;
+
+        return `
+            <svg viewBox="0 0 ${W} ${H}" style="width:100%; height:auto; max-height:230px; display:block; background:#fff;">
+                <!-- Outer Width Dimension Line -->
+                <line x1="${padL}" y1="16" x2="${padL + boxW}" y2="16" stroke="#000" stroke-width="1.2"/>
+                <line x1="${padL}" y1="10" x2="${padL}" y2="24" stroke="#000" stroke-width="1.2"/>
+                <line x1="${padL + boxW}" y1="10" x2="${padL + boxW}" y2="24" stroke="#000" stroke-width="1.2"/>
+                <rect x="${padL + boxW / 2 - 72}" y="6" width="144" height="18" fill="#fff"/>
+                <text x="${padL + boxW / 2}" y="19" text-anchor="middle" font-size="11.5" font-weight="900" fill="#000">TOTAL WIDTH: ${lf.widthMm} MM</text>
+
+                <!-- Module Width (W - 161) Sub-Dimension -->
+                <line x1="${padL + 6}" y1="33" x2="${padL + boxW - 6}" y2="33" stroke="#1d4ed8" stroke-width="1" stroke-dasharray="4,2"/>
+                <rect x="${padL + boxW / 2 - 84}" y="25" width="168" height="14" fill="#fff"/>
+                <text x="${padL + boxW / 2}" y="35" text-anchor="middle" font-size="9.5" font-weight="800" fill="#1d4ed8">MODULE WIDTH (W-161): ${esc(fmtLfMm(lf.moduleTotalWidth))} MM</text>
+
+                <!-- Outer Projection Dimension Line (Left) -->
+                <line x1="22" y1="${padT}" x2="22" y2="${padT + boxH}" stroke="#000" stroke-width="1.2"/>
+                <line x1="16" y1="${padT}" x2="30" y2="${padT}" stroke="#000" stroke-width="1.2"/>
+                <line x1="16" y1="${padT + boxH}" x2="30" y2="${padT + boxH}" stroke="#000" stroke-width="1.2"/>
+                <text x="14" y="${padT + boxH / 2}" text-anchor="middle" font-size="11" font-weight="900" fill="#000" transform="rotate(-90 14 ${padT + boxH / 2})">PROJECTION: ${lf.projMm} MM</text>
+
+                <!-- Main Frame Outer Gutter Box -->
+                <rect x="${padL}" y="${padT}" width="${boxW}" height="${boxH}" fill="#f8fafc" stroke="#000" stroke-width="2"/>
+
+                <!-- Folded / Stacked Blade Zone (Back) -->
+                <rect x="${padL + 4}" y="${padT + 2}" width="${boxW - 8}" height="${foldedH}" fill="#e2e8f0" stroke="#475569" stroke-width="0.9"/>
+                <text x="${padL + boxW / 2}" y="${padT + Math.round(foldedH / 2) + 3}" text-anchor="middle" font-size="10" font-weight="800" fill="#334155">
+                    RETRACTED / FOLDED STACK: ${esc(String(lf.foldedDimension))} MM (${esc(String(lf.bladeCount))} BLADES${modCount > 1 ? ' × ' + modCount : ''})
+                </text>
+
+                <!-- Blade lines & bay width labels -->
+                ${bladeLinesSvg}
+
+                <!-- Gutter LED highlight (if active) -->
+                ${ledBorderSvg}
+
+                <!-- Conveyor Rafters & Posts -->
+                ${raftersSvg}
+
+                <!-- Motor position badge -->
+                ${motorBadgeSvg}
+
+                <!-- Back / Front Stopper callout labels -->
+                <text x="${padL + 10}" y="${padT + boxH + 14}" font-size="9.5" font-weight="800" fill="#0f172a">
+                    FRONT (STOPPER: ${esc(String(lf.frontStopper))}mm) · CONVEYOR RAFTER: ${esc(fmtLfMm(lf.conveyorRafterLen))}mm × ${lf.rafterCount}
+                </text>
+                <text x="${padL + boxW - 6}" y="${padT + boxH + 14}" text-anchor="end" font-size="9.5" font-weight="800" fill="#b45309">
+                    BACK STOPPER: ${esc(String(lf.backStopper))}mm
+                </text>
+                <text x="${padL + 10}" y="${padT + boxH + 27}" font-size="9" font-weight="700" fill="#475569">
+                    POSTS: ${lf.frontPostQty}EA × ${esc(fmtLfMm(lf.frontPostLen))}mm (${esc(lf.postBaseType)})${lf.hasGutterLed ? ' · GUTTER LED ACTIVE (AMBER)' : ''}
+                </text>
+            </svg>
+        `;
+    }
+
+    function renderLouvreFlexPage1Html(d, canEdit = false) {
+        const lf = d.louvreFlex;
+        const barcodeSvg = renderCode39BarcodeSvg(d.jobNo, 32);
+        const renderField = (field, val, extraCls = '', extraStyle = '', placeholder = '') => {
+            if (!canEdit) {
+                return `<span class="gswd-readonly-txt ${extraCls}" style="${extraStyle}">${esc(val)}</span>`;
+            }
+            return `<input type="text" class="gswd-edit-inp ${extraCls}" style="${extraStyle}" data-wd-field="${field}" ${placeholder ? `placeholder="${esc(placeholder)}"` : ''} value="${esc(val)}">`;
+        };
+        const renderSelect = (field, curVal, options, extraStyle = '') => {
+            if (!canEdit) {
+                return `<span class="gswd-readonly-txt" style="${extraStyle}">${esc(curVal)}</span>`;
+            }
+            return `<select class="gswd-edit-inp" style="cursor:pointer; ${extraStyle}" data-wd-field="${field}">
+                ${options.map(opt => `<option value="${esc(opt)}" ${String(curVal).toUpperCase() === String(opt).toUpperCase() ? 'selected' : ''}>${esc(opt)}</option>`).join('')}
+            </select>`;
+        };
+
+        const motorWarn = String(lf.motorSize || '').toUpperCase().includes('NOT SUPPORTED') || String(lf.motorSize || '').toUpperCase().includes('CHECK');
+        const projWarn = !lf.isValidProj;
+
+        return `
+            <div class="gswd-sheet" data-gswd-page="1">
+                <!-- Title & Customer / Job Barcode Header -->
+                <table class="gswd-tbl">
+                    <tr>
+                        <td colspan="10" style="padding:6px 8px; font-size:20px; font-weight:900; letter-spacing:0.5px; text-decoration:underline;">
+                            ${esc(d.titleBanner)} — WORK DIRECTION
+                        </td>
+                        <td colspan="2" style="background:#e2e8f0; font-size:11px; font-weight:800; color:#334155;">
+                            ${esc(lf.version)}
+                        </td>
+                    </tr>
+                    <tr>
+                        <td colspan="2" class="gswd-hdr" style="height:36px;">CUSTOMER</td>
+                        <td colspan="4" style="font-size:16px; font-weight:900;">${esc(d.customerName)}</td>
+                        <td colspan="2" class="gswd-hdr">WORK DIRECTION</td>
+                        <td colspan="2" style="font-size:15.5px; font-weight:900; letter-spacing:0.4px;">
+                            ${esc(d.jobNo)}${d.revisionCount > 0 ? ` <span style="display:inline-block; background:#fef3c7; color:#b45309; border:1px solid #f59e0b; font-size:10.5px; font-weight:900; padding:1px 5px; border-radius:4px; vertical-align:middle;">REV ${d.revisionCount}</span>` : ''}
+                        </td>
+                        <td colspan="2" style="padding:3px 6px;">${barcodeSvg}</td>
+                    </tr>
+                    <tr>
+                        <td colspan="2" class="gswd-hdr" style="height:24px;">ORDER NUMBER</td>
+                        <td colspan="3" style="font-weight:800; font-size:12.5px;">${esc(d.orderRef)}</td>
+                        <td class="gswd-hdr">QTY</td>
+                        <td style="font-weight:900; font-size:13px;">${d.qty} SET${d.qty > 1 ? 'S' : ''}</td>
+                        <td class="gswd-hdr">DATE</td>
+                        <td colspan="2" class="gswd-yellow" style="font-size:12.5px;">${esc(d.dateStr)}</td>
+                        <td class="gswd-hdr">DUE DATE</td>
+                        <td style="font-weight:800; font-size:12px;">${esc(d.dueDateStr)}</td>
+                    </tr>
+                </table>
+
+                <!-- SECTION 1: STRUCTURE & MODULE SPEC -->
+                <div class="gswd-sec-pill">STRUCTURE &amp; MODULE SPECIFICATION</div>
+                <table class="gswd-tbl">
+                    <tr>
+                        <td class="gswd-hdr" style="width:11%;">MODULE</td>
+                        <td class="gswd-hdr" style="width:11%;">WIDTH</td>
+                        <td class="gswd-hdr" style="width:12%;">PROJECTION</td>
+                        <td class="gswd-hdr" style="width:12%;">FRONT HEIGHT</td>
+                        <td class="gswd-hdr" style="width:11%;">POST LEN<br>REDUCE</td>
+                        <td class="gswd-hdr" style="width:11%;">POST QTY<br>REDUCE</td>
+                        <td class="gswd-hdr" style="width:12%;">POST BASE<br>TYPE</td>
+                        <td class="gswd-hdr" style="width:10%;">100×150<br>ANGLE BAR</td>
+                        <td class="gswd-hdr" style="width:10%;">POST QTY<br>(FINAL)</td>
+                    </tr>
+                    <tr style="height:29px;">
+                        <td class="gswd-yellow">${renderSelect('lfModule', lf.moduleName, ['SINGLE', 'DOUBLE', 'TRIPLE'], 'font-size:12.5px; font-weight:900;')}</td>
+                        <td class="gswd-green">${lf.widthMm}MM</td>
+                        <td class="${projWarn ? '' : 'gswd-green'}" style="${projWarn ? 'background:#fee2e2 !important; color:#b91c1c; font-weight:900;' : ''}">${lf.projMm}MM</td>
+                        <td class="gswd-yellow">${renderField('lfFrontHeight', String(lf.frontHeightMm), '', 'font-size:13px;')}</td>
+                        <td class="gswd-yellow">${renderField('lfPostLenReduce', String(lf.postLenReduce), '', 'font-size:12.5px;')}</td>
+                        <td class="gswd-yellow">${renderField('lfPostQtyReduce', String(lf.postQtyReduce), '', 'font-size:12.5px;')}</td>
+                        <td class="gswd-yellow">${renderSelect('lfPostBaseType', lf.postBaseType, ['PLATE', 'BASE BRACKET'])}</td>
+                        <td class="gswd-yellow">${renderSelect('lfAngleBar100x150', lf.angleBar100x150, ['NO', 'YES'])}</td>
+                        <td class="gswd-val-lg">${lf.frontPostQty} EA<div style="font-size:9.5px; font-weight:700; color:#475569;">${esc(fmtLfMm(lf.frontPostLen))}MM</div></td>
+                    </tr>
+                </table>
+
+                <!-- SECTION 2: BLADE, STOPPER, MOTOR & LIGHTING -->
+                <table class="gswd-tbl" style="margin-top:-1.2px;">
+                    <tr>
+                        <td class="gswd-hdr" style="width:11%;">BLADE COUNT</td>
+                        <td class="gswd-hdr" style="width:14%;">STOPPER POSITION<br>(FRONT / BACK)</td>
+                        <td class="gswd-hdr" style="width:11%;">FOLDED<br>DIMENSION</td>
+                        <td class="gswd-hdr" style="width:9%;">MOTOR<br>SIDE</td>
+                        <td class="gswd-hdr" style="width:10%;">MOTOR<br>BRAND</td>
+                        <td class="gswd-hdr" style="width:11%;">MOTOR SIZE</td>
+                        <td class="gswd-hdr" style="width:13%;">GUTTER<br>LIGHTING</td>
+                        <td class="gswd-hdr" style="width:8%;">DIMMER</td>
+                        <td class="gswd-hdr" style="width:13%;">LIGHT BOX<br>DRIVER</td>
+                    </tr>
+                    <tr style="height:32px;">
+                        <td style="${projWarn ? 'background:#fee2e2 !important; color:#b91c1c;' : 'background:#eff6ff !important; color:#1e3a8a;'} font-weight:900; font-size:13.5px;">
+                            ${esc(String(lf.bladeCount))}
+                            ${lf.bladeInfo ? `<div style="font-size:9.5px; font-weight:700; color:#475569;">${lf.bladeInfo.min}~${lf.bladeInfo.max}</div>` : ''}
+                        </td>
+                        <td class="gswd-val-lg" style="background:#fef9c3 !important;">
+                            ${lf.isValidProj ? `${lf.frontStopper} / ${lf.backStopper} MM` : 'CHECK PROJ'}
+                        </td>
+                        <td class="gswd-val-lg">${lf.isValidProj ? `${lf.foldedDimension} MM` : 'CHECK'}</td>
+                        <td class="gswd-green">${esc(d.opSide)}</td>
+                        <td class="gswd-yellow">${esc(d.motorBrand)}</td>
+                        <td style="${motorWarn ? 'background:#fee2e2 !important; color:#b91c1c;' : 'background:#fef08a !important;'} font-weight:900;">
+                            ${renderField('motorSize', lf.motorSize, '', motorWarn ? 'color:#b91c1c; font-size:11.5px;' : 'font-size:13.5px;')}
+                            ${lf.bladeWeightKg ? `<div style="font-size:9.5px; font-weight:700; color:#475569;">${lf.bladeWeightKg} kg</div>` : ''}
+                        </td>
+                        <td class="gswd-yellow">${renderSelect('lfGutterLighting', lf.gutterLighting, ['NO', 'GUTTER LED ONLY'], 'font-size:11px;')}</td>
+                        <td class="gswd-yellow">${renderSelect('lfDimmer', lf.dimmerVal, ['NO', 'YES'])}</td>
+                        <td class="gswd-val-lg" style="font-size:12px;">
+                            ${esc(lf.lightBoxDriver)}
+                            ${lf.lightLoad > 0 ? `<div style="font-size:9.5px; font-weight:700; color:#475569;">Load: ${lf.lightLoad}W</div>` : ''}
+                        </td>
+                    </tr>
+                </table>
+
+                <!-- SECTION 3: POWDER COAT, BAY DISTRIBUTION & DISPATCH -->
+                <table class="gswd-tbl" style="margin-top:-1.2px;">
+                    <tr>
+                        <td class="gswd-hdr" style="width:10%;">POWDER COAT</td>
+                        <td class="gswd-hdr" style="width:24%;">POWDER COAT COLOR</td>
+                        <td class="gswd-hdr" style="width:14%;">POWDER COAT<br>LOCATION</td>
+                        <td class="gswd-hdr" style="width:12%;">DISPATCH TYPE</td>
+                        <td class="gswd-hdr" style="width:20%;">DISPATCH / PACKING NOTE</td>
+                        <td class="gswd-hdr" style="width:10%;">EXTRA SENSOR</td>
+                        <td class="gswd-hdr" style="width:10%;">REMOTE<br>CONTROLLER</td>
+                    </tr>
+                    <tr style="height:28px;">
+                        <td class="gswd-yellow">${renderSelect('pcApplied', d.pcApplied, ['YES', 'NO'])}</td>
+                        <td class="gswd-yellow" style="font-size:13px;">${renderField('pcColor', d.pcColor)}</td>
+                        <td class="gswd-yellow">${renderField('pcLocation', d.pcLocation)}</td>
+                        <td class="gswd-yellow">${renderSelect('dispatchType', d.dispatchType, ['Pick-up', 'Delivery'])}</td>
+                        <td class="gswd-yellow">${renderField('dispatchNote', d.dispatchNote, '', 'color:#dc2626; font-size:11.5px;', 'Packing note...')}</td>
+                        <td class="gswd-yellow">${renderField('lfExtraSensor', d.lfExtraSensor, '', 'font-size:11px;', 'None')}</td>
+                        <td class="gswd-yellow">${renderField('lfRemoteController', d.lfRemoteController, '', 'font-size:11px;', 'None')}</td>
+                    </tr>
+                </table>
+
+                <!-- MODULE BAY WIDTHS BAR -->
+                <table class="gswd-tbl" style="margin-top:5px;">
+                    <tr style="height:24px;">
+                        <td class="gswd-hdr" style="width:17%;">MODULE WIDTH (W - 161)</td>
+                        <td class="gswd-val-lg" style="width:13%; background:#f1f5f9;">${esc(fmtLfMm(lf.moduleTotalWidth))} MM</td>
+                        <td class="gswd-hdr" style="width:12%;">DISTRIBUTION</td>
+                        <td style="width:13%; font-weight:900; ${lf.unevenAlert ? 'background:#fee2e2 !important; color:#b91c1c;' : 'background:#ecfdf5 !important; color:#047857;'}">
+                            ${esc(lf.distributionMode)}${lf.unevenAlert ? ' (CHECK!)' : ''}
+                        </td>
+                        ${lf.moduleCount === 1 ? `
+                            <td class="gswd-hdr" style="width:14%;">BAY WIDTH (W1)</td>
+                            <td class="gswd-val-lg" style="width:31%;">${esc(fmtLfMm(lf.w1))} MM</td>
+                        ` : (lf.moduleCount === 2 ? `
+                            <td class="gswd-hdr" style="width:10%;">W1 (LEFT)</td>
+                            <td class="gswd-yellow" style="width:12%;">${renderField('lfW1', lf.w1Override ? String(lf.w1Override) : '', '', 'font-size:12.5px;', fmtLfMm(lf.w1))}</td>
+                            <td class="gswd-hdr" style="width:10%;">W2 (RIGHT)</td>
+                            <td class="gswd-yellow" style="width:13%;">${renderField('lfW2', lf.w2Override ? String(lf.w2Override) : '', '', 'font-size:12.5px;', fmtLfMm(lf.w2))}</td>
+                        ` : `
+                            <td class="gswd-hdr" style="width:7%;">W1 (L)</td>
+                            <td class="gswd-yellow" style="width:8%;">${renderField('lfW1', lf.w1Override ? String(lf.w1Override) : '', '', 'font-size:12px;', fmtLfMm(lf.w1))}</td>
+                            <td class="gswd-hdr" style="width:7%;">W2 (C)</td>
+                            <td class="gswd-yellow" style="width:8%;">${renderField('lfW2', lf.w2Override ? String(lf.w2Override) : '', '', 'font-size:12px;', fmtLfMm(lf.w2))}</td>
+                            <td class="gswd-hdr" style="width:7%;">W3 (R)</td>
+                            <td class="gswd-yellow" style="width:8%;">${renderField('lfW3', lf.w3Override ? String(lf.w3Override) : '', '', 'font-size:12px;', fmtLfMm(lf.w3))}</td>
+                        `)}
+                    </tr>
+                </table>
+
+                <!-- BOTTOM ROW: TOP-VIEW ENGINEERING PLAN DIAGRAM (Left) & REMARKS (Right) -->
+                <div style="display:grid; grid-template-columns: 67% 31.5%; justify-content:space-between; align-items:stretch; margin-top:6px;">
+                    <div>
+                        <div class="gswd-sec-pill" style="margin-top:0;">PLAN VIEW &amp; STOPPER / MODULE LAYOUT</div>
+                        <div style="border:1.5px solid #000; padding:4px; background:#fff;">
+                            ${renderLouvreFlexPlanSvg(d)}
+                        </div>
+                    </div>
+                    <div style="display:flex; flex-direction:column;">
+                        <div class="gswd-sec-pill" style="margin-top:0;">REMARKS</div>
+                        <div class="gswd-yellow" style="border:1.5px solid #000; flex:1; position:relative; min-height:175px; padding:4px 8px;">
+                            <span style="position:absolute; top:4px; right:8px; font-size:10.5px; font-weight:900; color:#dc2626; pointer-events:none;">DANNY AREA</span>
+                            ${canEdit
+                                ? `<textarea class="gswd-remarks-area" style="min-height:160px; font-size:12px;" data-wd-field="remarks" placeholder="Enter LouvreFlex factory / site remarks...">${esc(d.remarks)}</textarea>`
+                                : `<div class="gswd-remarks-area" style="min-height:160px; white-space:pre-wrap; text-align:left; font-size:12px;">${esc(d.remarks)}</div>`
+                            }
+                        </div>
+                    </div>
+                </div>
+
+                ${(Array.isArray(d.revisions) && d.revisions.length > 0) ? `
+                    <div style="margin-top:8px;">
+                        <div class="gswd-sec-pill" style="background:#fef3c7 !important; color:#92400e;">REVISION HISTORY (MODIFIED AFTER ISSUE)</div>
+                        <table class="gswd-tbl">
+                            <tr>
+                                <td class="gswd-hdr" style="width:8%; background:#fef3c7 !important;">REV</td>
+                                <td class="gswd-hdr" style="width:18%; background:#fef3c7 !important;">DATE / TIME</td>
+                                <td class="gswd-hdr" style="width:14%; background:#fef3c7 !important;">MODIFIED BY</td>
+                                <td class="gswd-hdr" style="width:60%; background:#fef3c7 !important;">CHANGED DETAILS</td>
+                            </tr>
+                            ${d.revisions.map(rv => `
+                                <tr>
+                                    <td style="font-weight:900; color:#b45309;">REV ${esc(rv.rev_no)}</td>
+                                    <td style="font-size:11px;">${esc(rv.revised_at || '-')}</td>
+                                    <td style="font-weight:700;">${esc(rv.revised_by || '-')}</td>
+                                    <td style="text-align:left; font-size:11.5px; padding-left:8px;">${esc((rv.changes || []).join(' · ') || '-')}</td>
+                                </tr>
+                            `).join('')}
+                        </table>
+                    </div>
+                ` : ''}
+            </div>
+        `;
+    }
+
+    function renderLouvreFlexPage2Html(d) {
+        const lf = d.louvreFlex;
+        const left = lf.profileLeft || [];
+        const right = lf.profileRight || [];
+        const rowCount = Math.max(left.length, right.length);
+        const qtyMult = Math.max(1, Number(d.qty) || 1);
+
+        const renderCellGroup = (it, idxNum) => {
+            if (!it) {
+                return `<td></td><td></td><td></td><td></td><td></td>`;
+            }
+            const rawQty = it.qty;
+            const isZero = rawQty === 0 || rawQty === '0' || rawQty === '';
+            const dispQty = (typeof rawQty === 'number' && !isZero)
+                ? (qtyMult > 1 ? `${rawQty * qtyMult} (${rawQty}×${qtyMult})` : String(rawQty))
+                : String(rawQty ?? '');
+            const dispLen = it.len !== '' && it.len !== null && it.len !== undefined
+                ? (typeof it.len === 'number' ? fmtLfMm(it.len) : String(it.len))
+                : '';
+            const coatBadge = it.coating === 'YES'
+                ? `<span style="display:inline-block; background:#dbeafe; color:#1e40af; border:1px solid #93c5fd; padding:1px 5px; border-radius:3px; font-weight:900; font-size:10px;">YES</span>`
+                : (it.coating === 'NO'
+                    ? `<span style="color:#64748b; font-weight:700; font-size:10.5px;">NO</span>`
+                    : '');
+            const mutedStyle = isZero ? 'color:#94a3b8; background:#f8fafc;' : '';
+            return `
+                <td style="font-weight:700; font-size:10.5px; ${mutedStyle}">${idxNum}</td>
+                <td style="text-align:left; padding-left:6px; font-weight:800; font-size:11px; ${mutedStyle}">${esc(it.name)}${it.sub ? `<div style="font-size:9px; font-weight:600; color:#475569;">${esc(it.sub)}</div>` : ''}</td>
+                <td style="font-weight:900; font-size:12px; ${mutedStyle}">${esc(dispLen)}</td>
+                <td style="font-weight:900; font-size:12px; ${mutedStyle}">${esc(dispQty)}</td>
+                <td style="${mutedStyle}">${coatBadge}</td>
+            `;
+        };
+
+        let rowsHtml = '';
+        for (let i = 0; i < rowCount; i++) {
+            rowsHtml += `
+                <tr style="height:28px;">
+                    ${renderCellGroup(left[i], i + 1)}
+                    ${renderCellGroup(right[i], rowCount + i + 1)}
+                </tr>
+            `;
+        }
+
+        return `
+            <div class="gswd-sheet" data-gswd-page="2">
+                <!-- Header Strip -->
+                <table class="gswd-tbl" style="margin-bottom:8px;">
+                    <tr style="height:28px;">
+                        <td colspan="5" style="font-size:15px; font-weight:900; text-align:left; padding-left:8px; background:#e2e8f0;">
+                            ${esc(d.titleBanner)} — PROFILES (CUTTING LIST)
+                        </td>
+                        <td class="gswd-hdr" style="width:10%;">JOB NO</td>
+                        <td style="width:15%; font-weight:900; font-size:13px;">${esc(d.jobNo)}</td>
+                        <td class="gswd-hdr" style="width:10%;">COLOUR</td>
+                        <td class="gswd-yellow" style="width:20%; font-weight:900; font-size:12px;">${esc(d.pcColor)}</td>
+                    </tr>
+                    <tr style="height:24px;">
+                        <td class="gswd-hdr" style="width:10%;">CUSTOMER</td>
+                        <td colspan="2" style="font-weight:800;">${esc(d.customerName)}</td>
+                        <td class="gswd-hdr" style="width:9%;">SIZE</td>
+                        <td style="font-weight:900;">${lf.widthMm} × ${lf.projMm} × H${lf.frontHeightMm} MM</td>
+                        <td class="gswd-hdr">BLADES</td>
+                        <td style="font-weight:900;">${esc(String(lf.bladeCount))}${lf.moduleCount > 1 ? ` × ${lf.moduleCount} BAYS` : ''}</td>
+                        <td class="gswd-hdr">QTY / PC</td>
+                        <td style="font-weight:800;">${qtyMult} SET${qtyMult > 1 ? 'S' : ''} · COAT: ${esc(d.pcApplied)}</td>
+                    </tr>
+                </table>
+
+                <div class="gswd-sec-pill" style="margin-top:0;">PROFILES CUTTING &amp; POWDER COATING LIST</div>
+                <table class="gswd-tbl">
+                    <tr style="height:26px;">
+                        <td class="gswd-hdr" style="width:3.5%;">NO</td>
+                        <td class="gswd-hdr" style="width:25%;">DESCRIPTION</td>
+                        <td class="gswd-hdr" style="width:8.5%;">LENGTH</td>
+                        <td class="gswd-hdr" style="width:6.5%;">QTY</td>
+                        <td class="gswd-hdr" style="width:6.5%;">COAT</td>
+                        <td class="gswd-hdr" style="width:3.5%;">NO</td>
+                        <td class="gswd-hdr" style="width:25%;">DESCRIPTION</td>
+                        <td class="gswd-hdr" style="width:8.5%;">LENGTH</td>
+                        <td class="gswd-hdr" style="width:6.5%;">QTY</td>
+                        <td class="gswd-hdr" style="width:6.5%;">COAT</td>
+                    </tr>
+                    ${rowsHtml}
+                </table>
+
+                <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-top:8px; padding:6px 10px; border:1.2px solid #000; background:#f8fafc; font-size:11.5px; font-weight:800;">
+                    <span>CONVEYOR RAFTER: ${esc(fmtLfMm(lf.conveyorRafterLen))}MM × ${lf.rafterCount * qtyMult}</span>
+                    <span>FRONT POST: ${esc(fmtLfMm(lf.frontPostLen))}MM × ${lf.frontPostQty * qtyMult} (${esc(lf.postBaseType)})</span>
+                    <span>STOPPER: F ${esc(String(lf.frontStopper))} / B ${esc(String(lf.backStopper))} MM</span>
+                    <span>MOTOR: ${esc(lf.motorSize)} (${esc(d.opSide)})</span>
+                </div>
+            </div>
+        `;
+    }
+
+    function renderLouvreFlexPage3Html(d) {
+        const lf = d.louvreFlex;
+        const left = lf.partLeft || [];
+        const right = lf.partRight || [];
+        const rowCount = Math.max(left.length, right.length);
+        const qtyMult = Math.max(1, Number(d.qty) || 1);
+
+        const renderPartGroup = (it, idxNum) => {
+            if (!it) {
+                return `<td></td><td></td><td></td><td></td><td></td>`;
+            }
+            const rawQty = it.qty;
+            const isZero = rawQty === 0 || rawQty === '0' || rawQty === '';
+            const dispQty = (typeof rawQty === 'number' && !isZero)
+                ? (qtyMult > 1 ? `${rawQty * qtyMult} (${rawQty}×${qtyMult})` : String(rawQty))
+                : String(rawQty ?? '');
+            const dispLen = it.len !== '' && it.len !== null && it.len !== undefined
+                ? (typeof it.len === 'number' ? fmtLfMm(it.len) : String(it.len))
+                : '';
+            let boxBadge = '';
+            if (it.box === 'PART BOX') {
+                boxBadge = `<span style="display:inline-block; background:#fef3c7; color:#92400e; border:1px solid #f59e0b; padding:1px 4px; border-radius:3px; font-weight:900; font-size:9.5px;">PART BOX</span>`;
+            } else if (it.box === 'YES') {
+                boxBadge = `<span style="display:inline-block; background:#dbeafe; color:#1e40af; border:1px solid #93c5fd; padding:1px 5px; border-radius:3px; font-weight:900; font-size:10px;">COAT</span>`;
+            } else if (it.box === 'NO') {
+                boxBadge = `<span style="color:#64748b; font-weight:700; font-size:10px;">NO</span>`;
+            }
+            const mutedStyle = isZero ? 'color:#94a3b8; background:#f8fafc;' : '';
+            return `
+                <td style="font-weight:700; font-size:10.5px; ${mutedStyle}">${idxNum}</td>
+                <td style="text-align:left; padding-left:6px; font-weight:800; font-size:11px; ${mutedStyle}">${esc(it.name)}${it.sub ? `<div style="font-size:9px; font-weight:600; color:#475569;">${esc(it.sub)}</div>` : ''}</td>
+                <td style="font-weight:900; font-size:11.5px; ${mutedStyle}">${esc(dispLen)}</td>
+                <td style="font-weight:900; font-size:12px; ${mutedStyle}">${esc(dispQty)}</td>
+                <td style="${mutedStyle}">${boxBadge}</td>
+            `;
+        };
+
+        let rowsHtml = '';
+        for (let i = 0; i < rowCount; i++) {
+            rowsHtml += `
+                <tr style="height:29px;">
+                    ${renderPartGroup(left[i], i + 1)}
+                    ${renderPartGroup(right[i], rowCount + i + 1)}
+                </tr>
+            `;
+        }
+
+        return `
+            <div class="gswd-sheet" data-gswd-page="3">
+                <!-- Header Strip -->
+                <table class="gswd-tbl" style="margin-bottom:8px;">
+                    <tr style="height:28px;">
+                        <td colspan="5" style="font-size:15px; font-weight:900; text-align:left; padding-left:8px; background:#e2e8f0;">
+                            ${esc(d.titleBanner)} — PARTS &amp; PART BOX BOM
+                        </td>
+                        <td class="gswd-hdr" style="width:10%;">JOB NO</td>
+                        <td style="width:15%; font-weight:900; font-size:13px;">${esc(d.jobNo)}</td>
+                        <td class="gswd-hdr" style="width:10%;">MOTOR</td>
+                        <td class="gswd-yellow" style="width:20%; font-weight:900; font-size:12px;">${esc(d.motorBrand)} ${esc(lf.motorSize)}</td>
+                    </tr>
+                    <tr style="height:24px;">
+                        <td class="gswd-hdr" style="width:10%;">CUSTOMER</td>
+                        <td colspan="2" style="font-weight:800;">${esc(d.customerName)}</td>
+                        <td class="gswd-hdr" style="width:10%;">DRIVER</td>
+                        <td style="font-weight:900;">${esc(lf.lightBoxDriver)}</td>
+                        <td class="gswd-hdr">LED / DIM</td>
+                        <td style="font-weight:800;">${lf.hasGutterLed ? 'GUTTER LED' : 'NONE'} / ${esc(lf.dimmerVal)}</td>
+                        <td class="gswd-hdr">POST BASE</td>
+                        <td style="font-weight:800;">${esc(lf.postBaseType)} · QTY: ${qtyMult}</td>
+                    </tr>
+                </table>
+
+                <div class="gswd-sec-pill" style="margin-top:0;">PARTS, MOTOR, LED &amp; PART BOX CHECKLIST</div>
+                <table class="gswd-tbl">
+                    <tr style="height:26px;">
+                        <td class="gswd-hdr" style="width:3.5%;">NO</td>
+                        <td class="gswd-hdr" style="width:24.5%;">DESCRIPTION</td>
+                        <td class="gswd-hdr" style="width:9%;">LENGTH / SPEC</td>
+                        <td class="gswd-hdr" style="width:5.5%;">QTY</td>
+                        <td class="gswd-hdr" style="width:7.5%;">BOX / COAT</td>
+                        <td class="gswd-hdr" style="width:3.5%;">NO</td>
+                        <td class="gswd-hdr" style="width:24.5%;">DESCRIPTION</td>
+                        <td class="gswd-hdr" style="width:9%;">LENGTH / SPEC</td>
+                        <td class="gswd-hdr" style="width:5.5%;">QTY</td>
+                        <td class="gswd-hdr" style="width:7.5%;">BOX / COAT</td>
+                    </tr>
+                    ${rowsHtml}
+                </table>
+
+                <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-top:8px; padding:6px 10px; border:1.2px solid #000; background:#fffbeb; font-size:11.5px; font-weight:800;">
+                    <span>EXTRA SENSOR: ${esc(d.lfExtraSensor || 'None')}</span>
+                    <span>REMOTE CONTROLLER: ${esc(d.lfRemoteController || 'None')}</span>
+                    <span>100×150 ANGLE BAR: ${esc(lf.angleBar100x150)}</span>
+                    <span>PACKING CHECK: ☐ PART BOX COMPLETE</span>
+                </div>
+            </div>
+        `;
+    }
+
+    function renderLouvreFlexPage4Html(d) {
+        const lf = d.louvreFlex;
+        const qtyMult = Math.max(1, Number(d.qty) || 1);
+        const rawPcItems = (lf && Array.isArray(lf.pcItems)) ? lf.pcItems : [];
+        const expanded = rawPcItems.map(it => {
+            const numQty = Number(it.qty);
+            const finalQty = (!isNaN(numQty) && numQty > 0) ? String(numQty * qtyMult) : String(it.qty || '');
+            return { item: it.item, len: it.len || '', qty: finalQty };
+        });
+        const minRowsPerCol = Math.max(10, Math.ceil(expanded.length / 2));
+        const leftRows = [];
+        const rightRows = [];
+        for (let i = 0; i < minRowsPerCol; i++) {
+            const lItem = expanded[i];
+            leftRows.push({ no: i + 1, item: lItem ? lItem.item : '', len: lItem ? lItem.len : '', qty: lItem ? lItem.qty : '' });
+            const rItem = expanded[minRowsPerCol + i];
+            rightRows.push({ no: minRowsPerCol + i + 1, item: rItem ? rItem.item : '', len: rItem ? rItem.len : '', qty: rItem ? rItem.qty : '' });
+        }
+
+        return `
+            <div class="gswd-sheet" data-gswd-page="4">
+                <!-- GS World Header -->
+                <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
+                    <div style="display:flex; align-items:center; gap:8px;">
+                        <div style="width:32px; height:32px; border-radius:6px; background:#1d4ed8; color:#fff; font-weight:900; display:flex; align-items:center; justify-content:center;">GS</div>
+                        <strong style="font-size:17px; letter-spacing:0.3px;">GS world</strong>
+                    </div>
+                    <div style="font-size:19px; font-weight:900; text-align:center; flex:1;">
+                        ${esc(d.pcOrderTitle)} &nbsp; Powder Coating Order
+                    </div>
+                    <div style="width:110px;"></div>
+                </div>
+
+                <table class="gswd-tbl" style="margin-bottom:10px;">
+                    <tr style="height:26px;">
+                        <td style="width:10%; font-weight:800;">DATE</td>
+                        <td style="width:38%; font-weight:800;">${esc(d.dateStr)}</td>
+                        <td style="width:12%; font-weight:800;">JOB NUMBER</td>
+                        <td style="width:40%; font-weight:900; font-size:13.5px;">${esc(d.jobNo)}</td>
+                    </tr>
+                    <tr style="height:26px;">
+                        <td style="font-weight:800;">TO</td>
+                        <td style="font-weight:800;">${esc(d.pcLocation)}</td>
+                        <td style="font-weight:800;">COLOUR</td>
+                        <td style="font-weight:900; font-size:13.5px;">${esc(d.pcColor)}</td>
+                    </tr>
+                </table>
+
+                ${expanded.length === 0 ? `
+                    <div style="border:1.5px solid #000; padding:26px; text-align:center; background:#f8fafc; font-weight:900; font-size:14px; color:#475569; margin-bottom:10px;">
+                        NO POWDER COATING ITEMS (POWDER COAT = ${esc(d.pcApplied)})
+                    </div>
+                ` : `
+                    <table class="gswd-tbl">
+                        <tr style="height:26px; background:#ecebe4;">
+                            <th style="width:4%;">NO</th>
+                            <th style="width:24%;">ITEM</th>
+                            <th style="width:9%;">LENGTH</th>
+                            <th style="width:5.5%;">QTY</th>
+                            <th style="width:7.5%;">REMARK</th>
+                            <th style="width:4%;">NO</th>
+                            <th style="width:24%;">ITEM</th>
+                            <th style="width:9%;">LENGTH</th>
+                            <th style="width:5.5%;">QTY</th>
+                            <th style="width:7.5%;">REMARK</th>
+                        </tr>
+                        ${leftRows.map((lr, idx) => {
+                            const rr = rightRows[idx];
+                            return `
+                                <tr style="height:25px; font-style:italic; font-weight:800; font-size:11px;">
+                                    <td>${lr.no}</td>
+                                    <td style="text-align:left; padding-left:5px;">${esc(lr.item)}</td>
+                                    <td>${esc(lr.len)}</td>
+                                    <td>${esc(lr.qty)}</td>
+                                    <td></td>
+                                    <td>${rr.no}</td>
+                                    <td style="text-align:left; padding-left:5px;">${esc(rr.item)}</td>
+                                    <td>${esc(rr.len)}</td>
+                                    <td>${esc(rr.qty)}</td>
+                                    <td></td>
+                                </tr>
+                            `;
+                        }).join('')}
+                    </table>
+                `}
+
+                <div style="display:flex; flex-direction:column; align-items:flex-end; gap:8px; margin-top:12px; font-weight:800; font-style:italic; font-size:12px;">
+                    <div>SIGNATURE <span style="display:inline-block; width:200px; border-bottom:1.2px solid #000; margin-left:8px;"></span></div>
+                    <div>PICK UP <span style="display:inline-block; width:200px; border-bottom:1.2px solid #000; margin-left:8px;"></span></div>
+                </div>
+
+                <div style="text-align:center; margin-top:10px; padding-top:6px;">
+                    <div style="font-size:14.5px; font-weight:900;">GS World Pty Ltd</div>
+                    <div style="font-size:11px; color:#334155;">40 Harley Crescent Condell Park NSW 2200, Phone : 9791-1533 Fax : 9791-9433 Email : admin@gsworld.com.au</div>
+                </div>
+            </div>
+        `;
+    }
+
+    const WD_HANDOFF_STORAGE_KEY = 'gsworld_wd_handoff_map_v1';
+
+    function writeWorkDirectionHandoff(job, order = null, itemObj = null) {
+        if (!job) return '';
+        const key = String(job.job_no || job.id || '').trim().toUpperCase();
+        if (!key) return '';
+        try {
+            let map = {};
+            try {
+                const raw = localStorage.getItem(WD_HANDOFF_STORAGE_KEY);
+                if (raw) map = JSON.parse(raw) || {};
+            } catch (_) {
+                map = {};
+            }
+            map[key] = {
+                job,
+                order: order || null,
+                itemObj: itemObj || null,
+                ts: Date.now()
+            };
+            // Keep at most 12 recent Work Direction handoffs so localStorage stays compact
+            const entries = Object.entries(map).sort((a, b) => (Number(b[1]?.ts) || 0) - (Number(a[1]?.ts) || 0));
+            const trimmed = {};
+            entries.slice(0, 12).forEach(([k, v]) => { trimmed[k] = v; });
+            localStorage.setItem(WD_HANDOFF_STORAGE_KEY, JSON.stringify(trimmed));
+        } catch (_) {}
+        return key;
+    }
+
+    function readWorkDirectionHandoff(jobNoOrId) {
+        const key = String(jobNoOrId || '').trim().toUpperCase();
+        if (!key) return null;
+        try {
+            const raw = localStorage.getItem(WD_HANDOFF_STORAGE_KEY);
+            if (!raw) return null;
+            const map = JSON.parse(raw) || {};
+            return map[key] || null;
+        } catch (_) {
+            return null;
+        }
+    }
+
     function persistJobOverrides(job, patch) {
         if (!job || !patch) return;
         if (!canCurrentUserEditWorkDirection()) return;
@@ -2880,20 +4480,53 @@
             sanitizedPatch[k] = typeof v === 'string' ? stripPriceInfo(v) : v;
         });
         Object.assign(job.wd_overrides, sanitizedPatch);
-        try {
-            const raw = localStorage.getItem('gsworld_erp_jobs_v2');
-            if (raw) {
+        job.updated_at = new Date().toISOString();
+
+        // Update all localStorage job collections + ERPState so main ERP and standalone tabs stay in sync
+        const matchJob = (j) => j && ((job.id && j.id === job.id) || (job.job_no && j.job_no === job.job_no));
+        if (window.ERPState && Array.isArray(window.ERPState.jobs)) {
+            const stateIdx = window.ERPState.jobs.findIndex(matchJob);
+            if (stateIdx !== -1) {
+                window.ERPState.jobs[stateIdx].wd_overrides = job.wd_overrides;
+                window.ERPState.jobs[stateIdx].updated_at = job.updated_at;
+                try { window.ERPState.saveAll({ source: 'work-direction-override', silentUi: true }); } catch (_) {}
+            }
+        }
+        ['gsworld_erp_jobs_v1', 'gsworld_erp_jobs_v2', 'gsworld_jobs'].forEach(storageKey => {
+            try {
+                const raw = localStorage.getItem(storageKey);
+                if (!raw) return;
                 const list = JSON.parse(raw);
-                const idx = list.findIndex(j => j.id === job.id || j.job_no === job.job_no);
+                if (!Array.isArray(list)) return;
+                const idx = list.findIndex(matchJob);
                 if (idx !== -1) {
                     list[idx].wd_overrides = job.wd_overrides;
-                    localStorage.setItem('gsworld_erp_jobs_v2', JSON.stringify(list));
-                    localStorage.setItem('gsworld_jobs', JSON.stringify(list));
+                    list[idx].updated_at = job.updated_at;
+                    localStorage.setItem(storageKey, JSON.stringify(list));
+                }
+            } catch (_) {}
+        });
+
+        // Also update handoff snapshot & push snapshot to Supabase asynchronously
+        try {
+            const existingHandoff = readWorkDirectionHandoff(job.job_no || job.id);
+            writeWorkDirectionHandoff(job, existingHandoff?.order || null, existingHandoff?.itemObj || null);
+        } catch (_) {}
+        try {
+            const sb = getWorkDirectionSupabaseClient();
+            if (sb) {
+                const allJobs = (window.ERPState && typeof window.ERPState.getJobs === 'function')
+                    ? window.ERPState.getJobs()
+                    : JSON.parse(localStorage.getItem('gsworld_erp_jobs_v1') || '[]');
+                if (Array.isArray(allJobs) && allJobs.length > 0) {
+                    sb.from('erp_settings').upsert({
+                        setting_key: 'jobs_full_snapshot_v1',
+                        setting_value: { jobs: allJobs, updated_at: new Date().toISOString() },
+                        updated_at: new Date().toISOString()
+                    }, { onConflict: 'setting_key' }).then(() => {}).catch(() => {});
                 }
             }
-        } catch (e) {
-            console.warn('[ERPWorkDirection] Override save fallback:', e);
-        }
+        } catch (_) {}
     }
 
     function openPrintWindow(htmlPagesContent, jobNo) {
@@ -2927,29 +4560,62 @@
         w.document.close();
     }
 
+    function renderWorkDirectionPagesHtml(d, activeTab, canEdit) {
+        if (d.isLouvreFlex && d.louvreFlex) {
+            if (activeTab === '1') return renderLouvreFlexPage1Html(d, canEdit);
+            if (activeTab === '2') return renderLouvreFlexPage2Html(d);
+            if (activeTab === '3') return renderLouvreFlexPage3Html(d);
+            if (activeTab === '4') return renderLouvreFlexPage4Html(d);
+            return renderLouvreFlexPage1Html(d, canEdit)
+                + renderLouvreFlexPage2Html(d)
+                + renderLouvreFlexPage3Html(d)
+                + renderLouvreFlexPage4Html(d);
+        }
+        if (activeTab === '1') return renderPage1Html(d, canEdit);
+        if (activeTab === '2') return renderPage2Html(d);
+        if (activeTab === '3') return renderPage3Html(d);
+        if (activeTab === '4') return renderPage4Html(d);
+        if (activeTab === '5') return renderPage5Html(d);
+        return renderPage1Html(d, canEdit)
+            + renderPage2Html(d)
+            + renderPage3Html(d)
+            + renderPage4Html(d)
+            + renderPage5Html(d);
+    }
+
     function mountWorkDirectionIntoContainer(containerEl, job, order = null, itemObj = null) {
         if (!containerEl || !job) return;
         let activeTab = 'all';
 
+        const RECALC_ON_CHANGE_FIELDS = new Set([
+            'dispatchType', 'pcApplied', 'motorSize',
+            'lfModule', 'lfFrontHeight', 'lfPostLenReduce', 'lfPostQtyReduce',
+            'lfPostBaseType', 'lfAngleBar100x150', 'lfGutterLighting', 'lfDimmer',
+            'lfW1', 'lfW2', 'lfW3'
+        ]);
+
         const renderView = () => {
             const canEdit = canCurrentUserEditWorkDirection();
             const d = deriveWorkDirectionData(job, order, itemObj);
-            const tabs = [
-                { key: 'all', label: 'All 5 Pages' },
-                { key: '1', label: '1. Work Direction' },
-                { key: '2', label: '2. Bracket & Fabric Pos' },
-                { key: '3', label: '3. Profile Info' },
-                { key: '4', label: '4. Parts Info (BOM)' },
-                { key: '5', label: '5. Powder Coating Order' }
-            ];
+            const isLf = Boolean(d.isLouvreFlex && d.louvreFlex);
+            const tabs = isLf
+                ? [
+                    { key: 'all', label: 'All 4 Pages' },
+                    { key: '1', label: '1. Work Direction & Plan' },
+                    { key: '2', label: '2. Profiles (Cutting List)' },
+                    { key: '3', label: '3. Parts & Part Box' },
+                    { key: '4', label: '4. Powder Coating Order' }
+                ]
+                : [
+                    { key: 'all', label: 'All 5 Pages' },
+                    { key: '1', label: '1. Work Direction' },
+                    { key: '2', label: '2. Bracket & Fabric Pos' },
+                    { key: '3', label: '3. Profile Info' },
+                    { key: '4', label: '4. Parts Info (BOM)' },
+                    { key: '5', label: '5. Powder Coating Order' }
+                ];
 
-            let pagesHtml = '';
-            if (activeTab === '1') pagesHtml = renderPage1Html(d, canEdit);
-            else if (activeTab === '2') pagesHtml = renderPage2Html(d);
-            else if (activeTab === '3') pagesHtml = renderPage3Html(d);
-            else if (activeTab === '4') pagesHtml = renderPage4Html(d);
-            else if (activeTab === '5') pagesHtml = renderPage5Html(d);
-            else pagesHtml = renderPage1Html(d, canEdit) + renderPage2Html(d) + renderPage3Html(d) + renderPage4Html(d) + renderPage5Html(d);
+            const pagesHtml = renderWorkDirectionPagesHtml(d, activeTab, canEdit);
 
             const accessBadgeHtml = canEdit
                 ? `<span style="font-size:11.5px; font-weight:800; color:#1d4ed8; background:#eff6ff; border:1px solid #bfdbfe; padding:5px 10px; border-radius:6px;">✏️ Level A Edit Mode</span>`
@@ -2977,7 +4643,7 @@
                                 🖨️ Print Current View
                             </button>
                             <button type="button" class="btn btn-primary" id="btnGswdPrintAll5" style="padding:6px 12px; font-size:12px; font-weight:800; background:#1d4ed8;">
-                                🖨️ Print Full 5-Page Pack
+                                🖨️ Print Full ${isLf ? '4' : '5'}-Page Pack
                             </button>
                         </div>
                     </div>
@@ -2991,12 +4657,13 @@
                 btn.addEventListener('click', () => {
                     activeTab = btn.getAttribute('data-gswd-tab') || 'all';
                     renderView();
+                    patchProfileImagesInContainer(containerEl);
                 });
             });
 
             if (canEdit) {
                 containerEl.querySelectorAll('[data-wd-field]').forEach(inp => {
-                    const handler = () => {
+                    const saveOnly = () => {
                         const field = inp.getAttribute('data-wd-field');
                         if (!field) return;
                         if (field === 'dispatchType') {
@@ -3011,11 +4678,18 @@
                         }
                         persistJobOverrides(job, { [field]: inp.value });
                     };
+                    const saveAndMaybeRerender = () => {
+                        const field = inp.getAttribute('data-wd-field');
+                        saveOnly();
+                        if (field && field !== 'dispatchType' && isLf && RECALC_ON_CHANGE_FIELDS.has(field)) {
+                            renderView();
+                        }
+                    };
                     if (inp.tagName === 'SELECT') {
-                        inp.addEventListener('change', handler);
+                        inp.addEventListener('change', saveAndMaybeRerender);
                     } else {
-                        inp.addEventListener('input', handler);
-                        inp.addEventListener('change', handler);
+                        inp.addEventListener('input', saveOnly);
+                        inp.addEventListener('change', saveAndMaybeRerender);
                     }
                 });
             }
@@ -3024,13 +4698,7 @@
             if (btnPrintCur) {
                 btnPrintCur.addEventListener('click', () => {
                     const fresh = deriveWorkDirectionData(job, order, itemObj);
-                    let content = '';
-                    if (activeTab === '1') content = renderPage1Html(fresh, false);
-                    else if (activeTab === '2') content = renderPage2Html(fresh);
-                    else if (activeTab === '3') content = renderPage3Html(fresh);
-                    else if (activeTab === '4') content = renderPage4Html(fresh);
-                    else if (activeTab === '5') content = renderPage5Html(fresh);
-                    else content = renderPage1Html(fresh, false) + renderPage2Html(fresh) + renderPage3Html(fresh) + renderPage4Html(fresh) + renderPage5Html(fresh);
+                    const content = renderWorkDirectionPagesHtml(fresh, activeTab, false);
                     openPrintWindow(content, fresh.jobNo);
                 });
             }
@@ -3039,7 +4707,7 @@
             if (btnPrintAll) {
                 btnPrintAll.addEventListener('click', () => {
                     const fresh = deriveWorkDirectionData(job, order, itemObj);
-                    const fullHtml = renderPage1Html(fresh, false) + renderPage2Html(fresh) + renderPage3Html(fresh) + renderPage4Html(fresh) + renderPage5Html(fresh);
+                    const fullHtml = renderWorkDirectionPagesHtml(fresh, 'all', false);
                     openPrintWindow(fullHtml, fresh.jobNo);
                 });
             }
@@ -3053,14 +4721,92 @@
 
     function printFullWorkDirection(job, order = null, itemObj = null) {
         if (!job) return;
-        const fresh = deriveWorkDirectionData(job, order, itemObj);
-        const fullHtml = renderPage1Html(fresh, false) + renderPage2Html(fresh) + renderPage3Html(fresh) + renderPage4Html(fresh) + renderPage5Html(fresh);
-        openPrintWindow(fullHtml, fresh.jobNo);
+        const doPrint = () => {
+            const fresh = deriveWorkDirectionData(job, order, itemObj);
+            const fullHtml = renderWorkDirectionPagesHtml(fresh, 'all', false);
+            openPrintWindow(fullHtml, fresh.jobNo);
+        };
+        if (wdProfileImgCache.size === 0) {
+            hydrateProfileImagesFromSupabase(() => doPrint());
+        } else {
+            doPrint();
+        }
+    }
+
+    function openWorkDirectionInNewTab(jobOrNo, order = null, itemObj = null) {
+        let job = (jobOrNo && typeof jobOrNo === 'object') ? jobOrNo : null;
+        let jobNo = job ? String(job.job_no || '').trim() : String(jobOrNo || '').trim();
+        let jobId = job ? String(job.id || '').trim() : '';
+
+        if (!job && jobNo) {
+            try {
+                const list = (window.ERPState && typeof window.ERPState.getJobs === 'function')
+                    ? window.ERPState.getJobs()
+                    : JSON.parse(localStorage.getItem('gsworld_erp_jobs_v1') || '[]');
+                const keyUp = jobNo.toUpperCase();
+                job = (list || []).find(j =>
+                    j && (
+                        String(j.job_no || '').trim().toUpperCase() === keyUp ||
+                        String(j.id || '').trim() === jobNo
+                    )
+                ) || null;
+                if (job) {
+                    jobNo = String(job.job_no || jobNo).trim();
+                    jobId = String(job.id || '').trim();
+                }
+            } catch (_) {}
+        }
+
+        if (!job && !jobNo) return false;
+
+        const linkedOrder = order || (job ? resolveLinkedOrder(job, null) : null);
+        const resolvedItem = itemObj
+            || (linkedOrder && Array.isArray(linkedOrder.items) && job && job.item_index !== undefined && job.item_index !== null
+                ? linkedOrder.items[Number(job.item_index)] || null
+                : null);
+
+        if (job) {
+            writeWorkDirectionHandoff(job, linkedOrder, resolvedItem);
+        }
+
+        const q = new URLSearchParams();
+        if (jobNo) q.set('job', jobNo);
+        if (jobId) q.set('jobId', jobId);
+        const orderNo = (job && (job.sales_no || job.order_no)) || (linkedOrder && (linkedOrder.sales_no || linkedOrder.order_no)) || '';
+        if (orderNo) q.set('order', String(orderNo).replace(/-#\d+$/i, '').trim());
+        if (job && job.item_index !== undefined && job.item_index !== null && job.item_index !== '') {
+            q.set('item', String(job.item_index));
+        }
+
+        const targetUrl = `work-direction.html?${q.toString()}`;
+        const opened = window.open(targetUrl, '_blank');
+        if (opened) {
+            try { opened.focus(); } catch (_) {}
+            return true;
+        }
+
+        // Fallback via synthetic _blank anchor click
+        try {
+            const a = document.createElement('a');
+            a.href = targetUrl;
+            a.target = '_blank';
+            a.rel = 'opener';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            return true;
+        } catch (_) {
+            return false;
+        }
     }
 
     window.ERPWorkDirection = {
         deriveWorkDirectionData,
+        computeLouvreFlexSpec,
         mountWorkDirectionIntoContainer,
-        printFullWorkDirection
+        printFullWorkDirection,
+        openWorkDirectionInNewTab,
+        writeWorkDirectionHandoff,
+        readWorkDirectionHandoff
     };
 })();

@@ -149,12 +149,13 @@ const ERP_EMPLOYEE_LEVELS = {
     },
     'Level C': {
         level: 'Level C',
-        label_en: 'Level C — Order Entry & Work Direction Creation',
-        label_ko: 'Level C — 오더 입력 및 작업지시서 생성 등급',
-        description: 'Can enter orders and generate factory Work Directions (Job Sheets)',
-        description_ko: '오더를 입력하고 작업지시서(Work Direction)를 생성할 수 있는 등급',
-        allowed_views: ['dashboard', 'contacts', 'orders', 'workstatus', 'inventory', 'analysis'],
-        default_view: 'orders',
+        label_en: 'Level C — Job Status, Inventory Status & 3D Map',
+        label_ko: 'Level C — 작업현황·재고현황·3D맵 권한',
+        description: 'Access to Dashboard, Job Status, Inventory Status, 3D Map & Analysis (Contacts, Orders, Profile DB & Part DB restricted)',
+        description_ko: '대시보드, 작업현황, Inventory Status, 3D MAP, 분석 열람 등급 (Contacts, Orders, Profile DB, Part DB 제한)',
+        allowed_views: ['dashboard', 'workstatus', 'inventory', 'analysis'],
+        restricted_inv_tabs: ['profiles', 'parts'],
+        default_view: 'dashboard',
         is_admin: false,
         bg: '#ecfdf5',
         fg: '#047857'
@@ -201,7 +202,7 @@ const ERP_EMPLOYEE_LEVELS = {
 const ERP_ROLE_PERMISSIONS = {
     'Level A': ['dashboard', 'contacts', 'orders', 'workstatus', 'inventory', 'analysis', 'accounting', 'settings'],
     'Level B': ['dashboard', 'contacts', 'orders', 'accounting', 'analysis'],
-    'Level C': ['dashboard', 'contacts', 'orders', 'workstatus', 'inventory', 'analysis'],
+    'Level C': ['dashboard', 'workstatus', 'inventory', 'analysis'],
     'Level D': ['dashboard', 'contacts', 'orders', 'workstatus', 'analysis'],
     'Level E': ['dashboard', 'workstatus', 'inventory', 'analysis'],
     'Level F': ['workstatus'],

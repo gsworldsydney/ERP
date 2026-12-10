@@ -127,6 +127,9 @@ function hydrateCalcSpecStateFromOrderItem(item, parentOrder = null) {
     calcSpecState.oztechBackHeightMm = spec.back_height_mm ? String(spec.back_height_mm) : '';
     calcSpecState.oztechHeightMm = spec.height_mm ? String(spec.height_mm) : '';
     calcSpecState.louvreHeightMm = spec.height_mm ? String(spec.height_mm) : '';
+    const savedExclPostQty = Math.max(0, parseInt(spec.excluded_post_qty ?? ord.excluded_post_qty ?? 0, 10) || 0);
+    calcSpecState.louvreNoPosts = savedExclPostQty > 0;
+    calcSpecState.louvreNoPostQty = savedExclPostQty > 0 ? savedExclPostQty : 4;
     const editOhL = Number(spec.overhang_left_mm) || 0;
     const editOhR = Number(spec.overhang_right_mm) || 0;
     calcSpecState.oztechOverhang = Boolean(editOhL > 0 || editOhR > 0 || spec.overhang_summary);
@@ -4466,9 +4469,33 @@ function recalculateNewOrderForm(triggerSource = '') {
             ? getLouvreBladeSpanResolution(curProd, curRawProj)
             : null;
         if (spanInfo && spanInfo.exact) {
+            let lfExtraBarHtml = '';
+            if (calcSpecState.louvreModel === 'louvre_flex' && window.ERPWorkDirection && typeof window.ERPWorkDirection.computeLouvreFlexSpec === 'function') {
+                const lfPreview = window.ERPWorkDirection.computeLouvreFlexSpec({
+                    widthMm: Math.max(100, parseFloat(calcSpecState.widthMm) || 3500),
+                    projMm: curRawProj,
+                    frontHeightMm: parseInt(calcSpecState.louvreHeightMm, 10) || 2400,
+                    excludedPostQty: calcSpecState.louvreNoPosts ? (parseInt(calcSpecState.louvreNoPostQty, 10) || 0) : 0,
+                    hasGutterLed: calcSpecState.louvreLed === 'gutter_led',
+                    hasDimmer: Boolean(calcSpecState.louvreDimmer),
+                    pcApplied: 'YES'
+                });
+                const isMotorWarn = String(lfPreview.motorSize || '').toUpperCase().includes('NOT SUPPORTED');
+                lfExtraBarHtml = `
+                    <span style="opacity:0.45;">|</span>
+                    <span>Module: <strong>${escapeOrdersHtml(lfPreview.moduleName)}</strong></span>
+                    <span style="opacity:0.45;">|</span>
+                    <span>Stopper: <strong>F ${lfPreview.frontStopper} / B ${lfPreview.backStopper}mm</strong></span>
+                    <span style="opacity:0.45;">|</span>
+                    <span>Folded: <strong>${lfPreview.foldedDimension}mm</strong></span>
+                    <span style="opacity:0.45;">|</span>
+                    <span style="${isMotorWarn ? 'color:#dc2626; font-weight:900;' : ''}">Motor: <strong>${escapeOrdersHtml(lfPreview.motorSize)}</strong> (${lfPreview.bladeWeightKg}kg)</span>
+                `;
+            }
             louvreHelperEl.innerHTML = `
-                <div style="margin-top:-6px; padding:6px 11px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:6px; font-size:12px; font-weight:700; color:#1e40af; display:inline-flex; align-items:center; gap:6px;">
+                <div style="margin-top:-6px; padding:6px 11px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:6px; font-size:12px; font-weight:700; color:#1e40af; display:inline-flex; flex-wrap:wrap; align-items:center; gap:6px;">
                     <span>✓ ${tOrders(`Buildable Blade Span: ${spanInfo.exact.blades} Blades (${spanInfo.exact.min} ~ ${spanInfo.exact.max} mm)`, `제작 가능 블레이드 구간: ${spanInfo.exact.blades} Blades (${spanInfo.exact.min} ~ ${spanInfo.exact.max} mm)`)}</span>
+                    ${lfExtraBarHtml}
                 </div>
             `;
         } else if (spanInfo && (spanInfo.prev || spanInfo.next)) {
@@ -4773,6 +4800,9 @@ function recalculateNewOrderForm(triggerSource = '') {
         back_height_mm: backHeightMm,
         height_mm: singleHeightMm,
         height_summary: heightSummary,
+        excluded_post_qty: (calcSpecState.category === 'LOUVRE' && calcSpecState.louvreNoPosts)
+            ? Math.max(0, parseInt(calcSpecState.louvreNoPostQty, 10) || 0)
+            : 0,
         overhang_left_mm: overhangLeftMm,
         overhang_right_mm: overhangRightMm,
         overhang_summary: overhangSummary,
@@ -5703,6 +5733,7 @@ function generateJobSheetForOrder(orderId, openModalImmediately = true, itemInde
             back_height_mm: specSource.back_height_mm ?? null,
             height_mm: specSource.height_mm ?? null,
             height_summary: specSource.height_summary || '',
+            excluded_post_qty: Number(specSource.excluded_post_qty ?? order.excluded_post_qty ?? 0) || 0,
             overhang_left_mm: specSource.overhang_left_mm ?? 0,
             overhang_right_mm: specSource.overhang_right_mm ?? 0,
             overhang_summary: specSource.overhang_summary || '',
@@ -5782,10 +5813,7 @@ function generateJobSheetForOrder(orderId, openModalImmediately = true, itemInde
 let activeModalWorkDirectionCtx = null;
 
 function openJobSheetModal(job, order = null, itemObj = null) {
-    const modal = document.getElementById('jobSheetModal');
-    const badge = document.getElementById('jobSheetModalBadge');
-    const body = document.getElementById('jobSheetModalBody');
-    if (!modal || !body || !job) return;
+    if (!job) return;
 
     if (!order) {
         const orders = getOrdersList();
@@ -5793,6 +5821,19 @@ function openJobSheetModal(job, order = null, itemObj = null) {
     }
 
     const spec = itemObj || (Array.isArray(order?.items) && job.item_index !== undefined ? order.items[job.item_index] : null) || job || order;
+
+    // Open Work Direction in a dedicated new browser tab so multiple sheets can be viewed simultaneously
+    if (window.ERPWorkDirection && typeof window.ERPWorkDirection.openWorkDirectionInNewTab === 'function') {
+        if (window.ERPWorkDirection.openWorkDirectionInNewTab(job, order, spec)) {
+            return;
+        }
+    }
+
+    const modal = document.getElementById('jobSheetModal');
+    const badge = document.getElementById('jobSheetModalBadge');
+    const body = document.getElementById('jobSheetModalBody');
+    if (!modal || !body) return;
+
     activeModalWorkDirectionCtx = { job, order, itemObj: spec };
 
     if (badge) badge.textContent = job.job_no;
@@ -6533,6 +6574,9 @@ window.OrdersModule = {
             expandedSalesOrderIds.clear();
         }
         activeOrdersTab = tabName;
+        try {
+            window.history.replaceState(null, '', `orders.html?tab=${tabName}`);
+        } catch (_) {}
         renderOrdersModule();
     }
 };

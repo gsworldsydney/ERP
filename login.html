@@ -296,14 +296,15 @@
         </div>
     </main>
 
-    <script src="js/config.js?v=89"></script>
-    <script src="js/i18n.js?v=89"></script>
-    <script src="js/theme-motion.js?v=91"></script>
+    <script src="js/config.js?v=96"></script>
+    <script src="js/i18n.js?v=114"></script>
+    <script src="js/theme-motion.js?v=114"></script>
     <script>
         (function () {
             'use strict';
 
             const STORAGE_KEY_EMPLOYEE_AUTH = 'gsworld_erp_employee_auth_v1';
+            const STORAGE_KEY_AUTH_MIRROR = 'gsworld_erp_active_auth_mirror_v1';
             const STORAGE_KEY_SUPABASE = 'gsworld_erp_supabase_config';
             const MODULE_PAGES = {
                 dashboard: 'index.html',
@@ -317,7 +318,8 @@
 
             const params = new URLSearchParams(window.location.search);
             if (params.get('logout') === '1') {
-                sessionStorage.removeItem(STORAGE_KEY_EMPLOYEE_AUTH);
+                try { sessionStorage.removeItem(STORAGE_KEY_EMPLOYEE_AUTH); } catch (_) {}
+                try { localStorage.removeItem(STORAGE_KEY_AUTH_MIRROR); } catch (_) {}
             } else {
                 try {
                     const existing = JSON.parse(sessionStorage.getItem(STORAGE_KEY_EMPLOYEE_AUTH) || 'null');
@@ -451,11 +453,13 @@
                             return;
                         }
 
-                        sessionStorage.setItem(STORAGE_KEY_EMPLOYEE_AUTH, JSON.stringify({
+                        const authPayload = JSON.stringify({
                             login_id: matchedCard.login_id || matchedCard.card_id,
                             card_id: matchedCard.card_id || '',
                             email: matchedCard.email || ''
-                        }));
+                        });
+                        sessionStorage.setItem(STORAGE_KEY_EMPLOYEE_AUTH, authPayload);
+                        try { localStorage.setItem(STORAGE_KEY_AUTH_MIRROR, authPayload); } catch (_) {}
 
                         const nextUrl = params.get('next') || resolveDefaultPageForEmployee(matchedCard);
                         window.location.replace(nextUrl);
@@ -471,10 +475,12 @@
                             (lowerId === 'admin' && acc.role === 'Admin')
                         );
                         if (preset && (rawPw === (preset.password_plain || '1234') || rawPw === 'admin')) {
-                            sessionStorage.setItem(STORAGE_KEY_EMPLOYEE_AUTH, JSON.stringify({
+                            const authPayload = JSON.stringify({
                                 login_id: preset.login_id,
                                 card_id: preset.card_id || ''
-                            }));
+                            });
+                            sessionStorage.setItem(STORAGE_KEY_EMPLOYEE_AUTH, authPayload);
+                            try { localStorage.setItem(STORAGE_KEY_AUTH_MIRROR, authPayload); } catch (_) {}
                             const nextUrl = params.get('next') || MODULE_PAGES[preset.default_view] || 'index.html';
                             window.location.replace(nextUrl);
                             return;

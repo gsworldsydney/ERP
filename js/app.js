@@ -36,7 +36,57 @@
         settings: 'settings.html'
     };
 
+    const MODULE_TITLES = {
+        dashboard: 'Dashboard — GSWORLD TOTAL ERP SYSTEM',
+        contacts: '1. Contacts — GSWORLD TOTAL ERP SYSTEM',
+        orders: '2. Orders — GSWORLD TOTAL ERP SYSTEM',
+        workstatus: '3. Job Status — GSWORLD TOTAL ERP SYSTEM',
+        inventory: '4. Inventory / BOM — GSWORLD TOTAL ERP SYSTEM',
+        analysis: 'Analysis & Statistics — GSWORLD TOTAL ERP SYSTEM',
+        accounting: '5. Accounting & Sales — GSWORLD TOTAL ERP SYSTEM',
+        settings: '6. Settings — GSWORLD TOTAL ERP SYSTEM'
+    };
+
+    const STORAGE_KEY_EMPLOYEE_AUTH = 'gsworld_erp_employee_auth_v1';
+    const STORAGE_KEY_AUTH_MIRROR = 'gsworld_erp_active_auth_mirror_v1';
+
+    const IS_EMBEDDED_FRAME = (function () {
+        try {
+            if (window.name === 'erpContentFrame') return true;
+        } catch (_) {}
+        try {
+            if (new URLSearchParams(window.location.search).get('embed') === '1') return true;
+        } catch (_) {}
+        try {
+            if (window.frameElement && window.frameElement.id === 'erpContentFrame') return true;
+        } catch (_) {}
+        return false;
+    })();
+
+    function isPersistentShellHost() {
+        if (IS_EMBEDDED_FRAME) return false;
+        return Boolean(document.getElementById('erpContentFrame'));
+    }
+
+    function parseShellRouteFromSearch(searchStr = window.location.search) {
+        const params = new URLSearchParams(searchStr || '');
+        const rawPage = String(params.get('page') || params.get('module') || '').trim().toLowerCase();
+        const mod = ALL_MODULES.includes(rawPage) ? rawPage : 'dashboard';
+        const extra = {};
+        params.forEach((val, key) => {
+            if (key !== 'page' && key !== 'module' && key !== 'embed') {
+                extra[key] = val;
+            }
+        });
+        return { mod, params: extra };
+    }
+
     function detectCurrentPageModule() {
+        if (!IS_EMBEDDED_FRAME) {
+            const q = new URLSearchParams(window.location.search || '');
+            const qMod = String(q.get('page') || q.get('module') || '').trim().toLowerCase();
+            if (ALL_MODULES.includes(qMod)) return qMod;
+        }
         const bodyPage = document.body && document.body.dataset ? document.body.dataset.page : '';
         if (bodyPage && ALL_MODULES.includes(bodyPage.toLowerCase())) {
             return bodyPage.toLowerCase();
@@ -50,27 +100,66 @@
         return 'dashboard';
     }
 
-    const STORAGE_KEY_EMPLOYEE_AUTH = 'gsworld_erp_employee_auth_v1';
+    function readRestoredEmployeeAuth() {
+        try {
+            const rawSession = sessionStorage.getItem(STORAGE_KEY_EMPLOYEE_AUTH);
+            if (rawSession) {
+                const parsed = JSON.parse(rawSession);
+                if (parsed && (parsed.login_id || parsed.card_id || parsed.email)) {
+                    // Mirror for same-tab embedded child iframes (supports file:// partitioned sessionStorage)
+                    if (!IS_EMBEDDED_FRAME) {
+                        try { localStorage.setItem(STORAGE_KEY_AUTH_MIRROR, JSON.stringify(parsed)); } catch (_) {}
+                    }
+                    return parsed;
+                }
+            }
+        } catch (_) {}
 
-    function buildLoginRedirectUrl() {
-        const pathParts = (window.location.pathname || '').split(/[\\/]/);
-        const currentFile = pathParts[pathParts.length - 1] || 'index.html';
-        const nextTarget = currentFile + (window.location.search || '');
-        return `login.html?next=${encodeURIComponent(nextTarget)}`;
+        // Embedded child frame fallback when browser partitions sessionStorage inside iframes
+        if (IS_EMBEDDED_FRAME) {
+            try {
+                const rawMirror = localStorage.getItem(STORAGE_KEY_AUTH_MIRROR);
+                if (rawMirror) {
+                    const parsedMirror = JSON.parse(rawMirror);
+                    if (parsedMirror && (parsedMirror.login_id || parsedMirror.card_id || parsedMirror.email)) {
+                        try { sessionStorage.setItem(STORAGE_KEY_EMPLOYEE_AUTH, JSON.stringify(parsedMirror)); } catch (_) {}
+                        return parsedMirror;
+                    }
+                }
+            } catch (_) {}
+        }
+        return null;
     }
 
-    // Immediate pre-paint redirect to dedicated login.html when unauthenticated
+    function buildLoginRedirectUrl() {
+        try {
+            const pathParts = (window.location.pathname || '').split(/[\\/]/);
+            const currentFile = pathParts[pathParts.length - 1] || 'index.html';
+            const cleanSearch = (window.location.search || '')
+                .replace(/([?&])embed=1(&|$)/, '$1')
+                .replace(/[?&]$/, '');
+            const nextTarget = currentFile + cleanSearch;
+            return `login.html?next=${encodeURIComponent(nextTarget)}`;
+        } catch (_) {
+            return 'login.html';
+        }
+    }
+
+    // Immediate pre-paint redirect to dedicated login.html when unauthenticated (Shell / standalone only)
     (function enforceImmediateLoginRedirect() {
+        if (IS_EMBEDDED_FRAME) return;
         try {
             const pathLower = (window.location.pathname || '').toLowerCase();
             if (pathLower.endsWith('login.html') || pathLower.endsWith('portal.html')) return;
-            const rawAuth = sessionStorage.getItem(STORAGE_KEY_EMPLOYEE_AUTH);
-            const parsed = rawAuth ? JSON.parse(rawAuth) : null;
-            if (!parsed || (!parsed.login_id && !parsed.card_id && !parsed.email)) {
+            const parsed = readRestoredEmployeeAuth();
+            if (!parsed) {
+                const targetLoginUrl = buildLoginRedirectUrl();
                 document.documentElement.style.visibility = 'hidden';
-                window.location.replace(buildLoginRedirectUrl());
+                window.location.replace(targetLoginUrl);
             }
-        } catch (_) {}
+        } catch (_) {
+            document.documentElement.style.visibility = 'visible';
+        }
     })();
 
     let activeModule = 'dashboard';
@@ -164,10 +253,34 @@
             is_admin: Boolean(levelInfo.is_admin),
             role_label: empCard.card_type || level,
             allowed_views: levelInfo.allowed_views,
+            restricted_inv_tabs: Array.isArray(levelInfo.restricted_inv_tabs) ? levelInfo.restricted_inv_tabs : [],
             default_view: levelInfo.default_view,
             description: levelInfo.description,
             description_ko: levelInfo.description_ko
         };
+    }
+
+    function getRestrictedInventoryTabs() {
+        if (adminOverride) return [];
+        let emp = activeEmployee;
+        if (!isEmployeeAuthenticated) {
+            try {
+                const restored = readRestoredEmployeeAuth();
+                if (restored && (restored.login_id || restored.card_id || restored.email)) {
+                    emp = getEmployeeAccount(restored.login_id || restored.card_id || restored.email);
+                    if (emp && emp.is_admin) return [];
+                }
+            } catch (_) {}
+        }
+        if (emp && Array.isArray(emp.restricted_inv_tabs)) {
+            return emp.restricted_inv_tabs;
+        }
+        const lvl = String((emp && (emp.level || emp.role)) || '').trim();
+        if (typeof ERP_EMPLOYEE_LEVELS !== 'undefined' && ERP_EMPLOYEE_LEVELS[lvl] && Array.isArray(ERP_EMPLOYEE_LEVELS[lvl].restricted_inv_tabs)) {
+            return ERP_EMPLOYEE_LEVELS[lvl].restricted_inv_tabs;
+        }
+        if (lvl === 'Level C') return ['profiles', 'parts'];
+        return [];
     }
 
     function getEmployeeAccount(loginIdOrRole) {
@@ -431,6 +544,23 @@
                     : String((inv || []).length);
             }
 
+            const profItems = (inv || []).filter(i => i && (i.item_type || 'PROFILE') !== 'PART');
+            const profCount = profItems.length;
+            const fullInvCount = profItems.filter(i => (Array.isArray(i.rack_locations) && i.rack_locations.length > 0) || Number(i.stock_qty) > 0).length;
+            let partCount = (inv || []).filter(i => i && i.item_type === 'PART').length;
+            if (partCount === 0) {
+                try {
+                    const localParts = JSON.parse(localStorage.getItem('gsworld_erp_parts_db_v1') || '[]');
+                    if (Array.isArray(localParts) && localParts.length > 0) partCount = localParts.length;
+                } catch (_) {}
+            }
+            const navInvFull = document.getElementById('navBadgeInvFull');
+            if (navInvFull) navInvFull.textContent = String(fullInvCount);
+            const navInvProf = document.getElementById('navBadgeInvProfiles');
+            if (navInvProf) navInvProf.textContent = String(profCount);
+            const navInvParts = document.getElementById('navBadgeInvParts');
+            if (navInvParts) navInvParts.textContent = String(partCount);
+
             const navInvStatus = document.getElementById('navBadgeInvStatus');
             if (navInvStatus) {
                 navInvStatus.textContent = String((inv || []).length);
@@ -491,7 +621,12 @@
             existingLogoutBtn.dataset.boundLogout = 'true';
             existingLogoutBtn.addEventListener('click', () => {
                 isEmployeeAuthenticated = false;
-                sessionStorage.removeItem(STORAGE_KEY_EMPLOYEE_AUTH);
+                try { sessionStorage.removeItem(STORAGE_KEY_EMPLOYEE_AUTH); } catch (_) {}
+                try { localStorage.removeItem(STORAGE_KEY_AUTH_MIRROR); } catch (_) {}
+                if (IS_EMBEDDED_FRAME && window.parent && window.parent !== window) {
+                    try { window.parent.postMessage({ type: 'ERP_CHILD_SYNC', event: 'logout' }, '*'); } catch (_) {}
+                    try { window.parent.location.replace('login.html?logout=1'); return; } catch (_) {}
+                }
                 window.location.replace('login.html?logout=1');
             });
         }
@@ -683,6 +818,17 @@
             } else {
                 invSubmenu.style.display = '';
                 invSubmenu.classList.toggle('expanded', activeModule === 'inventory');
+                const restrictedInvTabs = getRestrictedInventoryTabs();
+                invSubmenu.querySelectorAll('.nav-subitem[data-inv-tab]').forEach(subEl => {
+                    const tabKey = subEl.getAttribute('data-inv-tab');
+                    if (restrictedInvTabs.includes(tabKey)) {
+                        subEl.classList.add('hidden');
+                        subEl.style.display = 'none';
+                    } else {
+                        subEl.classList.remove('hidden');
+                        subEl.style.display = '';
+                    }
+                });
             }
         }
 
@@ -691,6 +837,17 @@
                 ? activeEmployee.default_view
                 : (allowedViews[0] || 'dashboard');
             switchModule(targetView);
+        } else if (activeModule === 'inventory') {
+            const restrictedInvTabs = getRestrictedInventoryTabs();
+            const curInvTab = activeShellSubTabs.inventory || new URLSearchParams(window.location.search).get('tab') || '';
+            if (curInvTab && restrictedInvTabs.includes(curInvTab)) {
+                activeShellSubTabs.inventory = 'full-inventory';
+                if (isPersistentShellHost()) {
+                    navigateShell('inventory', { tab: 'full-inventory' }, { animate: false, replaceHistory: true });
+                } else if (window.InventoryModule && typeof window.InventoryModule.setMainView === 'function') {
+                    window.InventoryModule.setMainView('full-inventory');
+                }
+            }
         }
     }
 
@@ -718,9 +875,178 @@
         updateGlobalSidebarBadges();
     }
 
-    function switchModule(moduleName) {
+    let activeShellSubTabs = {
+        orders: 'new-order',
+        workstatus: 'board',
+        inventory: 'full-inventory'
+    };
+    let currentFrameModule = '';
+
+    function syncSidebarSubmenuHighlight(mod, tabVal = '') {
+        if (mod === 'orders') {
+            const effective = tabVal || activeShellSubTabs.orders || 'new-order';
+            activeShellSubTabs.orders = effective;
+            document.querySelectorAll('#navSubmenuOrders .nav-subitem[data-orders-tab]').forEach(el => {
+                el.classList.toggle('active', el.dataset.ordersTab === effective);
+            });
+        } else {
+            document.querySelectorAll('#navSubmenuOrders .nav-subitem.active').forEach(el => el.classList.remove('active'));
+        }
+
+        if (mod === 'workstatus') {
+            const effective = tabVal || activeShellSubTabs.workstatus || 'board';
+            activeShellSubTabs.workstatus = effective;
+            document.querySelectorAll('#navSubmenuWorkstatus .nav-subitem[data-ws-tab]').forEach(el => {
+                el.classList.toggle('active', el.getAttribute('data-ws-tab') === effective);
+            });
+        } else {
+            document.querySelectorAll('#navSubmenuWorkstatus .nav-subitem.active').forEach(el => el.classList.remove('active'));
+        }
+
+        if (mod === 'inventory') {
+            const restrictedInvTabs = getRestrictedInventoryTabs();
+            let effective = tabVal || activeShellSubTabs.inventory || 'full-inventory';
+            if (restrictedInvTabs.includes(effective)) {
+                effective = 'full-inventory';
+            }
+            activeShellSubTabs.inventory = effective;
+            document.querySelectorAll('#navSubmenuInventory .nav-subitem[data-inv-tab]').forEach(el => {
+                el.classList.toggle('active', el.getAttribute('data-inv-tab') === effective);
+            });
+        } else {
+            document.querySelectorAll('#navSubmenuInventory .nav-subitem.active').forEach(el => el.classList.remove('active'));
+        }
+    }
+
+    function buildEmbeddedFrameUrl(mod, paramsObj = {}) {
+        const baseFile = MODULE_PAGES[mod] || 'index.html';
+        const q = new URLSearchParams();
+        Object.entries(paramsObj || {}).forEach(([k, v]) => {
+            if (v !== undefined && v !== null && v !== '' && k !== 'page' && k !== 'module' && k !== 'embed') {
+                q.set(k, String(v));
+            }
+        });
+        q.set('embed', '1');
+        return `${baseFile}?${q.toString()}`;
+    }
+
+    function updateShellBrowserUrl(mod, paramsObj = {}, replaceOnly = false) {
+        if (!isPersistentShellHost()) return;
+        try {
+            const q = new URLSearchParams();
+            if (mod && mod !== 'dashboard') {
+                q.set('page', mod);
+            }
+            Object.entries(paramsObj || {}).forEach(([k, v]) => {
+                if (v !== undefined && v !== null && v !== '' && k !== 'page' && k !== 'module' && k !== 'embed') {
+                    q.set(k, String(v));
+                }
+            });
+            const queryStr = q.toString();
+            const nextRelUrl = queryStr ? `index.html?${queryStr}` : 'index.html';
+            const curRelUrl = 'index.html' + (window.location.search || '');
+            if (MODULE_TITLES[mod]) {
+                document.title = MODULE_TITLES[mod];
+            }
+            if (nextRelUrl === curRelUrl) return;
+            if (replaceOnly) {
+                window.history.replaceState({ mod, params: paramsObj }, '', nextRelUrl);
+            } else {
+                window.history.pushState({ mod, params: paramsObj }, '', nextRelUrl);
+            }
+        } catch (_) {}
+    }
+
+    function tryInFrameSubTabDispatch(frameEl, mod, paramsObj = {}) {
+        if (!frameEl || currentFrameModule !== mod) return false;
+        try {
+            const fw = frameEl.contentWindow;
+            if (!fw) return false;
+
+            if (mod === 'orders' && fw.OrdersModule) {
+                if (paramsObj.customerCardId && typeof fw.OrdersModule.startNewOrderForCustomer === 'function') {
+                    fw.OrdersModule.startNewOrderForCustomer(paramsObj.customerCardId);
+                    if (paramsObj.jobNo && typeof fw.OrdersModule.openJobSheetModalByJobNo === 'function') {
+                        fw.OrdersModule.openJobSheetModalByJobNo(paramsObj.jobNo);
+                    }
+                    return true;
+                }
+                if (paramsObj.tab && typeof fw.OrdersModule.switchSubTab === 'function') {
+                    fw.OrdersModule.switchSubTab(paramsObj.tab);
+                    if (paramsObj.jobNo && typeof fw.OrdersModule.openJobSheetModalByJobNo === 'function') {
+                        fw.OrdersModule.openJobSheetModalByJobNo(paramsObj.jobNo);
+                    }
+                    return true;
+                }
+                if (paramsObj.jobNo && typeof fw.OrdersModule.openJobSheetModalByJobNo === 'function') {
+                    fw.OrdersModule.openJobSheetModalByJobNo(paramsObj.jobNo);
+                    return true;
+                }
+            }
+
+            if (mod === 'workstatus' && fw.WorkStatusModule) {
+                if (paramsObj.tab && typeof fw.WorkStatusModule.setSubTab === 'function') {
+                    fw.WorkStatusModule.setSubTab(paramsObj.tab);
+                }
+                if (paramsObj.jobId && typeof fw.WorkStatusModule.openJobSheet === 'function') {
+                    fw.WorkStatusModule.openJobSheet(paramsObj.jobId);
+                }
+                if (paramsObj.tab || paramsObj.jobId) return true;
+            }
+
+            if (mod === 'inventory' && fw.InventoryModule) {
+                if (paramsObj.tab && typeof fw.InventoryModule.setMainView === 'function') {
+                    fw.InventoryModule.setMainView(paramsObj.tab, paramsObj.focus || '');
+                    return true;
+                }
+            }
+        } catch (_) {
+            // Cross-origin / file:// fallback via postMessage
+            try {
+                if (frameEl.contentWindow && (paramsObj.tab || paramsObj.customerCardId || paramsObj.jobNo || paramsObj.jobId)) {
+                    frameEl.contentWindow.postMessage({
+                        type: 'ERP_SHELL_CMD',
+                        action: 'subtab',
+                        mod,
+                        params: paramsObj
+                    }, '*');
+                    return true;
+                }
+            } catch (_) {}
+        }
+
+        return false;
+    }
+
+    function requestParentShellNavigate(cleanMod, paramsObj = {}, options = {}) {
+        if (!IS_EMBEDDED_FRAME || !window.parent || window.parent === window) return false;
+        try {
+            if (window.parent.ERPApp && typeof window.parent.ERPApp.navigateShell === 'function') {
+                window.parent.ERPApp.navigateShell(cleanMod, paramsObj, options);
+                return true;
+            }
+        } catch (_) {}
+        try {
+            window.parent.postMessage({
+                type: 'ERP_CHILD_SYNC',
+                event: 'navigate',
+                mod: cleanMod,
+                params: paramsObj,
+                options
+            }, '*');
+            return true;
+        } catch (_) {}
+        return false;
+    }
+
+    function navigateShell(moduleName, paramsObj = {}, options = {}) {
         const cleanMod = String(moduleName || 'dashboard').replace(/^#/, '').toLowerCase();
         if (!ALL_MODULES.includes(cleanMod)) return;
+
+        // If called inside an embedded iframe, delegate straight up to the outer Shell
+        if (IS_EMBEDDED_FRAME && requestParentShellNavigate(cleanMod, paramsObj, options)) {
+            return;
+        }
 
         const allowedViews = adminOverride
             ? ALL_MODULES
@@ -734,7 +1060,153 @@
             return;
         }
 
+        if (!isPersistentShellHost()) {
+            const targetUrl = buildEmbeddedFrameUrl(cleanMod, paramsObj).replace(/[?&]embed=1\b/, '');
+            window.location.href = targetUrl;
+            return;
+        }
+
+        const animatePill = options.animate !== false;
+        const resolvedParams = { ...(paramsObj || {}) };
+        if (cleanMod === 'orders' && !resolvedParams.tab) {
+            resolvedParams.tab = activeShellSubTabs.orders || 'new-order';
+        } else if (cleanMod === 'workstatus' && !resolvedParams.tab) {
+            resolvedParams.tab = activeShellSubTabs.workstatus || 'board';
+        } else if (cleanMod === 'inventory') {
+            const restrictedInvTabs = getRestrictedInventoryTabs();
+            if (!resolvedParams.tab || restrictedInvTabs.includes(resolvedParams.tab)) {
+                resolvedParams.tab = 'full-inventory';
+            }
+        }
+
+        activeModule = cleanMod;
+        applyRolePermissionsUI();
+        syncSidebarSubmenuHighlight(cleanMod, resolvedParams.tab || '');
+
+        if (window.GSThemeMotion && typeof window.GSThemeMotion.positionNavPill === 'function') {
+            window.GSThemeMotion.positionNavPill(animatePill);
+        }
+
+        if (!options.skipHistory) {
+            updateShellBrowserUrl(cleanMod, resolvedParams, Boolean(options.replaceHistory));
+        } else if (MODULE_TITLES[cleanMod]) {
+            document.title = MODULE_TITLES[cleanMod];
+        }
+
+        const frameEl = document.getElementById('erpContentFrame');
+        if (frameEl) {
+            if (!options.forceReload && tryInFrameSubTabDispatch(frameEl, cleanMod, resolvedParams)) {
+                updateGlobalSidebarBadges();
+                return;
+            }
+            const nextSrc = buildEmbeddedFrameUrl(cleanMod, resolvedParams);
+            const pendingActions = { ...resolvedParams };
+            currentFrameModule = cleanMod;
+            frameEl.dataset.activeModule = cleanMod;
+            frameEl.onload = () => {
+                try {
+                    const fw = frameEl.contentWindow;
+                    const fd = frameEl.contentDocument;
+                    if (fd && fd.documentElement) {
+                        const curTheme = document.documentElement.getAttribute('data-theme') || 'light-glass';
+                        fd.documentElement.setAttribute('data-theme', curTheme);
+                    }
+                    if (pendingActions.customerCardId || pendingActions.jobNo || pendingActions.jobId) {
+                        setTimeout(() => tryInFrameSubTabDispatch(frameEl, cleanMod, pendingActions), 60);
+                    }
+                    if (fw && fw.ERPState) {
+                        updateGlobalSidebarBadges();
+                    }
+                } catch (_) {}
+            };
+            frameEl.src = nextSrc;
+        }
+
+        updateGlobalSidebarBadges();
+    }
+
+    function syncShellRouteFromChild(childMod, childUrlOrSearch = '') {
+        if (!isPersistentShellHost()) return;
+        const cleanMod = String(childMod || '').trim().toLowerCase();
+        if (!ALL_MODULES.includes(cleanMod)) return;
+
+        let searchPart = '';
+        const raw = String(childUrlOrSearch || '');
+        const qIdx = raw.indexOf('?');
+        if (qIdx !== -1) {
+            searchPart = raw.slice(qIdx);
+        } else if (raw.startsWith('?')) {
+            searchPart = raw;
+        }
+
+        const q = new URLSearchParams(searchPart);
+        const paramsObj = {};
+        q.forEach((v, k) => {
+            if (k !== 'embed' && k !== 'page' && k !== 'module') paramsObj[k] = v;
+        });
+
+        const modChanged = activeModule !== cleanMod;
+        activeModule = cleanMod;
+        currentFrameModule = cleanMod;
+        if (modChanged) {
+            applyRolePermissionsUI();
+        }
+        syncSidebarSubmenuHighlight(cleanMod, paramsObj.tab || '');
+        if (modChanged && window.GSThemeMotion && typeof window.GSThemeMotion.positionNavPill === 'function') {
+            window.GSThemeMotion.positionNavPill(true);
+        }
+        updateShellBrowserUrl(cleanMod, paramsObj, true);
+    }
+
+    function syncShellDataFromChild() {
+        if (!isPersistentShellHost()) return;
+        try {
+            if (window.ERPState) {
+                if (typeof window.ERPState.reloadFromStorage === 'function') {
+                    window.ERPState.reloadFromStorage();
+                } else if (typeof window.ERPState.init === 'function') {
+                    window.ERPState.init();
+                }
+            }
+            if (isEmployeeAuthenticated && activeEmployee) {
+                activeEmployee = getEmployeeAccount(activeEmployee.login_id || activeEmployee.card_id);
+                applyRolePermissionsUI();
+            }
+            updateGlobalSidebarBadges();
+        } catch (_) {}
+    }
+
+    function switchModule(moduleName, paramsObj = {}) {
+        const cleanMod = String(moduleName || 'dashboard').replace(/^#/, '').toLowerCase();
+        if (!ALL_MODULES.includes(cleanMod)) return;
+
         const targetSec = document.getElementById(`view-${cleanMod}`);
+        const hasCrossParams = paramsObj && Object.keys(paramsObj).length > 0;
+
+        // Inside an embedded child iframe: delegate to parent Shell ONLY when switching to ANOTHER module (or passing cross-module params)
+        if (IS_EMBEDDED_FRAME && (!targetSec || cleanMod !== activeModule || hasCrossParams)) {
+            if (requestParentShellNavigate(cleanMod, paramsObj)) {
+                return;
+            }
+        }
+
+        if (isPersistentShellHost()) {
+            navigateShell(cleanMod, paramsObj);
+            return;
+        }
+
+        const allowedViews = adminOverride
+            ? ALL_MODULES
+            : (activeEmployee.allowed_views || ALL_MODULES);
+
+        if (!allowedViews.includes(cleanMod)) {
+            alert(tApp(
+                `Current account (${activeEmployee.name} — ${activeEmployee.role}) does not have access to [${cleanMod.toUpperCase()}]. Enable 'View All Menus' or switch to an Admin account.`,
+                `현재 계정(${activeEmployee.name} — ${activeEmployee.role}) 권한으로는 [${cleanMod.toUpperCase()}] 메뉴에 접근할 수 없습니다.`
+            ));
+            return;
+        }
+
         if (!targetSec && MODULE_PAGES[cleanMod]) {
             window.location.href = MODULE_PAGES[cleanMod];
             return;
@@ -837,6 +1309,26 @@
             navEl.addEventListener('click', (e) => {
                 const mod = navEl.dataset.module;
                 if (!mod) return;
+
+                if (isPersistentShellHost()) {
+                    e.preventDefault();
+                    if (activeModule === mod) {
+                        if (mod === 'orders') {
+                            document.getElementById('navSubmenuOrders')?.classList.toggle('expanded');
+                        } else if (mod === 'workstatus') {
+                            document.getElementById('navSubmenuWorkstatus')?.classList.toggle('expanded');
+                        } else if (mod === 'inventory') {
+                            document.getElementById('navSubmenuInventory')?.classList.toggle('expanded');
+                        }
+                        if (window.GSThemeMotion && typeof window.GSThemeMotion.positionNavPill === 'function') {
+                            window.GSThemeMotion.positionNavPill(false);
+                        }
+                        return;
+                    }
+                    navigateShell(mod, {});
+                    return;
+                }
+
                 const targetSec = document.getElementById(`view-${mod}`);
                 if (targetSec) {
                     e.preventDefault();
@@ -853,7 +1345,6 @@
                         switchModule(mod);
                     }
                 } else {
-                    // Check RBAC before allowing multi-page navigation
                     const allowedViews = adminOverride
                         ? ALL_MODULES
                         : (activeEmployee.allowed_views || ALL_MODULES);
@@ -867,6 +1358,140 @@
                 }
             });
         });
+
+        if (isPersistentShellHost()) {
+            document.querySelectorAll('#navSubmenuOrders .nav-subitem[data-orders-tab]').forEach(subEl => {
+                subEl.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    const tab = subEl.dataset.ordersTab || 'new-order';
+                    navigateShell('orders', { tab });
+                });
+            });
+            document.querySelectorAll('#navSubmenuWorkstatus .nav-subitem[data-ws-tab]').forEach(subEl => {
+                subEl.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    const tab = subEl.getAttribute('data-ws-tab') || 'board';
+                    navigateShell('workstatus', { tab });
+                });
+            });
+            document.querySelectorAll('#navSubmenuInventory .nav-subitem[data-inv-tab]').forEach(subEl => {
+                subEl.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    const tab = subEl.getAttribute('data-inv-tab') || 'full-inventory';
+                    if (getRestrictedInventoryTabs().includes(tab)) {
+                        alert(tApp(
+                            `Current account (${activeEmployee.name} — ${activeEmployee.role}) does not have access to [${tab.toUpperCase()}].`,
+                            `현재 계정(${activeEmployee.name} — ${activeEmployee.role}) 권한으로는 해당 메뉴에 접근할 수 없습니다.`
+                        ));
+                        return;
+                    }
+                    navigateShell('inventory', { tab });
+                });
+            });
+
+            window.addEventListener('popstate', () => {
+                const route = parseShellRouteFromSearch(window.location.search);
+                navigateShell(route.mod, route.params, { skipHistory: true });
+            });
+
+            window.addEventListener('storage', (e) => {
+                if (!e || !e.key) return;
+                if (e.key.startsWith('gsworld_erp_') || e.key.startsWith('smart_factory_')) {
+                    syncShellDataFromChild();
+                }
+            });
+
+            window.addEventListener('message', (e) => {
+                const msg = e && e.data;
+                if (!msg || msg.type !== 'ERP_CHILD_SYNC') return;
+                if (msg.event === 'route') {
+                    syncShellRouteFromChild(msg.mod, msg.url || '');
+                } else if (msg.event === 'data') {
+                    syncShellDataFromChild();
+                } else if (msg.event === 'navigate' && msg.mod) {
+                    navigateShell(msg.mod, msg.params || {}, msg.options || {});
+                } else if (msg.event === 'logout') {
+                    isEmployeeAuthenticated = false;
+                    try { sessionStorage.removeItem(STORAGE_KEY_EMPLOYEE_AUTH); } catch (_) {}
+                    try { localStorage.removeItem(STORAGE_KEY_AUTH_MIRROR); } catch (_) {}
+                    window.location.replace('login.html?logout=1');
+                }
+            });
+        }
+
+        if (IS_EMBEDDED_FRAME && window.parent && window.parent !== window) {
+            const notifyParentRoute = (urlVal) => {
+                try {
+                    if (window.parent.ERPApp && typeof window.parent.ERPApp.syncShellRouteFromChild === 'function') {
+                        window.parent.ERPApp.syncShellRouteFromChild(activeModule, urlVal || window.location.search);
+                        return;
+                    }
+                } catch (_) {}
+                try {
+                    window.parent.postMessage({
+                        type: 'ERP_CHILD_SYNC',
+                        event: 'route',
+                        mod: activeModule,
+                        url: String(urlVal || window.location.search || '')
+                    }, '*');
+                } catch (_) {}
+            };
+
+            window.addEventListener('message', (e) => {
+                const msg = e && e.data;
+                if (!msg || msg.type !== 'ERP_SHELL_CMD') return;
+                if (msg.action === 'subtab') {
+                    const p = msg.params || {};
+                    if (activeModule === 'orders' && window.OrdersModule) {
+                        if (p.customerCardId && typeof window.OrdersModule.startNewOrderForCustomer === 'function') {
+                            window.OrdersModule.startNewOrderForCustomer(p.customerCardId);
+                        } else if (p.tab && typeof window.OrdersModule.switchSubTab === 'function') {
+                            window.OrdersModule.switchSubTab(p.tab);
+                        }
+                        if (p.jobNo && typeof window.OrdersModule.openJobSheetModalByJobNo === 'function') {
+                            window.OrdersModule.openJobSheetModalByJobNo(p.jobNo);
+                        }
+                    } else if (activeModule === 'workstatus' && window.WorkStatusModule) {
+                        if (p.tab && typeof window.WorkStatusModule.setSubTab === 'function') {
+                            window.WorkStatusModule.setSubTab(p.tab);
+                        }
+                        if (p.jobId && typeof window.WorkStatusModule.openJobSheet === 'function') {
+                            window.WorkStatusModule.openJobSheet(p.jobId);
+                        }
+                    } else if (activeModule === 'inventory' && window.InventoryModule) {
+                        if (p.tab && typeof window.InventoryModule.setMainView === 'function') {
+                            window.InventoryModule.setMainView(p.tab, p.focus || '');
+                        }
+                    }
+                } else if (msg.action === 'theme' && msg.theme) {
+                    if (window.GSThemeMotion && typeof window.GSThemeMotion.applyTheme === 'function') {
+                        window.GSThemeMotion.applyTheme(msg.theme, false);
+                    } else {
+                        document.documentElement.setAttribute('data-theme', msg.theme);
+                    }
+                } else if (msg.action === 'lang' && msg.lang) {
+                    if (window.ERPI18n && typeof window.ERPI18n.setLang === 'function') {
+                        window.ERPI18n.setLang(msg.lang);
+                    }
+                }
+            });
+
+            // Hook replaceState / pushState inside embedded modules so internal tab clicks sync outer sidebar & URL
+            try {
+                const origReplace = window.history.replaceState;
+                const origPush = window.history.pushState;
+                window.history.replaceState = function (state, title, url) {
+                    const res = origReplace.apply(this, arguments);
+                    notifyParentRoute(url);
+                    return res;
+                };
+                window.history.pushState = function (state, title, url) {
+                    const res = origPush.apply(this, arguments);
+                    notifyParentRoute(url);
+                    return res;
+                };
+            } catch (_) {}
+        }
 
         const roleSelect = document.getElementById('employeeRoleSelect');
         if (roleSelect) {
@@ -897,7 +1522,9 @@
         window.addEventListener('erp-language-changed', () => {
             applyRolePermissionsUI();
             updateLangButtonLabel();
-            refreshAllModules();
+            if (!isPersistentShellHost()) {
+                refreshAllModules();
+            }
         });
 
         window.addEventListener('erp-data-changed', () => {
@@ -906,6 +1533,17 @@
                 applyRolePermissionsUI();
             }
             updateGlobalSidebarBadges();
+            if (IS_EMBEDDED_FRAME && window.parent && window.parent !== window) {
+                try {
+                    if (window.parent.ERPApp && typeof window.parent.ERPApp.syncShellDataFromChild === 'function') {
+                        window.parent.ERPApp.syncShellDataFromChild();
+                        return;
+                    }
+                } catch (_) {}
+                try {
+                    window.parent.postMessage({ type: 'ERP_CHILD_SYNC', event: 'data' }, '*');
+                } catch (_) {}
+            }
         });
     }
 
@@ -1146,24 +1784,17 @@
     document.addEventListener('DOMContentLoaded', async () => {
         activeModule = detectCurrentPageModule();
 
+        // 1. Render all Lucide icons synchronously BEFORE any network await (eliminates 100% of icon pop-in/flicker!)
+        if (window.lucide && !IS_EMBEDDED_FRAME) {
+            try { window.lucide.createIcons(); } catch (_) {}
+        }
+
         initGlobalSupabaseShell();
         ensureErpEmployeeLoginGate();
         bindShellEvents();
-        syncGlobal3dInventoryOnStartup();
-        syncGlobalOrdersFromSupabaseOnStartup();
 
-        if (window.ContactsModule && typeof window.ContactsModule.init === 'function') {
-            await window.ContactsModule.init();
-        } else {
-            await syncEmployeeContactsFromSupabase();
-        }
-
-        // Check authenticated Employee session in sessionStorage
-        let restoredAuth = null;
-        try {
-            const rawAuth = sessionStorage.getItem(STORAGE_KEY_EMPLOYEE_AUTH);
-            if (rawAuth) restoredAuth = JSON.parse(rawAuth);
-        } catch (_) {}
+        // 2. Restore authenticated Employee session synchronously on Frame 0
+        const restoredAuth = readRestoredEmployeeAuth();
 
         if (restoredAuth && (restoredAuth.login_id || restoredAuth.card_id || restoredAuth.email)) {
             isEmployeeAuthenticated = true;
@@ -1172,25 +1803,97 @@
             document.documentElement.style.visibility = 'visible';
             const erpLayout = document.querySelector('.erp-layout');
             if (erpLayout) erpLayout.style.visibility = 'visible';
-        } else {
+        } else if (!IS_EMBEDDED_FRAME) {
             isEmployeeAuthenticated = false;
             openErpEmployeeLoginModal();
             return;
+        } else {
+            document.documentElement.style.visibility = 'visible';
         }
 
-        refreshAllModules();
+        applyRolePermissionsUI();
+        updateLangButtonLabel();
+        updateGlobalSidebarBadges();
+
+        // 3. Persistent Shell Mode: mount initial right-side iframe immediately without waiting for Supabase!
+        if (isPersistentShellHost()) {
+            const initialRoute = parseShellRouteFromSearch(window.location.search);
+            const allowedViews = adminOverride
+                ? ALL_MODULES
+                : (activeEmployee.allowed_views || ALL_MODULES);
+            const startMod = allowedViews.includes(initialRoute.mod)
+                ? initialRoute.mod
+                : (allowedViews.includes(activeEmployee.default_view) ? activeEmployee.default_view : (allowedViews[0] || 'dashboard'));
+            navigateShell(startMod, initialRoute.params, { animate: false, replaceHistory: true });
+            if (window.lucide) {
+                try { window.lucide.createIcons(); } catch (_) {}
+            }
+
+            // Background cloud syncs update badges & employee permissions smoothly without blocking UI
+            syncGlobal3dInventoryOnStartup();
+            syncGlobalOrdersFromSupabaseOnStartup();
+            await syncEmployeeContactsFromSupabase();
+            activeEmployee = getEmployeeAccount(restoredAuth.login_id || restoredAuth.card_id || restoredAuth.email);
+            adminOverride = Boolean(activeEmployee.is_admin);
+            applyRolePermissionsUI();
+            updateGlobalSidebarBadges();
+            return;
+        }
+
+        // 4. Embedded Child Frame (or standalone fallback): notify parent Shell & render active module
+        if (IS_EMBEDDED_FRAME && window.parent && window.parent !== window) {
+            let syncedDirect = false;
+            try {
+                if (window.parent.ERPApp && typeof window.parent.ERPApp.syncShellRouteFromChild === 'function') {
+                    window.parent.ERPApp.syncShellRouteFromChild(activeModule, window.location.search);
+                    syncedDirect = true;
+                }
+            } catch (_) {}
+            if (!syncedDirect) {
+                try {
+                    window.parent.postMessage({
+                        type: 'ERP_CHILD_SYNC',
+                        event: 'route',
+                        mod: activeModule,
+                        url: window.location.search || ''
+                    }, '*');
+                } catch (_) {}
+            }
+        } else {
+            syncGlobal3dInventoryOnStartup();
+            syncGlobalOrdersFromSupabaseOnStartup();
+        }
+
+        if (!IS_EMBEDDED_FRAME && window.ContactsModule && typeof window.ContactsModule.init === 'function') {
+            await window.ContactsModule.init();
+        } else if (activeModule === 'contacts' && window.ContactsModule && typeof window.ContactsModule.init === 'function') {
+            await window.ContactsModule.init();
+        } else if (!IS_EMBEDDED_FRAME) {
+            await syncEmployeeContactsFromSupabase();
+        }
+
+        if (restoredAuth) {
+            activeEmployee = getEmployeeAccount(restoredAuth.login_id || restoredAuth.card_id || restoredAuth.email);
+            adminOverride = Boolean(activeEmployee.is_admin);
+        }
         applyRolePermissionsUI();
         window.dispatchEvent(new CustomEvent('erp-role-changed', { detail: { employee: activeEmployee } }));
         updateLangButtonLabel();
         switchModule(activeModule);
 
-        if (window.lucide) lucide.createIcons();
+        if (window.lucide) window.lucide.createIcons();
     });
 
     window.ERPApp = {
         switchModule,
+        navigateShell,
+        syncShellRouteFromChild,
+        syncShellDataFromChild,
+        isPersistentShellHost,
+        isEmbeddedFrame: () => IS_EMBEDDED_FRAME,
         setEmployeeRole,
         getActiveEmployee: () => activeEmployee,
+        getRestrictedInventoryTabs,
         toggleAdminOverride: (val) => setEmployeeRole(activeEmployee.login_id, val),
         clearAllBusinessData,
         refreshAll: refreshAllModules,

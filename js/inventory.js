@@ -90,9 +90,9 @@
 
     const PRODUCT_LINES = ['FAA', 'WA', 'OZTECH', 'Genius', 'TruScreen', 'Louvre'];
 
-    // Internal UI State (Profiles DB & Parts DB separated)
+    // Internal UI State (Default: Inventory Status / full-inventory)
     const uiState = {
-        activeMainView: 'profiles', // 'profiles' | 'parts' | '3d-map'
+        activeMainView: 'full-inventory', // 'full-inventory' | 'profiles' | 'parts' | '3d-map'
         activeSubTab: 'profiles',   // 'profiles' | 'parts' | 'logs' | 'bom'
         searchQuery: '',
         profileOnRackOnly: false,
@@ -717,8 +717,8 @@
                         normalizedPartsList = Array.from(partMap.values());
                     }
 
-                    // Sync localStorage only when the 3D Map iframe isn't actively open
-                    if (uiState.activeMainView !== '3d-map') {
+                    // Sync localStorage only when the 3D Map / Full Inventory iframe isn't actively open
+                    if (!is3dIframeView()) {
                         try {
                             if (blocks.length > 0) {
                                 localStorage.setItem(STORAGE_KEY_3D_MAP, JSON.stringify({
@@ -751,7 +751,7 @@
                         : 'Split Mode (Fallback)';
                     uiState.last3dSyncMessage = `${dbModeLabel} · Profiles: ${normalizedProfilesList.length}${profUniqueNos ? ` (${profUniqueNos} Nos)` : ''} · Parts: ${normalizedPartsList.length} · Racks: ${blocks.length}`;
                     uiState.isSyncing3dDb = false;
-                    if (uiState.activeMainView !== '3d-map') {
+                    if (!is3dIframeView()) {
                         renderInventoryView();
                     }
                     return count;
@@ -764,7 +764,7 @@
                 uiState.last3dSyncAt = new Date().toLocaleTimeString('en-AU');
                 uiState.last3dSyncMessage = `3D Map Storage Synced (${localCount} Codes)`;
                 uiState.isSyncing3dDb = false;
-                if (uiState.activeMainView !== '3d-map') {
+                if (!is3dIframeView()) {
                     renderInventoryView();
                 }
                 return localCount;
@@ -784,7 +784,7 @@
                     uiState.last3dSyncAt = new Date().toLocaleTimeString('en-AU');
                     uiState.last3dSyncMessage = `3D Map Default Data Synced (${blocks.length} Racks · ${count} Codes)`;
                     uiState.isSyncing3dDb = false;
-                    if (uiState.activeMainView !== '3d-map') {
+                    if (!is3dIframeView()) {
                         renderInventoryView();
                     }
                     return count;
@@ -795,7 +795,7 @@
             const fallbackCount = syncFromLocal3dStorageToErp({ silentUi: true });
             if (fallbackCount > 0) {
                 uiState.isSyncing3dDb = false;
-                if (uiState.activeMainView !== '3d-map') {
+                if (!is3dIframeView()) {
                     renderInventoryView();
                 }
                 return fallbackCount;
@@ -803,7 +803,7 @@
         }
 
         uiState.isSyncing3dDb = false;
-        if (!silent && uiState.activeMainView !== '3d-map') renderInventoryView();
+        if (!silent && !is3dIframeView()) renderInventoryView();
         return 0;
     }
 
@@ -948,9 +948,15 @@
         return m > 0 ? s <= m : (hasRacks && s <= 0);
     }
 
+    function is3dIframeView() {
+        return uiState.activeMainView === '3d-map' || uiState.activeMainView === 'full-inventory';
+    }
+
     function updateSidebarInventoryBadge() {
         const items = getInventoryItems();
-        const profileCount = items.filter(i => (i.item_type || 'PROFILE') === 'PROFILE').length;
+        const profileItems = items.filter(i => (i.item_type || 'PROFILE') === 'PROFILE');
+        const profileCount = profileItems.length;
+        const fullInvCount = profileItems.filter(i => (Array.isArray(i.rack_locations) && i.rack_locations.length > 0) || Number(i.stock_qty) > 0).length;
         const partCount = items.filter(i => i.item_type === 'PART').length;
         const lowCount = items.filter(isItemLowStockAlert).length;
         const badgeEl = document.getElementById('navBadgeInventory');
@@ -965,6 +971,10 @@
         const statusBadgeEl = document.getElementById('navBadgeInvStatus');
         if (statusBadgeEl) {
             statusBadgeEl.textContent = String(items.length);
+        }
+        const fullBadgeEl = document.getElementById('navBadgeInvFull');
+        if (fullBadgeEl) {
+            fullBadgeEl.textContent = String(fullInvCount);
         }
         const profBadgeEl = document.getElementById('navBadgeInvProfiles');
         if (profBadgeEl) {
@@ -1066,7 +1076,7 @@
         });
 
         updateSidebarInventoryBadge();
-        if (uiState.activeMainView !== '3d-map') renderInventoryView();
+        if (!is3dIframeView()) renderInventoryView();
         return formattedArray;
     }
 
@@ -1455,7 +1465,7 @@
         }
 
         updateSidebarInventoryBadge();
-        if (uiState.activeMainView !== '3d-map') renderInventoryView();
+        if (!is3dIframeView()) renderInventoryView();
         return true;
     }
 
@@ -1508,11 +1518,20 @@
             if (isMissingTableError(partErr)) {
                 uiState.splitDbStatus.partCatalogReady = false;
                 await syncAllPartsFallbackToErpSettings(sbClient);
+                const iframe = document.getElementById('erpInventory3dIframe');
+                if (iframe && iframe.contentWindow) {
+                    try { iframe.contentWindow.postMessage({ type: 'ERP_PULL_SUPABASE_NOW' }, '*'); } catch (_) {}
+                }
                 return true;
             }
             throw partErr;
         }
         uiState.splitDbStatus.partCatalogReady = true;
+        try { await syncAllPartsFallbackToErpSettings(sbClient); } catch (_) {}
+        const iframe = document.getElementById('erpInventory3dIframe');
+        if (iframe && iframe.contentWindow) {
+            try { iframe.contentWindow.postMessage({ type: 'ERP_PULL_SUPABASE_NOW' }, '*'); } catch (_) {}
+        }
         return true;
     }
 
@@ -1539,13 +1558,13 @@
             ? invItem.rack_locations[0].db_profile_code
             : sku;
 
-        // 0. Upsert Profile master record into dedicated public.profile_catalog (when table exists)
+        // 0. Upsert Profile master record into dedicated public.profile_catalog (with column/table fallback to catalog_items)
         if (invItem) {
             const existingProfiles = getInventoryItems().filter(i => (i.item_type || 'PROFILE') === 'PROFILE');
             const profNo = (Number(invItem.item_no) && Number(invItem.item_no) < 9999)
                 ? Number(invItem.item_no)
                 : (existingProfiles.reduce((mx, p) => Math.max(mx, (Number(p.item_no) < 9999 ? Number(p.item_no) : 0)), 0) + 1);
-            const { error: profCatErr } = await sbClient.from('profile_catalog').upsert([{
+            const profBaseRow = {
                 code: knownDbCode,
                 item_no: profNo,
                 product: String(invItem.product_group || '').toUpperCase(),
@@ -1558,12 +1577,26 @@
                 length: String((invItem.length_mm && invItem.length_mm !== '-') ? String(invItem.length_mm).replace(/mm$/i, '') : ''),
                 mold_no: String(invItem.mold_no || ''),
                 weight: String(invItem.weight_kg || ''),
-                unit_cost: Number(invItem.unit_cost) || 38,
                 img: String(invItem.img || ''),
                 updated_at: now
+            };
+            let { error: profCatErr } = await sbClient.from('profile_catalog').upsert([{
+                ...profBaseRow,
+                unit_cost: Number(invItem.unit_cost) || 38
             }], { onConflict: 'code' });
+            if (profCatErr && isMissingColumnError(profCatErr)) {
+                const retryRes = await sbClient.from('profile_catalog').upsert([profBaseRow], { onConflict: 'code' });
+                profCatErr = retryRes.error;
+            }
             if (!profCatErr) {
                 uiState.splitDbStatus.profileCatalogReady = true;
+            } else if (isMissingTableError(profCatErr)) {
+                try {
+                    await sbClient.from('catalog_items').upsert([{
+                        ...profBaseRow,
+                        item_type: 'PROFILE'
+                    }], { onConflict: 'code' });
+                } catch (_) {}
             }
         }
 
@@ -1930,33 +1963,117 @@
     function deletePartItem(idOrSku) {
         if (!window.ERPState || typeof window.ERPState.deleteInventoryItem !== 'function') return;
         const existing = getInventoryItems().find(i => i.id === idOrSku || i.sku === idOrSku);
+        if (!existing) return;
+
+        const targetSku = String(existing.sku || '').trim();
+        const targetSkuUpper = targetSku.toUpperCase();
+        const isPart = existing.item_type === 'PART';
+
+        // Collect all code variants (main SKU + every rack db_profile_code) so nothing stays orphaned
+        const codeSet = new Set();
+        if (targetSku) {
+            codeSet.add(targetSku);
+            codeSet.add(targetSkuUpper);
+        }
+        const invRowIds = [];
+        if (Array.isArray(existing.rack_locations)) {
+            existing.rack_locations.forEach(loc => {
+                if (loc && loc.db_profile_code) codeSet.add(String(loc.db_profile_code).trim());
+                if (loc && loc.inv_row_id) invRowIds.push(String(loc.inv_row_id).trim());
+            });
+        }
+        const codesToDelete = Array.from(codeSet).filter(Boolean);
+
+        // 1. Remove from ERPState + local separated DB stores + 3D Map local caches
         window.ERPState.deleteInventoryItem(idOrSku);
         persistSeparatedLocalStores(window.ERPState.inventory || []);
-        if (existing && existing.sku) {
-            const sbClient = get3dSupabaseClient();
-            if (sbClient) {
-                if (existing.item_type === 'PART') {
-                    sbClient.from('part_catalog').delete().eq('code', existing.sku).then(({ error }) => {
-                        if (error && isMissingTableError(error)) {
-                            return syncAllPartsFallbackToErpSettings(sbClient);
-                        }
-                        syncFromSupabase3dMapDatabase({ silent: true });
-                    }).catch(() => {});
-                } else {
-                    const dbCode = (Array.isArray(existing.rack_locations) && existing.rack_locations[0] && existing.rack_locations[0].db_profile_code)
-                        ? existing.rack_locations[0].db_profile_code
-                        : existing.sku;
-                    Promise.allSettled([
-                        sbClient.from('rack_inventory').delete().eq('profile_code', dbCode),
-                        sbClient.from('profile_catalog').delete().eq('code', dbCode)
-                    ]).then(() => {
-                        syncFromSupabase3dMapDatabase({ silent: true });
-                    });
+        try {
+            const rawCat = localStorage.getItem(STORAGE_KEY_3D_CATALOG);
+            if (rawCat) {
+                const parsed = JSON.parse(rawCat);
+                const itemsArr = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.items) ? parsed.items : null);
+                if (itemsArr) {
+                    const filtered = itemsArr.filter(it => String(it?.code || '').trim().toUpperCase() !== targetSkuUpper);
+                    localStorage.setItem(STORAGE_KEY_3D_CATALOG, JSON.stringify(
+                        Array.isArray(parsed) ? filtered : { ...parsed, items: filtered }
+                    ));
                 }
             }
+        } catch (_) {}
+        if (!isPart) {
+            try {
+                const rawMap = localStorage.getItem(STORAGE_KEY_3D_MAP);
+                if (rawMap) {
+                    const parsed = JSON.parse(rawMap);
+                    const blocks = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.blocks) ? parsed.blocks : null);
+                    if (blocks) {
+                        blocks.forEach(b => {
+                            if (Array.isArray(b.profiles)) {
+                                b.profiles = b.profiles.filter(p => String(p?.code || p?.profile_code || '').trim().toUpperCase() !== targetSkuUpper);
+                            }
+                        });
+                        localStorage.setItem(STORAGE_KEY_3D_MAP, JSON.stringify(
+                            Array.isArray(parsed) ? blocks : { ...parsed, blocks }
+                        ));
+                    }
+                }
+            } catch (_) {}
         }
+
         updateSidebarInventoryBadge();
         renderInventoryView();
+
+        // 2. Delete from ALL matching Supabase tables under Realtime lock so deleted rows never resurrect
+        const sbClient = get3dSupabaseClient();
+        if (sbClient && codesToDelete.length > 0) {
+            isPushingErpTo3dDb = true;
+            activeSkuSyncCount += 1;
+            showDbSyncToast(t(`Deleting ${targetSku} from Supabase...`, `${targetSku} Supabase 삭제 중...`), 'saving');
+
+            (async () => {
+                try {
+                    if (isPart) {
+                        const [partRes] = await Promise.allSettled([
+                            sbClient.from('part_catalog').delete().in('code', codesToDelete),
+                            sbClient.from('catalog_items').delete().in('code', codesToDelete)
+                        ]);
+                        const partErr = partRes.status === 'fulfilled' ? partRes.value?.error : partRes.reason;
+                        if (partErr && isMissingTableError(partErr)) {
+                            await syncAllPartsFallbackToErpSettings(sbClient);
+                        } else {
+                            try { await syncAllPartsFallbackToErpSettings(sbClient); } catch (_) {}
+                        }
+                    } else {
+                        // Delete rack_inventory first (FK -> profiles), then profiles, profile_catalog, AND legacy catalog_items
+                        const rackDeletes = [
+                            sbClient.from('rack_inventory').delete().in('profile_code', codesToDelete)
+                        ];
+                        if (invRowIds.length > 0) {
+                            rackDeletes.push(sbClient.from('rack_inventory').delete().in('id', invRowIds));
+                        }
+                        await Promise.allSettled(rackDeletes);
+
+                        await Promise.allSettled([
+                            sbClient.from('profiles').delete().in('code', codesToDelete),
+                            sbClient.from('profile_catalog').delete().in('code', codesToDelete),
+                            sbClient.from('catalog_items').delete().in('code', codesToDelete)
+                        ]);
+                    }
+                    showDbSyncToast(t(`Deleted ${targetSku} (Synced to Supabase)`, `${targetSku} 삭제 완료 (Supabase 반영)`), 'success');
+                } catch (err) {
+                    console.error('[InventoryModule] Delete Supabase sync error:', err);
+                    showDbSyncToast(t(`Delete failed on DB: ${err?.message || 'Error'}`, `DB 삭제 오류: ${err?.message || '오류'}`), 'error');
+                } finally {
+                    activeSkuSyncCount = Math.max(0, activeSkuSyncCount - 1);
+                    setTimeout(() => {
+                        if (activeSkuSyncCount === 0 && pendingSkuSyncPayloads.size === 0) {
+                            isPushingErpTo3dDb = false;
+                            syncFromSupabase3dMapDatabase({ silent: true });
+                        }
+                    }, 450);
+                }
+            })();
+        }
     }
 
     function restockAllLowItems() {
@@ -2327,15 +2444,72 @@
         document.head.appendChild(style);
     }
 
+    // Check if an Inventory sub-tab (e.g. 'profiles', 'parts') is restricted for the current employee level
+    function isInventoryTabRestrictedForCurrentUser(tabKey) {
+        const cleanTab = String(tabKey || '').trim().toLowerCase();
+        if (!cleanTab) return false;
+        try {
+            if (window.parent && window.parent !== window && window.parent.ERPApp && typeof window.parent.ERPApp.getRestrictedInventoryTabs === 'function') {
+                const restrictedParent = window.parent.ERPApp.getRestrictedInventoryTabs();
+                if (Array.isArray(restrictedParent)) return restrictedParent.includes(cleanTab);
+            }
+            if (window.ERPApp && typeof window.ERPApp.getRestrictedInventoryTabs === 'function') {
+                const restricted = window.ERPApp.getRestrictedInventoryTabs();
+                if (Array.isArray(restricted)) return restricted.includes(cleanTab);
+            }
+            const emp = (window.ERPApp && typeof window.ERPApp.getActiveEmployee === 'function')
+                ? window.ERPApp.getActiveEmployee()
+                : null;
+            if (emp) {
+                if (Boolean(emp.is_admin)) return false;
+                if (Array.isArray(emp.restricted_inv_tabs) && emp.restricted_inv_tabs.includes(cleanTab)) return true;
+                const lvl = String(emp.level || emp.role || '').trim();
+                if (lvl === 'Level C' && (cleanTab === 'profiles' || cleanTab === 'parts')) return true;
+            }
+            const rawSession = sessionStorage.getItem('gsworld_erp_employee_auth_v1') || localStorage.getItem('gsworld_erp_active_auth_mirror_v1');
+            if (rawSession) {
+                const parsedSession = JSON.parse(rawSession);
+                const sLvl = String(parsedSession?.level || parsedSession?.employee_level || parsedSession?.role || '').trim();
+                if (sLvl === 'Level C' && (cleanTab === 'profiles' || cleanTab === 'parts')) return true;
+                const rawContacts = localStorage.getItem('gsworld_erp_contacts_v2') || localStorage.getItem('gsworld_erp_contacts');
+                if (rawContacts) {
+                    const contacts = JSON.parse(rawContacts);
+                    const loginKey = String(parsedSession?.login_id || parsedSession?.card_id || parsedSession?.email || '').trim().toLowerCase();
+                    const matched = Array.isArray(contacts)
+                        ? contacts.find(c =>
+                            String(c.login_id || '').trim().toLowerCase() === loginKey
+                            || String(c.card_id || '').trim().toLowerCase() === loginKey
+                            || String(c.email || '').trim().toLowerCase() === loginKey
+                        )
+                        : null;
+                    if (matched) {
+                        const cLvl = String(matched.employee_level || matched.role || '').trim();
+                        if (cLvl === 'Level C' && (cleanTab === 'profiles' || cleanTab === 'parts')) return true;
+                    }
+                }
+            }
+        } catch (_) {}
+        return false;
+    }
+
     function setMainView(viewKey, focusSku = '') {
-        if (viewKey === '3d-map') {
+        let resolvedView = viewKey;
+        if (isInventoryTabRestrictedForCurrentUser(resolvedView)) {
+            resolvedView = 'full-inventory';
+        }
+        if (resolvedView === '3d-map') {
             uiState.activeMainView = '3d-map';
-        } else if (viewKey === 'parts') {
+        } else if (resolvedView === 'full-inventory') {
+            uiState.activeMainView = 'full-inventory';
+        } else if (resolvedView === 'parts') {
             uiState.activeMainView = 'parts';
             uiState.activeSubTab = 'parts';
-        } else {
+        } else if (resolvedView === 'profiles') {
             uiState.activeMainView = 'profiles';
             uiState.activeSubTab = 'profiles';
+        } else {
+            uiState.activeMainView = isInventoryTabRestrictedForCurrentUser('profiles') ? 'full-inventory' : 'profiles';
+            if (uiState.activeMainView === 'profiles') uiState.activeSubTab = 'profiles';
         }
         try {
             window.history.replaceState(null, '', `inventory.html?tab=${uiState.activeMainView}`);
@@ -2355,39 +2529,59 @@
         ensureInventoryStyles();
         updateSidebarInventoryBadge();
 
-        // Sync sidebar sub-menu active state
+        // Enforce Level C / restricted inventory tab guard
+        if (isInventoryTabRestrictedForCurrentUser(uiState.activeMainView)) {
+            uiState.activeMainView = 'full-inventory';
+            try {
+                window.history.replaceState(null, '', 'inventory.html?tab=full-inventory');
+            } catch (_) {}
+        }
+
+        // Sync sidebar sub-menu visibility & active state
         document.querySelectorAll('#navSubmenuInventory .nav-subitem[data-inv-tab]').forEach(el => {
             const tabKey = el.getAttribute('data-inv-tab');
-            const isMatch = (tabKey === uiState.activeMainView)
-                || (tabKey === 'overview' && uiState.activeMainView === 'profiles');
+            const isRestricted = isInventoryTabRestrictedForCurrentUser(tabKey);
+            el.classList.toggle('hidden', isRestricted);
+            el.style.display = isRestricted ? 'none' : '';
+            const isMatch = !isRestricted && (
+                (tabKey === uiState.activeMainView)
+                || (tabKey === 'overview' && uiState.activeMainView === 'profiles')
+            );
             el.classList.toggle('active', isMatch);
         });
 
         const container = document.getElementById('view-inventory');
         if (!container) return;
 
-        // If 3D MAP sub-menu is active, render or preserve the full 3D Map Kiosk view
-        if (uiState.activeMainView === '3d-map') {
+        // If 3D MAP or Full Inventory sub-menu is active, render or preserve the 3D Map Kiosk / Full Inventory view
+        if (is3dIframeView()) {
+            const target3dPage = uiState.activeMainView === 'full-inventory' ? 'inventory' : 'map';
             try {
-                sessionStorage.setItem(STORAGE_KEY_3D_ADMIN, '1');
+                sessionStorage.removeItem(STORAGE_KEY_3D_ADMIN);
             } catch (_) {}
 
             const existingIframe = container.querySelector('#erpInventory3dIframe');
             if (existingIframe) {
-                if (focus3dQuery && typeof focus3dQuery === 'string' && existingIframe.contentWindow) {
+                if (existingIframe.contentWindow) {
                     try {
-                        if (focus3dQuery.startsWith('__CATALOG__:')) {
-                            const catTab = focus3dQuery.split(':')[1] === 'PART' ? 'PART' : 'PROFILE';
-                            existingIframe.contentWindow.postMessage({ type: 'ERP_OPEN_CATALOG', tab: catTab }, '*');
-                        } else {
-                            existingIframe.contentWindow.postMessage({ type: 'ERP_3D_FOCUS', query: focus3dQuery }, '*');
+                        existingIframe.contentWindow.postMessage({ type: 'ERP_3D_SET_PAGE', page: target3dPage }, '*');
+                        if (focus3dQuery && typeof focus3dQuery === 'string') {
+                            if (focus3dQuery.startsWith('__CATALOG__:')) {
+                                const catTab = focus3dQuery.split(':')[1] === 'PART' ? 'PART' : 'PROFILE';
+                                existingIframe.contentWindow.postMessage({ type: 'ERP_OPEN_CATALOG', tab: catTab }, '*');
+                            } else {
+                                existingIframe.contentWindow.postMessage({ type: 'ERP_3D_FOCUS', query: focus3dQuery }, '*');
+                            }
                         }
                     } catch (_) {}
                 }
                 return;
             }
 
-            let iframeParams = 'admin=1&v=35';
+            let iframeParams = 'v=49';
+            if (target3dPage === 'inventory') {
+                iframeParams += '&page=inventory';
+            }
             if (focus3dQuery && typeof focus3dQuery === 'string') {
                 if (focus3dQuery.startsWith('__CATALOG__:')) {
                     const catTab = focus3dQuery.split(':')[1] === 'PART' ? 'PART' : 'PROFILE';
@@ -2398,8 +2592,8 @@
             }
 
             container.innerHTML = `
-                <div style="width:100%; height:calc(100vh - 44px); min-height:680px; border-radius:10px; overflow:hidden; border:1px solid #cbd5e1; box-shadow:0 4px 16px rgba(15,23,42,0.12); background:#020617;">
-                    <iframe id="erpInventory3dIframe" src="inventory3d/index.html?${iframeParams}" style="width:100%; height:100%; border:none; display:block;" allow="clipboard-read; clipboard-write"></iframe>
+                <div style="width:100%; height:calc(100vh - 44px); min-height:680px; border-radius:12px; overflow:hidden; border:1px solid var(--border-strong); box-shadow:var(--shadow-card); background:var(--bg);">
+                    <iframe id="erpInventory3dIframe" src="inventory3d/index.html?${iframeParams}" style="width:100%; height:100%; border:none; display:block; background:var(--bg);" allow="clipboard-read; clipboard-write"></iframe>
                 </div>
             `;
             return;
@@ -4073,6 +4267,14 @@
                         const { error } = await sbClient.from('profile_catalog').upsert(profCatRows.slice(i, i + 100), { onConflict: 'code' });
                         if (error) { profErr = error; break; }
                     }
+                    if (profErr && isMissingColumnError(profErr)) {
+                        const compatProfRows = profCatRows.map(({ unit_cost, ...rest }) => rest);
+                        profErr = null;
+                        for (let i = 0; i < compatProfRows.length; i += 100) {
+                            const { error } = await sbClient.from('profile_catalog').upsert(compatProfRows.slice(i, i + 100), { onConflict: 'code' });
+                            if (error) { profErr = error; break; }
+                        }
+                    }
                     if (profErr && isMissingTableError(profErr)) {
                         const legacyRows = profCatRows.map(r => ({
                             code: r.code,
@@ -4463,12 +4665,14 @@
             const tabParam = params.get('tab');
             if (tabParam === '3d-map') {
                 uiState.activeMainView = '3d-map';
-            } else if (tabParam === 'parts') {
+            } else if (tabParam === 'profiles' && !isInventoryTabRestrictedForCurrentUser('profiles')) {
+                uiState.activeMainView = 'profiles';
+                uiState.activeSubTab = 'profiles';
+            } else if (tabParam === 'parts' && !isInventoryTabRestrictedForCurrentUser('parts')) {
                 uiState.activeMainView = 'parts';
                 uiState.activeSubTab = 'parts';
             } else {
-                uiState.activeMainView = 'profiles';
-                uiState.activeSubTab = 'profiles';
+                uiState.activeMainView = 'full-inventory';
             }
         } catch (_) {}
 
@@ -4478,10 +4682,14 @@
             subLink.addEventListener('click', (e) => {
                 const targetTab = subLink.getAttribute('data-inv-tab');
                 if (!targetTab) return;
+                if (isInventoryTabRestrictedForCurrentUser(targetTab)) {
+                    e.preventDefault();
+                    return;
+                }
                 const invContainer = document.getElementById('view-inventory');
                 if (invContainer) {
                     e.preventDefault();
-                    if (uiState.activeMainView === '3d-map' && targetTab !== '3d-map') {
+                    if (is3dIframeView() && targetTab !== '3d-map' && targetTab !== 'full-inventory') {
                         syncFromLocal3dStorageToErp({ silentUi: true });
                     }
                     setMainView(targetTab);
@@ -4500,12 +4708,47 @@
         })();
     }
 
+    // Listen for page switches initiated inside the embedded 3D Map / Full Inventory iframe
+    window.addEventListener('message', (e) => {
+        const data = e && e.data;
+        if (!data || data.type !== 'ERP_3D_PAGE_CHANGED') return;
+        const mappedTab = data.page === 'inventory' ? 'full-inventory' : '3d-map';
+        if (uiState.activeMainView === mappedTab) return;
+        if (uiState.activeMainView !== 'full-inventory' && uiState.activeMainView !== '3d-map') return;
+        uiState.activeMainView = mappedTab;
+        try {
+            window.history.replaceState(null, '', `inventory.html?tab=${mappedTab}`);
+        } catch (_) {}
+        document.querySelectorAll('#navSubmenuInventory .nav-subitem[data-inv-tab]').forEach(el => {
+            el.classList.toggle('active', el.getAttribute('data-inv-tab') === mappedTab);
+        });
+        try {
+            if (window.parent && window.parent !== window) {
+                let syncedDirect = false;
+                try {
+                    if (window.parent.ERPApp && typeof window.parent.ERPApp.syncShellRouteFromChild === 'function') {
+                        window.parent.ERPApp.syncShellRouteFromChild('inventory', `?tab=${mappedTab}`);
+                        syncedDirect = true;
+                    }
+                } catch (_) {}
+                if (!syncedDirect) {
+                    window.parent.postMessage({
+                        type: 'ERP_CHILD_SYNC',
+                        event: 'route',
+                        mod: 'inventory',
+                        url: `?tab=${mappedTab}`
+                    }, '*');
+                }
+            }
+        } catch (_) {}
+    });
+
     // Listen for 3D Map localStorage updates from the embedded iframe
     window.addEventListener('storage', (e) => {
         if (e.key === STORAGE_KEY_3D_MAP || e.key === STORAGE_KEY_3D_CATALOG) {
             syncFromLocal3dStorageToErp({ silentUi: true });
             updateSidebarInventoryBadge();
-            if (uiState.activeMainView !== '3d-map') {
+            if (!is3dIframeView()) {
                 renderInventoryView();
             }
         }
@@ -4519,7 +4762,7 @@
                 deductPartsForJob(jobOrOrder);
             } else {
                 updateSidebarInventoryBadge();
-                if (uiState.activeMainView !== '3d-map') renderInventoryView();
+                if (!is3dIframeView()) renderInventoryView();
             }
         });
     });
@@ -4527,7 +4770,7 @@
     window.addEventListener('erp-data-changed', (e) => {
         updateSidebarInventoryBadge();
         if (e && e.detail && e.detail.silentUi) return;
-        if (uiState.activeMainView !== '3d-map') {
+        if (!is3dIframeView()) {
             renderInventoryView();
         }
     });
@@ -4537,7 +4780,11 @@
     });
 
     window.addEventListener('erp-role-changed', () => {
-        if (uiState.activeMainView !== '3d-map') {
+        if (isInventoryTabRestrictedForCurrentUser(uiState.activeMainView)) {
+            setMainView('full-inventory');
+            return;
+        }
+        if (!is3dIframeView()) {
             renderInventoryView();
         }
     });

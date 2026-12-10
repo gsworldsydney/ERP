@@ -9,13 +9,15 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&display=swap">
-    <script>(function(){try{var t=localStorage.getItem('gsworld_erp_theme_v2');document.documentElement.setAttribute('data-theme',t==='dark-glass'?'dark-glass':'light-glass');if(sessionStorage.getItem('gsworld_erp_nav_pill_prev_v1')){document.documentElement.classList.add('nav-pill-pending');}}catch(e){document.documentElement.setAttribute('data-theme','light-glass');}})();</script>
+    <script>(function(){try{var t=localStorage.getItem('gsworld_erp_theme_v2');document.documentElement.setAttribute('data-theme',t==='dark-glass'?'dark-glass':'light-glass');var q=new URLSearchParams(window.location.search);var isEmb=(window.name==='erpContentFrame')||(q.get('embed')==='1');if(!isEmb){q.delete('embed');q.set('page','contacts');window.location.replace('index.html?'+q.toString()+window.location.hash);return;}document.documentElement.classList.add('erp-embedded');}catch(e){document.documentElement.setAttribute('data-theme','light-glass');}})();</script>
     <!-- Lucide Icons -->
     <script src="https://unpkg.com/lucide@latest"></script>
     <!-- Supabase JS CDN -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    <link rel="stylesheet" href="css/style.css?v=89">
-    <link rel="stylesheet" href="css/dark-glass-theme.css?v=109">
+    <!-- SheetJS for Excel (.xlsx/.xls) & CSV Import -->
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <link rel="stylesheet" href="css/style.css?v=90">
+    <link rel="stylesheet" href="css/dark-glass-theme.css?v=113">
 </head>
 <body data-page="contacts">
     <div class="erp-layout">
@@ -133,6 +135,11 @@
                     <span class="nav-badge" id="navBadgeInventory">0</span>
                 </a>
                 <div class="nav-submenu" id="navSubmenuInventory">
+                    <a href="inventory.html?tab=full-inventory" class="nav-subitem" data-inv-tab="full-inventory" id="navSubInvFull">
+                        <i data-lucide="warehouse"></i>
+                        <span data-en="Inventory Status" data-ko="Inventory Status (재고현황)">Inventory Status</span>
+                        <span class="nav-badge" id="navBadgeInvFull">0</span>
+                    </a>
                     <a href="inventory.html?tab=profiles" class="nav-subitem" data-inv-tab="profiles" id="navSubInvProfiles">
                         <i data-lucide="layers"></i>
                         <span data-en="Profile DB" data-ko="Profile DB (프로파일)">Profile DB</span>
@@ -182,16 +189,15 @@
                 <header class="top-header">
                     <div class="header-left">
                         <h2 data-en="Contacts Management" data-ko="Contacts Management (통합 거래처·직원 카드 관리)">Contacts Management</h2>
-                        <p data-en="Integrated Card Management for Customer (Wholesale/Contractor/Retailer) · Supplier · Employee · Others &amp; Auto Product Discounts (%)" data-ko="Customer (Wholesale/Contractor/Retailer) · Supplier · Employee · Others 통합 카드 및 제품별 자동 할인율(%) 관리">Integrated Card Management for Customer (Wholesale/Contractor/Retailer) · Supplier · Employee · Others &amp; Auto Product Discounts (%)</p>
                     </div>
                     <div class="header-actions">
-                        <button class="btn btn-secondary" id="btnSeedSampleData" title="Load Demo Sample Contacts" data-en-title="Load Demo Sample Contacts" data-ko-title="샘플 데이터 적재">
-                            <i data-lucide="database"></i>
-                            <span data-en="Load Sample Data" data-ko="샘플 데이터 적재">Load Sample Data</span>
+                        <button class="btn btn-secondary" id="btnImportContacts" title="Import Contacts (Excel / CSV)" data-en-title="Import Contacts (Excel / CSV)" data-ko-title="연락처 가져오기 (Excel / CSV)">
+                            <i data-lucide="upload"></i>
+                            <span data-en="Import" data-ko="Import">Import</span>
                         </button>
-                        <button class="btn btn-secondary" id="btnExportCsv">
+                        <button class="btn btn-secondary" id="btnExportCsv" title="Export Contacts (CSV)" data-en-title="Export Contacts (CSV)" data-ko-title="연락처 내보내기 (CSV)">
                             <i data-lucide="download"></i>
-                            <span data-en="Export CSV" data-ko="CSV 내보내기">Export CSV</span>
+                            <span data-en="Export" data-ko="Export">Export</span>
                         </button>
                         <button class="btn btn-primary" id="btnAddContact">
                             <i data-lucide="plus"></i>
@@ -200,18 +206,9 @@
                     </div>
                 </header>
 
-                <!-- Summary Cards (5 Categories) -->
+                <!-- Summary Cards (4 Categories) -->
                 <section class="category-cards">
-                    <div class="cat-card active" data-category="ALL">
-                        <div class="cat-card-top">
-                            <span class="cat-label" data-en="All Contacts" data-ko="전체 연락처">All Contacts</span>
-                            <div class="cat-icon all"><i data-lucide="layers"></i></div>
-                        </div>
-                        <div class="cat-count" id="countAll">0</div>
-                        <div class="cat-desc" data-en="Total Registered Contacts" data-ko="전체 등록된 연락처">Total Registered Contacts</div>
-                    </div>
-
-                    <div class="cat-card" data-category="Customer">
+                    <div class="cat-card active" data-category="Customer">
                         <div class="cat-card-top">
                             <span class="cat-label">Customer</span>
                             <div class="cat-icon customer"><i data-lucide="shopping-bag"></i></div>
@@ -375,7 +372,7 @@
                             <select id="employeeLevel" class="form-select" style="width:auto;min-width:178px;font-weight:700;color:#1d4ed8;border-color:#93c5fd;background:#eff6ff;padding:6px 8px;font-size:12px;" title="Employee Permission Level (Level A ~ Level F)">
                                 <option value="Level A" data-en="Level A (Full System Access)" data-ko="Level A (최고 권한 - 전체 접근)">Level A (Full System Access)</option>
                                 <option value="Level B" data-en="Level B (Accounting Access)" data-ko="Level B (회계 정보 열람 등급)">Level B (Accounting Access)</option>
-                                <option value="Level C" data-en="Level C (Order &amp; Work Direction)" data-ko="Level C (오더·작업지시서 생성)">Level C (Order &amp; Work Direction)</option>
+                                <option value="Level C" data-en="Level C (Job Status &amp; Inventory Status)" data-ko="Level C (작업현황·재고현황·3D맵)">Level C (Job Status &amp; Inventory Status)</option>
                                 <option value="Level D" data-en="Level D (Custom Role - TBD)" data-ko="Level D (추후 기능·제한 설정)">Level D (Custom Role - TBD)</option>
                                 <option value="Level E" data-en="Level E (Custom Role - TBD)" data-ko="Level E (추후 기능·제한 설정)">Level E (Custom Role - TBD)</option>
                                 <option value="Level F" data-en="Level F (Work Direction Only)" data-ko="Level F (작업지시서 확인 전용)">Level F (Work Direction Only)</option>
@@ -624,11 +621,11 @@
     </div>
 
     <!-- Core Scripts & Contacts Module -->
-    <script src="js/config.js?v=95"></script>
-    <script src="js/i18n.js?v=89"></script>
-    <script src="js/state.js?v=104"></script>
-    <script src="js/contacts.js?v=89"></script>
-    <script src="js/app.js?v=109"></script>
-    <script src="js/theme-motion.js?v=109"></script>
+    <script src="js/config.js?v=96"></script>
+    <script src="js/i18n.js?v=115"></script>
+    <script src="js/state.js?v=112"></script>
+    <script src="js/contacts.js?v=115"></script>
+    <script src="js/app.js?v=120"></script>
+    <script src="js/theme-motion.js?v=115"></script>
 </body>
 </html>

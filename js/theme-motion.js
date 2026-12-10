@@ -30,6 +30,20 @@
     return 'light-glass';
   }
 
+  function isEmbeddedChildFrame() {
+    if (document.documentElement.classList.contains('erp-embedded')) return true;
+    try {
+      if (window.name === 'erpContentFrame') return true;
+    } catch (_) {}
+    try {
+      if (new URLSearchParams(window.location.search).get('embed') === '1') return true;
+    } catch (_) {}
+    try {
+      if (window.frameElement && window.frameElement.id === 'erpContentFrame') return true;
+    } catch (_) {}
+    return false;
+  }
+
   function applyTheme(theme, persist = true) {
     const valid = theme === 'dark-glass' ? 'dark-glass' : 'light-glass';
     document.documentElement.setAttribute('data-theme', valid);
@@ -39,6 +53,36 @@
       } catch (_) {}
     }
     syncThemeToggles(valid);
+
+    // Sync embedded 3D Map / Inventory Status iframe inside inventory.html immediately
+    const inv3dFrame = document.getElementById('erpInventory3dIframe');
+    if (inv3dFrame && inv3dFrame.contentWindow) {
+      try {
+        inv3dFrame.contentWindow.postMessage({ type: 'ERP_THEME_CHANGE', theme: valid }, '*');
+      } catch (_) {}
+    }
+
+    // Sync right-side module iframe immediately on the exact same frame
+    const contentFrame = document.getElementById('erpContentFrame');
+    if (contentFrame) {
+      let appliedDirect = false;
+      try {
+        const fw = contentFrame.contentWindow;
+        const fd = contentFrame.contentDocument;
+        if (fw && fw.GSThemeMotion && typeof fw.GSThemeMotion.applyTheme === 'function') {
+          fw.GSThemeMotion.applyTheme(valid, false);
+          appliedDirect = true;
+        } else if (fd && fd.documentElement) {
+          fd.documentElement.setAttribute('data-theme', valid);
+          appliedDirect = true;
+        }
+      } catch (_) {}
+      if (!appliedDirect) {
+        try {
+          contentFrame.contentWindow?.postMessage({ type: 'ERP_SHELL_CMD', action: 'theme', theme: valid }, '*');
+        } catch (_) {}
+      }
+    }
   }
 
   function syncThemeToggles(theme) {
@@ -66,6 +110,7 @@
   // 2. Ambient Orbs & Theme Switch Mounting
   // ------------------------------------------------------------------------
   function ensureAmbientBg() {
+    if (isEmbeddedChildFrame()) return;
     if (!document.body || document.querySelector('.ambient-bg')) return;
     const wrap = document.createElement('div');
     wrap.className = 'ambient-bg';
@@ -75,6 +120,7 @@
   }
 
   function mountThemeToggle() {
+    if (isEmbeddedChildFrame()) return;
     const isDark = getTheme() === 'dark-glass';
 
     // ERP Sidebar Controls Row: Theme Toggle + Language Toggle side-by-side (above .sidebar-footer)
@@ -82,7 +128,7 @@
     if (sidebar && !sidebar.querySelector('.sidebar-controls-row')) {
       const curLang = (window.ERPI18n && typeof window.ERPI18n.getLang === 'function')
         ? window.ERPI18n.getLang()
-        : (localStorage.getItem('gsworld_erp_lang') || 'en');
+        : (localStorage.getItem('gsworld_erp_lang_v1') || 'en');
       const langText = curLang === 'ko' ? '한/EN' : 'EN/KR';
 
       const row = document.createElement('div');
@@ -336,7 +382,7 @@
   }
 
   function initSidebarNavPill() {
-    if (navPillInitialized) return;
+    if (navPillInitialized || isEmbeddedChildFrame()) return;
     const navEl = document.getElementById('sidebarNavMenu');
     if (!navEl) {
       document.documentElement.classList.remove('nav-pill-pending');
@@ -344,24 +390,31 @@
     }
     navPillInitialized = true;
 
-    // Cross-page glide: read previous active menu module/position if navigated within 4s
+    const hasShellIframe = Boolean(document.getElementById('erpContentFrame'));
+
+    // Cross-page glide fallback (only when not using persistent iframe shell)
     let prevFrom = null;
-    try {
-      const raw = sessionStorage.getItem(NAV_PILL_PREV_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        sessionStorage.removeItem(NAV_PILL_PREV_KEY);
-        if (parsed && (parsed.fromModule || typeof parsed.top === 'number') && (Date.now() - parsed.ts) < 4000) {
-          prevFrom = parsed;
+    if (!hasShellIframe) {
+      try {
+        const raw = sessionStorage.getItem(NAV_PILL_PREV_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          sessionStorage.removeItem(NAV_PILL_PREV_KEY);
+          if (parsed && (parsed.fromModule || typeof parsed.top === 'number') && (Date.now() - parsed.ts) < 4000) {
+            prevFrom = parsed;
+          }
         }
-      }
-    } catch (_) {}
+      } catch (_) {}
+    } else {
+      try { sessionStorage.removeItem(NAV_PILL_PREV_KEY); } catch (_) {}
+    }
 
     // Run synchronously on first paint so there is zero frame delay or flash
     positionNavPill(Boolean(prevFrom), prevFrom);
 
-    // Save current active menu module before navigating to another page
+    // Save current active menu module before navigating (only in standalone non-shell mode)
     navEl.addEventListener('click', (e) => {
+      if (document.getElementById('erpContentFrame')) return;
       const item = e.target.closest('.nav-item, .nav-subitem');
       if (!item) return;
       const curActive = navEl.querySelector('.nav-item.active');
@@ -378,7 +431,6 @@
           );
         } catch (_) {}
       }
-      // For SPA / in-page state changes only (cross-page links glide on arrival)
       if (!isCrossPageAnchor(item)) {
         requestAnimationFrame(() => positionNavPill(true));
       }
