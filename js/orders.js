@@ -4491,6 +4491,24 @@ function recalculateNewOrderForm(triggerSource = '') {
                     <span style="opacity:0.45;">|</span>
                     <span style="${isMotorWarn ? 'color:#dc2626; font-weight:900;' : ''}">Motor: <strong>${escapeOrdersHtml(lfPreview.motorSize)}</strong> (${lfPreview.bladeWeightKg}kg)</span>
                 `;
+            } else if (calcSpecState.louvreModel === 'grand_louvre' && window.ERPWorkDirection && typeof window.ERPWorkDirection.computeGrandLouvreSpec === 'function') {
+                const glPreview = window.ERPWorkDirection.computeGrandLouvreSpec({
+                    widthMm: Math.max(100, parseFloat(calcSpecState.widthMm) || 3000),
+                    projMm: curRawProj,
+                    frontHeightMm: parseInt(calcSpecState.louvreHeightMm, 10) || 2400,
+                    excludedPostQty: calcSpecState.louvreNoPosts ? (parseInt(calcSpecState.louvreNoPostQty, 10) || 0) : 0,
+                    hasGutterLed: calcSpecState.louvreLed === 'gutter_led',
+                    hasDimmer: Boolean(calcSpecState.louvreDimmer),
+                    pcApplied: 'YES'
+                });
+                lfExtraBarHtml = `
+                    <span style="opacity:0.45;">|</span>
+                    <span>Bracket Gap: <strong>F ${glPreview.frontBracketGap} / B ${glPreview.backBracketGap}mm</strong></span>
+                    <span style="opacity:0.45;">|</span>
+                    <span>Posts: <strong>${glPreview.frontPostQty} EA</strong></span>
+                    <span style="opacity:0.45;">|</span>
+                    <span>Actuator: <strong>${escapeOrdersHtml(String(glPreview.motorSize))}N</strong> (${glPreview.effectiveForceKg}kgf)</span>
+                `;
             }
             louvreHelperEl.innerHTML = `
                 <div style="margin-top:-6px; padding:6px 11px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:6px; font-size:12px; font-weight:700; color:#1e40af; display:inline-flex; flex-wrap:wrap; align-items:center; gap:6px;">

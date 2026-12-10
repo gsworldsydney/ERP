@@ -206,7 +206,7 @@
     <script src="js/i18n.js?v=114"></script>
     <script src="js/state.js?v=113"></script>
     <script src="js/parts-master-data.js?v=108"></script>
-    <script src="js/work-direction.js?v=117"></script>
+    <script src="js/work-direction.js?v=118"></script>
     <script>
         (function () {
             'use strict';
@@ -501,7 +501,7 @@
 
                 const btnPrintTopSpan = document.querySelector('#btnWdPrintTop span');
                 if (btnPrintTopSpan) {
-                    btnPrintTopSpan.textContent = (d && d.isLouvreFlex) ? 'Print Full 4-Page Pack' : 'Print Full 5-Page Pack';
+                    btnPrintTopSpan.textContent = (d && (d.isLouvreFlex || d.isGrandLouvre)) ? 'Print Full 4-Page Pack' : 'Print Full 5-Page Pack';
                 }
 
                 window.ERPWorkDirection.mountWorkDirectionIntoContainer(mountEl, ctx.job, ctx.order, ctx.itemObj);

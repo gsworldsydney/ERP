@@ -4427,6 +4427,588 @@
         `;
     }
 
+    // =========================================================================
+    // GRAND LOUVRE DEDICATED 4-PAGE WORK DIRECTION PACK
+    // (Single Module — Actuator Louvre System)
+    // =========================================================================
+    function renderGrandLouvrePlanSvg(d) {
+        const gl = d.grandLouvre;
+        if (!gl) return '';
+        const W = 560;
+        const H = 245;
+        const padL = 74;
+        const padR = 34;
+        const padT = 40;
+        const padB = 36;
+        const boxW = W - padL - padR;
+        const boxH = H - padT - padB;
+
+        const hasMidPosts = gl.middlePlateQty > 0 || gl.frontPostQty >= 6;
+        const motorOnLeft = String(d.opSide || '').toUpperCase().startsWith('L');
+        const motorX = motorOnLeft ? (padL + 10) : (padL + boxW - 76);
+
+        // Draw evenly spaced tilting blades (193mm pitch)
+        const visualBlades = Math.min(14, Math.max(5, Number(gl.bladeCount) ? Math.round(Number(gl.bladeCount) / 2) : 8));
+        let bladesSvg = '';
+        for (let i = 1; i <= visualBlades; i++) {
+            const ly = padT + Math.round((boxH * i) / (visualBlades + 1));
+            bladesSvg += `<line x1="${padL + 8}" y1="${ly}" x2="${padL + boxW - 8}" y2="${ly}" stroke="#64748b" stroke-width="1.2"/>`;
+        }
+
+        // Corner posts (4) + optional middle posts (2 when proj > 5500mm)
+        const postCoords = [
+            [padL, padT],
+            [padL + boxW, padT],
+            [padL, padT + boxH],
+            [padL + boxW, padT + boxH]
+        ];
+        if (hasMidPosts) {
+            postCoords.push([padL, padT + Math.round(boxH / 2)]);
+            postCoords.push([padL + boxW, padT + Math.round(boxH / 2)]);
+        }
+        const postsSvg = postCoords.map(([px, py]) =>
+            `<rect x="${px - 6}" y="${py - 6}" width="12" height="12" fill="#0f172a" stroke="#fff" stroke-width="1"/>`
+        ).join('');
+
+        const ledBorderSvg = gl.hasGutterLed
+            ? `<rect x="${padL + 4}" y="${padT + 4}" width="${boxW - 8}" height="${boxH - 8}" fill="none" stroke="#f59e0b" stroke-width="2.4" stroke-dasharray="6,3"/>`
+            : '';
+
+        return `
+            <svg viewBox="0 0 ${W} ${H}" style="width:100%; height:auto; max-height:225px; display:block; background:#fff;">
+                <!-- Outer Width Dimension -->
+                <line x1="${padL}" y1="18" x2="${padL + boxW}" y2="18" stroke="#000" stroke-width="1.2"/>
+                <line x1="${padL}" y1="11" x2="${padL}" y2="25" stroke="#000" stroke-width="1.2"/>
+                <line x1="${padL + boxW}" y1="11" x2="${padL + boxW}" y2="25" stroke="#000" stroke-width="1.2"/>
+                <rect x="${padL + boxW / 2 - 78}" y="8" width="156" height="18" fill="#fff"/>
+                <text x="${padL + boxW / 2}" y="21" text-anchor="middle" font-size="11.5" font-weight="900" fill="#000">TOTAL WIDTH: ${gl.widthMm} MM</text>
+
+                <!-- Outer Projection Dimension -->
+                <line x1="22" y1="${padT}" x2="22" y2="${padT + boxH}" stroke="#000" stroke-width="1.2"/>
+                <line x1="16" y1="${padT}" x2="30" y2="${padT}" stroke="#000" stroke-width="1.2"/>
+                <line x1="16" y1="${padT + boxH}" x2="30" y2="${padT + boxH}" stroke="#000" stroke-width="1.2"/>
+                <text x="14" y="${padT + boxH / 2}" text-anchor="middle" font-size="11" font-weight="900" fill="#000" transform="rotate(-90 14 ${padT + boxH / 2})">PROJECTION: ${gl.projMm} MM</text>
+
+                <!-- Main Frame Outer Gutter & Blade Holding Box -->
+                <rect x="${padL}" y="${padT}" width="${boxW}" height="${boxH}" fill="#f8fafc" stroke="#000" stroke-width="2.2"/>
+
+                <!-- Back Bracket Gap Band (Top) -->
+                <rect x="${padL + 3}" y="${padT + 2}" width="${boxW - 6}" height="20" fill="#e0f2fe" stroke="#0284c7" stroke-width="0.8"/>
+                <text x="${padL + boxW / 2}" y="${padT + 15}" text-anchor="middle" font-size="9.5" font-weight="900" fill="#0369a1">
+                    BACK BRACKET GAP: ${gl.isValidProj ? gl.backBracketGap + ' MM' : 'CHECK PROJ'} (Last Bracket: ${gl.isValidProj ? gl.lastBladeBracketPos + 'mm' : '-'})
+                </text>
+
+                <!-- Front Bracket Gap Band (Bottom) -->
+                <rect x="${padL + 3}" y="${padT + boxH - 22}" width="${boxW - 6}" height="20" fill="#fef3c7" stroke="#d97706" stroke-width="0.8"/>
+                <text x="${padL + boxW / 2}" y="${padT + boxH - 9}" text-anchor="middle" font-size="9.5" font-weight="900" fill="#92400e">
+                    FRONT BRACKET GAP: ${gl.isValidProj ? gl.frontBracketGap + ' MM' : 'CHECK PROJ'}
+                </text>
+
+                <!-- Blade lines -->
+                ${bladesSvg}
+
+                <!-- Center Blade Callout Pill -->
+                <rect x="${padL + boxW / 2 - 118}" y="${padT + boxH / 2 - 17}" width="236" height="34" rx="4" fill="#ffffff" fill-opacity="0.94" stroke="#0f172a" stroke-width="1"/>
+                <text x="${padL + boxW / 2}" y="${padT + boxH / 2 - 3}" text-anchor="middle" font-size="10.5" font-weight="900" fill="#0f172a">
+                    BLADE PANEL: ${gl.bladePanelLen} MM × ${esc(String(gl.bladeCount))} PCS
+                </text>
+                <text x="${padL + boxW / 2}" y="${padT + boxH / 2 + 11}" text-anchor="middle" font-size="9.5" font-weight="800" fill="#1d4ed8">
+                    PITCH: 193 MM · ANGLE BAR: ${esc(String(gl.angleBarLenDisp))} MM (${esc(String(gl.angleBarQtyDisp))})
+                </text>
+
+                <!-- Gutter LED border (if active) -->
+                ${ledBorderSvg}
+
+                <!-- Actuator Motor Badge -->
+                <rect x="${motorX}" y="${padT + 26}" width="66" height="22" rx="3" fill="#fef08a" stroke="#000" stroke-width="1"/>
+                <text x="${motorX + 33}" y="${padT + 40}" text-anchor="middle" font-size="9" font-weight="900" fill="#000">${esc(gl.motorBrand)} ${esc(String(gl.motorSize))}N</text>
+
+                <!-- Posts -->
+                ${postsSvg}
+
+                <!-- Bottom Info Captions -->
+                <text x="${padL + 6}" y="${padT + boxH + 15}" font-size="9.5" font-weight="800" fill="#0f172a">
+                    POSTS (130×130): ${gl.frontPostQty}EA × ${gl.frontPostLen}MM (${esc(gl.postBaseType)}) · CORNER PLATES: ${gl.cornerPlateQty} · MID PLATES: ${gl.middlePlateQty}
+                </text>
+                <text x="${padL + 6}" y="${padT + boxH + 29}" font-size="9" font-weight="700" fill="#475569">
+                    OPERATION SIDE: ${esc(d.opSide)} · MOTOR DRIVER: 150W${gl.hasGutterLed ? ` · GUTTER LED: ${gl.totalLedWatt}W (${gl.ledDriverSpec})` : ''}
+                </text>
+            </svg>
+        `;
+    }
+
+    function renderGrandLouvrePage1Html(d, canEdit = false) {
+        const gl = d.grandLouvre;
+        const barcodeSvg = renderCode39BarcodeSvg(d.jobNo, 32);
+        const renderField = (field, val, extraCls = '', extraStyle = '', placeholder = '') => {
+            if (!canEdit) {
+                return `<span class="gswd-readonly-txt ${extraCls}" style="${extraStyle}">${esc(val)}</span>`;
+            }
+            return `<input type="text" class="gswd-edit-inp ${extraCls}" style="${extraStyle}" data-wd-field="${field}" ${placeholder ? `placeholder="${esc(placeholder)}"` : ''} value="${esc(val)}">`;
+        };
+        const renderSelect = (field, curVal, options, extraStyle = '') => {
+            if (!canEdit) {
+                return `<span class="gswd-readonly-txt" style="${extraStyle}">${esc(curVal)}</span>`;
+            }
+            return `<select class="gswd-edit-inp" style="cursor:pointer; ${extraStyle}" data-wd-field="${field}">
+                ${options.map(opt => `<option value="${esc(opt)}" ${String(curVal).toUpperCase() === String(opt).toUpperCase() ? 'selected' : ''}>${esc(opt)}</option>`).join('')}
+            </select>`;
+        };
+        const projWarn = !gl.isValidProj;
+
+        return `
+            <div class="gswd-sheet" data-gswd-page="1">
+                <!-- Title & Customer / Job Barcode Header -->
+                <table class="gswd-tbl">
+                    <tr>
+                        <td colspan="10" style="padding:6px 8px; font-size:20px; font-weight:900; letter-spacing:0.5px; text-decoration:underline;">
+                            GRAND LOUVRE SINGLE MODULE — WORK DIRECTION
+                        </td>
+                        <td colspan="2" style="background:#e2e8f0; font-size:11px; font-weight:800; color:#334155;">
+                            SINGLE ONLY
+                        </td>
+                    </tr>
+                    <tr>
+                        <td colspan="2" class="gswd-hdr" style="height:36px;">CUSTOMER</td>
+                        <td colspan="4" style="font-size:16px; font-weight:900;">${esc(d.customerName)}</td>
+                        <td colspan="2" class="gswd-hdr">WORK DIRECTION</td>
+                        <td colspan="2" style="font-size:15.5px; font-weight:900; letter-spacing:0.4px;">
+                            ${esc(d.jobNo)}${d.revisionCount > 0 ? ` <span style="display:inline-block; background:#fef3c7; color:#b45309; border:1px solid #f59e0b; font-size:10.5px; font-weight:900; padding:1px 5px; border-radius:4px; vertical-align:middle;">REV ${d.revisionCount}</span>` : ''}
+                        </td>
+                        <td colspan="2" style="padding:3px 6px;">${barcodeSvg}</td>
+                    </tr>
+                    <tr>
+                        <td colspan="2" class="gswd-hdr" style="height:24px;">ORDER NUMBER</td>
+                        <td colspan="3" style="font-weight:800; font-size:12.5px;">${esc(d.orderRef)}</td>
+                        <td class="gswd-hdr">QTY</td>
+                        <td style="font-weight:900; font-size:13px;">${d.qty} SET${d.qty > 1 ? 'S' : ''}</td>
+                        <td class="gswd-hdr">DATE</td>
+                        <td colspan="2" class="gswd-yellow" style="font-size:12.5px;">${esc(d.dateStr)}</td>
+                        <td class="gswd-hdr">DUE DATE</td>
+                        <td style="font-weight:800; font-size:12px;">${esc(d.dueDateStr)}</td>
+                    </tr>
+                </table>
+
+                <!-- SECTION 1: STRUCTURE & POST SPEC -->
+                <div class="gswd-sec-pill">STRUCTURE &amp; POST SPECIFICATION</div>
+                <table class="gswd-tbl">
+                    <tr>
+                        <td class="gswd-hdr" style="width:11%;">WIDTH</td>
+                        <td class="gswd-hdr" style="width:12%;">PROJECTION</td>
+                        <td class="gswd-hdr" style="width:12%;">FRONT HEIGHT</td>
+                        <td class="gswd-hdr" style="width:11%;">POST LEN<br>REDUCE</td>
+                        <td class="gswd-hdr" style="width:11%;">POST QTY<br>REDUCE</td>
+                        <td class="gswd-hdr" style="width:13%;">POST BASE TYPE</td>
+                        <td class="gswd-hdr" style="width:10%;">POST FINAL<br>(130×130)</td>
+                        <td class="gswd-hdr" style="width:12%;">GUTTER<br>LIGHTING</td>
+                        <td class="gswd-hdr" style="width:8%;">DIMMER</td>
+                    </tr>
+                    <tr style="height:30px;">
+                        <td class="gswd-green">${gl.widthMm}MM</td>
+                        <td class="${projWarn ? '' : 'gswd-green'}" style="${projWarn ? 'background:#fee2e2 !important; color:#b91c1c; font-weight:900;' : ''}">${gl.projMm}MM</td>
+                        <td class="gswd-yellow">${renderField('glFrontHeight', String(gl.frontHeightMm), '', 'font-size:13px;')}</td>
+                        <td class="gswd-yellow">${renderField('glPostLenReduce', String(gl.postLenReduce), '', 'font-size:12.5px;')}</td>
+                        <td class="gswd-yellow">${renderField('glPostQtyReduce', String(gl.postQtyReduce), '', 'font-size:12.5px;')}</td>
+                        <td class="gswd-yellow">${renderSelect('glPostBaseType', gl.postBaseType, ['BASE PLATE', 'POST BASE'])}</td>
+                        <td class="gswd-val-lg">${gl.frontPostQty} EA<div style="font-size:9.5px; font-weight:700; color:#475569;">${gl.frontPostLen}MM</div></td>
+                        <td class="gswd-yellow">${renderSelect('glGutterLighting', gl.gutterLighting, ['NO', 'GUTTER LED'])}</td>
+                        <td class="gswd-yellow">${renderSelect('glDimmer', gl.dimmerVal, ['NO', 'YES'])}</td>
+                    </tr>
+                </table>
+
+                <!-- SECTION 2: MOTOR, BLADES & BRACKET GAPS -->
+                <table class="gswd-tbl" style="margin-top:-1.2px;">
+                    <tr>
+                        <td class="gswd-hdr" style="width:10%;">MOTOR</td>
+                        <td class="gswd-hdr" style="width:11%;">MOTOR BRAND</td>
+                        <td class="gswd-hdr" style="width:9%;">OPERATION<br>SIDE</td>
+                        <td class="gswd-hdr" style="width:12%;">MOTOR SIZE<br>(ACTUATOR N)</td>
+                        <td class="gswd-hdr" style="width:12%;">NR. OF LOUVRE<br>BLADE PANELS</td>
+                        <td class="gswd-hdr" style="width:12%;">FRONT<br>BRACKET GAP</td>
+                        <td class="gswd-hdr" style="width:12%;">BACK<br>BRACKET GAP</td>
+                        <td class="gswd-hdr" style="width:11%;">BLADE PANEL<br>LENGTH</td>
+                        <td class="gswd-hdr" style="width:11%;">TOTAL LED<br>WATT</td>
+                    </tr>
+                    <tr style="height:34px;">
+                        <td class="gswd-yellow">${renderSelect('glMotorType', gl.motorType, ['OTHER', 'LINAK'])}</td>
+                        <td class="gswd-yellow">${renderField('glMotorBrand', gl.motorBrand)}</td>
+                        <td class="gswd-green">${esc(d.opSide)}</td>
+                        <td style="${projWarn ? 'background:#fee2e2 !important; color:#b91c1c;' : 'background:#fef08a !important;'} font-weight:900;">
+                            ${renderField('motorSize', String(gl.motorSize), '', 'font-size:13.5px;')}
+                            ${gl.effectiveForceKg ? `<div style="font-size:9.5px; font-weight:700; color:#475569;">${gl.effectiveForceKg}kgf (${gl.bladeWeightKg}kg)</div>` : ''}
+                        </td>
+                        <td style="${projWarn ? 'background:#fee2e2 !important; color:#b91c1c;' : 'background:#eff6ff !important; color:#1e3a8a;'} font-weight:900; font-size:14px;">
+                            ${esc(String(gl.bladeCount))}
+                            ${gl.bladeInfo ? `<div style="font-size:9.5px; font-weight:700; color:#475569;">${gl.bladeInfo.min}~${gl.bladeInfo.max}</div>` : ''}
+                        </td>
+                        <td class="gswd-val-lg" style="background:#fef9c3 !important; font-size:15px;">
+                            ${gl.isValidProj ? `${gl.frontBracketGap} MM` : 'CHECK'}
+                        </td>
+                        <td class="gswd-val-lg" style="background:#e0f2fe !important; font-size:15px;">
+                            ${gl.isValidProj ? `${gl.backBracketGap} MM` : 'CHECK'}
+                        </td>
+                        <td class="gswd-val-lg">${gl.bladePanelLen} MM</td>
+                        <td class="gswd-val-lg" style="font-size:12px;">
+                            ${gl.hasGutterLed ? `${gl.totalLedWatt} W` : 'No light'}
+                            ${gl.hasGutterLed ? `<div style="font-size:9.5px; font-weight:700; color:#475569;">${esc(gl.ledDriverSpec)}</div>` : ''}
+                        </td>
+                    </tr>
+                </table>
+
+                <!-- SECTION 3: POWDER COAT, DISPATCH & SENSORS -->
+                <table class="gswd-tbl" style="margin-top:-1.2px;">
+                    <tr>
+                        <td class="gswd-hdr" style="width:10%;">POWDER COAT</td>
+                        <td class="gswd-hdr" style="width:24%;">POWDER COAT COLOR</td>
+                        <td class="gswd-hdr" style="width:14%;">LOCATION</td>
+                        <td class="gswd-hdr" style="width:12%;">DISPATCH TYPE</td>
+                        <td class="gswd-hdr" style="width:20%;">DISPATCH / PACKING NOTE</td>
+                        <td class="gswd-hdr" style="width:10%;">EXTRA SENSOR</td>
+                        <td class="gswd-hdr" style="width:10%;">REMOTE<br>CONTROLLER</td>
+                    </tr>
+                    <tr style="height:28px;">
+                        <td class="gswd-yellow">${renderSelect('pcApplied', d.pcApplied, ['YES', 'NO'])}</td>
+                        <td class="gswd-yellow" style="font-size:13px;">${renderField('pcColor', d.pcColor)}</td>
+                        <td class="gswd-yellow">${renderField('pcLocation', d.pcLocation)}</td>
+                        <td class="gswd-yellow">${renderSelect('dispatchType', d.dispatchType, ['Pick-up', 'Delivery'])}</td>
+                        <td class="gswd-yellow">${renderField('dispatchNote', d.dispatchNote, '', 'color:#dc2626; font-size:11.5px;', 'Packing note...')}</td>
+                        <td class="gswd-yellow">${renderField('lfExtraSensor', d.lfExtraSensor, '', 'font-size:11px;', 'None')}</td>
+                        <td class="gswd-yellow">${renderField('lfRemoteController', d.lfRemoteController, '', 'font-size:11px;', 'None')}</td>
+                    </tr>
+                </table>
+
+                <!-- BOTTOM ROW: TOP-VIEW ENGINEERING PLAN DIAGRAM (Left) & REMARKS (Right) -->
+                <div style="display:grid; grid-template-columns: 67% 31.5%; justify-content:space-between; align-items:stretch; margin-top:8px;">
+                    <div>
+                        <div class="gswd-sec-pill" style="margin-top:0;">PLAN VIEW &amp; BRACKET GAP LAYOUT</div>
+                        <div style="border:1.5px solid #000; padding:4px; background:#fff;">
+                            ${renderGrandLouvrePlanSvg(d)}
+                        </div>
+                    </div>
+                    <div style="display:flex; flex-direction:column;">
+                        <div class="gswd-sec-pill" style="margin-top:0;">REMARKS</div>
+                        <div class="gswd-yellow" style="border:1.5px solid #000; flex:1; position:relative; min-height:175px; padding:4px 8px;">
+                            <span style="position:absolute; top:4px; right:8px; font-size:10.5px; font-weight:900; color:#dc2626; pointer-events:none;">DANNY AREA</span>
+                            ${canEdit
+                                ? `<textarea class="gswd-remarks-area" style="min-height:160px; font-size:12px;" data-wd-field="remarks" placeholder="Enter Grand Louvre factory / site remarks...">${esc(d.remarks)}</textarea>`
+                                : `<div class="gswd-remarks-area" style="min-height:160px; white-space:pre-wrap; text-align:left; font-size:12px;">${esc(d.remarks)}</div>`
+                            }
+                        </div>
+                    </div>
+                </div>
+
+                ${(Array.isArray(d.revisions) && d.revisions.length > 0) ? `
+                    <div style="margin-top:8px;">
+                        <div class="gswd-sec-pill" style="background:#fef3c7 !important; color:#92400e;">REVISION HISTORY (MODIFIED AFTER ISSUE)</div>
+                        <table class="gswd-tbl">
+                            <tr>
+                                <td class="gswd-hdr" style="width:8%; background:#fef3c7 !important;">REV</td>
+                                <td class="gswd-hdr" style="width:18%; background:#fef3c7 !important;">DATE / TIME</td>
+                                <td class="gswd-hdr" style="width:14%; background:#fef3c7 !important;">MODIFIED BY</td>
+                                <td class="gswd-hdr" style="width:60%; background:#fef3c7 !important;">CHANGED DETAILS</td>
+                            </tr>
+                            ${d.revisions.map(rv => `
+                                <tr>
+                                    <td style="font-weight:900; color:#b45309;">REV ${esc(rv.rev_no)}</td>
+                                    <td style="font-size:11px;">${esc(rv.revised_at || '-')}</td>
+                                    <td style="font-weight:700;">${esc(rv.revised_by || '-')}</td>
+                                    <td style="text-align:left; font-size:11.5px; padding-left:8px;">${esc((rv.changes || []).join(' · ') || '-')}</td>
+                                </tr>
+                            `).join('')}
+                        </table>
+                    </div>
+                ` : ''}
+            </div>
+        `;
+    }
+
+    function renderGrandLouvrePage2Html(d) {
+        const gl = d.grandLouvre;
+        const left = gl.profileLeft || [];
+        const right = gl.profileRight || [];
+        const rowCount = Math.max(left.length, right.length);
+        const qtyMult = Math.max(1, Number(d.qty) || 1);
+
+        const renderCellGroup = (it, idxNum) => {
+            if (!it) return `<td></td><td></td><td></td><td></td><td></td>`;
+            const rawQty = it.qty;
+            const isZero = rawQty === 0 || rawQty === '0' || rawQty === '';
+            const dispQty = (typeof rawQty === 'number' && !isZero)
+                ? (qtyMult > 1 ? `${rawQty * qtyMult} (${rawQty}×${qtyMult})` : String(rawQty))
+                : (qtyMult > 1 && rawQty === '1+1' ? `1+1 (×${qtyMult})` : String(rawQty ?? ''));
+            const dispLen = it.len !== '' && it.len !== null && it.len !== undefined
+                ? (typeof it.len === 'number' ? fmtLfMm(it.len) : String(it.len))
+                : '';
+            const coatBadge = it.coating === 'YES'
+                ? `<span style="display:inline-block; background:#dbeafe; color:#1e40af; border:1px solid #93c5fd; padding:1px 5px; border-radius:3px; font-weight:900; font-size:10px;">YES</span>`
+                : (it.coating === 'NO'
+                    ? `<span style="color:#64748b; font-weight:700; font-size:10.5px;">NO</span>`
+                    : '');
+            const mutedStyle = isZero ? 'color:#94a3b8; background:#f8fafc;' : '';
+            return `
+                <td style="font-weight:700; font-size:10.5px; ${mutedStyle}">${idxNum}</td>
+                <td style="text-align:left; padding-left:6px; font-weight:800; font-size:11px; ${mutedStyle}">${esc(it.name)}${it.sub ? `<div style="font-size:9px; font-weight:600; color:#475569;">${esc(it.sub)}</div>` : ''}</td>
+                <td style="font-weight:900; font-size:12px; ${mutedStyle}">${esc(dispLen)}</td>
+                <td style="font-weight:900; font-size:12px; ${mutedStyle}">${esc(dispQty)}</td>
+                <td style="${mutedStyle}">${coatBadge}</td>
+            `;
+        };
+
+        let rowsHtml = '';
+        for (let i = 0; i < rowCount; i++) {
+            rowsHtml += `
+                <tr style="height:34px;">
+                    ${renderCellGroup(left[i], i + 1)}
+                    ${renderCellGroup(right[i], rowCount + i + 1)}
+                </tr>
+            `;
+        }
+
+        return `
+            <div class="gswd-sheet" data-gswd-page="2">
+                <table class="gswd-tbl" style="margin-bottom:8px;">
+                    <tr style="height:28px;">
+                        <td colspan="5" style="font-size:15px; font-weight:900; text-align:left; padding-left:8px; background:#e2e8f0;">
+                            GRAND LOUVRE SINGLE MODULE — PROFILES (CUTTING LIST)
+                        </td>
+                        <td class="gswd-hdr" style="width:10%;">JOB NO</td>
+                        <td style="width:15%; font-weight:900; font-size:13px;">${esc(d.jobNo)}</td>
+                        <td class="gswd-hdr" style="width:10%;">COLOUR</td>
+                        <td class="gswd-yellow" style="width:20%; font-weight:900; font-size:12px;">${esc(d.pcColor)}</td>
+                    </tr>
+                    <tr style="height:24px;">
+                        <td class="gswd-hdr" style="width:10%;">CUSTOMER</td>
+                        <td colspan="2" style="font-weight:800;">${esc(d.customerName)}</td>
+                        <td class="gswd-hdr" style="width:9%;">SIZE</td>
+                        <td style="font-weight:900;">${gl.widthMm} × ${gl.projMm} × H${gl.frontHeightMm} MM</td>
+                        <td class="gswd-hdr">BLADES</td>
+                        <td style="font-weight:900;">${esc(String(gl.bladeCount))} PCS</td>
+                        <td class="gswd-hdr">QTY / PC</td>
+                        <td style="font-weight:800;">${qtyMult} SET${qtyMult > 1 ? 'S' : ''} · COAT: ${esc(d.pcApplied)}</td>
+                    </tr>
+                </table>
+
+                <div class="gswd-sec-pill" style="margin-top:0;">PROFILES CUTTING &amp; POWDER COATING LIST</div>
+                <table class="gswd-tbl">
+                    <tr style="height:26px;">
+                        <td class="gswd-hdr" style="width:3.5%;">NO</td>
+                        <td class="gswd-hdr" style="width:25%;">DESCRIPTION</td>
+                        <td class="gswd-hdr" style="width:8.5%;">LENGTH</td>
+                        <td class="gswd-hdr" style="width:6.5%;">QTY</td>
+                        <td class="gswd-hdr" style="width:6.5%;">COAT</td>
+                        <td class="gswd-hdr" style="width:3.5%;">NO</td>
+                        <td class="gswd-hdr" style="width:25%;">DESCRIPTION</td>
+                        <td class="gswd-hdr" style="width:8.5%;">LENGTH</td>
+                        <td class="gswd-hdr" style="width:6.5%;">QTY</td>
+                        <td class="gswd-hdr" style="width:6.5%;">COAT</td>
+                    </tr>
+                    ${rowsHtml}
+                </table>
+
+                <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-top:10px; padding:7px 10px; border:1.2px solid #000; background:#f8fafc; font-size:11.5px; font-weight:800;">
+                    <span>BLADE PANEL: ${gl.bladePanelLen}MM × ${gl.isValidProj ? gl.bladeCount * qtyMult : 'CHECK'}</span>
+                    <span>FRONT POST (130×130): ${gl.frontPostLen}MM × ${gl.frontPostQty * qtyMult} (${esc(gl.postBaseType)})</span>
+                    <span>BRACKET GAP: FRONT ${gl.isValidProj ? gl.frontBracketGap : '-'}MM / BACK ${gl.isValidProj ? gl.backBracketGap : '-'}MM</span>
+                    <span>ANGLE BAR: ${esc(String(gl.angleBarLenDisp))}MM${gl.isSplitAngleBar ? ' (SPLIT ≥31 BLADES)' : ''}</span>
+                </div>
+            </div>
+        `;
+    }
+
+    function renderGrandLouvrePage3Html(d) {
+        const gl = d.grandLouvre;
+        const left = gl.partLeft || [];
+        const right = gl.partRight || [];
+        const rowCount = Math.max(left.length, right.length);
+        const qtyMult = Math.max(1, Number(d.qty) || 1);
+
+        const renderPartGroup = (it, idxNum) => {
+            if (!it) return `<td></td><td></td><td></td><td></td><td></td>`;
+            const rawQty = it.qty;
+            const isZero = rawQty === 0 || rawQty === '0' || rawQty === '';
+            const dispQty = (typeof rawQty === 'number' && !isZero)
+                ? (qtyMult > 1 ? `${rawQty * qtyMult} (${rawQty}×${qtyMult})` : String(rawQty))
+                : String(rawQty ?? '');
+            const dispLen = it.len !== '' && it.len !== null && it.len !== undefined
+                ? (typeof it.len === 'number' ? fmtLfMm(it.len) : String(it.len))
+                : '';
+            let boxBadge = '';
+            if (it.box === 'PART BOX') {
+                boxBadge = `<span style="display:inline-block; background:#fef3c7; color:#92400e; border:1px solid #f59e0b; padding:1px 4px; border-radius:3px; font-weight:900; font-size:9.5px;">PART BOX</span>`;
+            } else if (it.box === 'YES') {
+                boxBadge = `<span style="display:inline-block; background:#dbeafe; color:#1e40af; border:1px solid #93c5fd; padding:1px 5px; border-radius:3px; font-weight:900; font-size:10px;">COAT</span>`;
+            } else if (it.box === 'NO') {
+                boxBadge = `<span style="color:#64748b; font-weight:700; font-size:10px;">NO</span>`;
+            }
+            const mutedStyle = isZero ? 'color:#94a3b8; background:#f8fafc;' : '';
+            return `
+                <td style="font-weight:700; font-size:10.5px; ${mutedStyle}">${idxNum}</td>
+                <td style="text-align:left; padding-left:6px; font-weight:800; font-size:11px; ${mutedStyle}">${esc(it.name)}${it.sub ? `<div style="font-size:9px; font-weight:600; color:#475569;">${esc(it.sub)}</div>` : ''}</td>
+                <td style="font-weight:900; font-size:11.5px; ${mutedStyle}">${esc(dispLen)}</td>
+                <td style="font-weight:900; font-size:12px; ${mutedStyle}">${esc(dispQty)}</td>
+                <td style="${mutedStyle}">${boxBadge}</td>
+            `;
+        };
+
+        let rowsHtml = '';
+        for (let i = 0; i < rowCount; i++) {
+            rowsHtml += `
+                <tr style="height:34px;">
+                    ${renderPartGroup(left[i], i + 1)}
+                    ${renderPartGroup(right[i], rowCount + i + 1)}
+                </tr>
+            `;
+        }
+
+        return `
+            <div class="gswd-sheet" data-gswd-page="3">
+                <table class="gswd-tbl" style="margin-bottom:8px;">
+                    <tr style="height:28px;">
+                        <td colspan="5" style="font-size:15px; font-weight:900; text-align:left; padding-left:8px; background:#e2e8f0;">
+                            GRAND LOUVRE SINGLE MODULE — PARTS &amp; HARDWARE BOM
+                        </td>
+                        <td class="gswd-hdr" style="width:10%;">JOB NO</td>
+                        <td style="width:15%; font-weight:900; font-size:13px;">${esc(d.jobNo)}</td>
+                        <td class="gswd-hdr" style="width:10%;">ACTUATOR</td>
+                        <td class="gswd-yellow" style="width:20%; font-weight:900; font-size:12px;">${esc(gl.motorBrand)} ${esc(String(gl.motorSize))}N</td>
+                    </tr>
+                    <tr style="height:24px;">
+                        <td class="gswd-hdr" style="width:10%;">CUSTOMER</td>
+                        <td colspan="2" style="font-weight:800;">${esc(d.customerName)}</td>
+                        <td class="gswd-hdr" style="width:10%;">LED WATT</td>
+                        <td style="font-weight:900;">${gl.hasGutterLed ? `${gl.totalLedWatt}W (${esc(gl.ledDriverSpec)})` : 'No light'}</td>
+                        <td class="gswd-hdr">LED / DIM</td>
+                        <td style="font-weight:800;">${gl.hasGutterLed ? 'GUTTER LED' : 'NO'} / ${esc(gl.dimmerVal)}</td>
+                        <td class="gswd-hdr">POST BASE</td>
+                        <td style="font-weight:800;">${esc(gl.postBaseType)} · QTY: ${qtyMult}</td>
+                    </tr>
+                </table>
+
+                <div class="gswd-sec-pill" style="margin-top:0;">PARTS, ACTUATOR MOTOR, LED &amp; PART BOX CHECKLIST</div>
+                <table class="gswd-tbl">
+                    <tr style="height:26px;">
+                        <td class="gswd-hdr" style="width:3.5%;">NO</td>
+                        <td class="gswd-hdr" style="width:24.5%;">DESCRIPTION</td>
+                        <td class="gswd-hdr" style="width:9%;">LENGTH / SPEC</td>
+                        <td class="gswd-hdr" style="width:5.5%;">QTY</td>
+                        <td class="gswd-hdr" style="width:7.5%;">BOX / COAT</td>
+                        <td class="gswd-hdr" style="width:3.5%;">NO</td>
+                        <td class="gswd-hdr" style="width:24.5%;">DESCRIPTION</td>
+                        <td class="gswd-hdr" style="width:9%;">LENGTH / SPEC</td>
+                        <td class="gswd-hdr" style="width:5.5%;">QTY</td>
+                        <td class="gswd-hdr" style="width:7.5%;">BOX / COAT</td>
+                    </tr>
+                    ${rowsHtml}
+                </table>
+
+                <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-top:10px; padding:7px 10px; border:1.2px solid #000; background:#fffbeb; font-size:11.5px; font-weight:800;">
+                    <span>EXTRA SENSOR: ${esc(d.lfExtraSensor || 'None')}</span>
+                    <span>REMOTE CONTROLLER: ${esc(d.lfRemoteController || 'None')}</span>
+                    <span>SCREWS (30mm): ${gl.bladeHoldingScrewsQty * qtyMult} PCS</span>
+                    <span>PACKING CHECK: ☐ PART BOX COMPLETE</span>
+                </div>
+            </div>
+        `;
+    }
+
+    function renderGrandLouvrePage4Html(d) {
+        const gl = d.grandLouvre;
+        const qtyMult = Math.max(1, Number(d.qty) || 1);
+        const rawPcItems = (gl && Array.isArray(gl.pcItems)) ? gl.pcItems : [];
+        const expanded = rawPcItems.map(it => {
+            const numQty = Number(it.qty);
+            const finalQty = (!isNaN(numQty) && numQty > 0) ? String(numQty * qtyMult) : String(it.qty || '');
+            return { item: it.item, len: it.len || '', qty: finalQty };
+        });
+        const minRowsPerCol = Math.max(9, Math.ceil(expanded.length / 2));
+        const leftRows = [];
+        const rightRows = [];
+        for (let i = 0; i < minRowsPerCol; i++) {
+            const lItem = expanded[i];
+            leftRows.push({ no: i + 1, item: lItem ? lItem.item : '', len: lItem ? lItem.len : '', qty: lItem ? lItem.qty : '' });
+            const rItem = expanded[minRowsPerCol + i];
+            rightRows.push({ no: minRowsPerCol + i + 1, item: rItem ? rItem.item : '', len: rItem ? rItem.len : '', qty: rItem ? rItem.qty : '' });
+        }
+
+        return `
+            <div class="gswd-sheet" data-gswd-page="4">
+                <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
+                    <div style="display:flex; align-items:center; gap:8px;">
+                        <div style="width:32px; height:32px; border-radius:6px; background:#1d4ed8; color:#fff; font-weight:900; display:flex; align-items:center; justify-content:center;">GS</div>
+                        <strong style="font-size:17px; letter-spacing:0.3px;">GS world</strong>
+                    </div>
+                    <div style="font-size:19px; font-weight:900; text-align:center; flex:1;">
+                        ${esc(d.pcOrderTitle)} &nbsp; Powder Coating Order
+                    </div>
+                    <div style="width:110px;"></div>
+                </div>
+
+                <table class="gswd-tbl" style="margin-bottom:10px;">
+                    <tr style="height:26px;">
+                        <td style="width:10%; font-weight:800;">DATE</td>
+                        <td style="width:38%; font-weight:800;">${esc(d.dateStr)}</td>
+                        <td style="width:12%; font-weight:800;">JOB NUMBER</td>
+                        <td style="width:40%; font-weight:900; font-size:13.5px;">${esc(d.jobNo)}</td>
+                    </tr>
+                    <tr style="height:26px;">
+                        <td style="font-weight:800;">TO</td>
+                        <td style="font-weight:800;">${esc(d.pcLocation)}</td>
+                        <td style="font-weight:800;">COLOUR</td>
+                        <td style="font-weight:900; font-size:13.5px;">${esc(d.pcColor)}</td>
+                    </tr>
+                </table>
+
+                ${expanded.length === 0 ? `
+                    <div style="border:1.5px solid #000; padding:26px; text-align:center; background:#f8fafc; font-weight:900; font-size:14px; color:#475569; margin-bottom:10px;">
+                        NO POWDER COATING ITEMS (POWDER COAT = ${esc(d.pcApplied)})
+                    </div>
+                ` : `
+                    <table class="gswd-tbl">
+                        <tr style="height:26px; background:#ecebe4;">
+                            <th style="width:4%;">NO</th>
+                            <th style="width:24%;">ITEM</th>
+                            <th style="width:9%;">LENGTH</th>
+                            <th style="width:5.5%;">QTY</th>
+                            <th style="width:7.5%;">REMARK</th>
+                            <th style="width:4%;">NO</th>
+                            <th style="width:24%;">ITEM</th>
+                            <th style="width:9%;">LENGTH</th>
+                            <th style="width:5.5%;">QTY</th>
+                            <th style="width:7.5%;">REMARK</th>
+                        </tr>
+                        ${leftRows.map((lr, idx) => {
+                            const rr = rightRows[idx];
+                            return `
+                                <tr style="height:27px; font-style:italic; font-weight:800; font-size:11px;">
+                                    <td>${lr.no}</td>
+                                    <td style="text-align:left; padding-left:5px;">${esc(lr.item)}</td>
+                                    <td>${esc(lr.len)}</td>
+                                    <td>${esc(lr.qty)}</td>
+                                    <td></td>
+                                    <td>${rr.no}</td>
+                                    <td style="text-align:left; padding-left:5px;">${esc(rr.item)}</td>
+                                    <td>${esc(rr.len)}</td>
+                                    <td>${esc(rr.qty)}</td>
+                                    <td></td>
+                                </tr>
+                            `;
+                        }).join('')}
+                    </table>
+                `}
+
+                <div style="display:flex; flex-direction:column; align-items:flex-end; gap:8px; margin-top:14px; font-weight:800; font-style:italic; font-size:12px;">
+                    <div>SIGNATURE <span style="display:inline-block; width:200px; border-bottom:1.2px solid #000; margin-left:8px;"></span></div>
+                    <div>PICK UP <span style="display:inline-block; width:200px; border-bottom:1.2px solid #000; margin-left:8px;"></span></div>
+                </div>
+
+                <div style="text-align:center; margin-top:12px; padding-top:6px;">
+                    <div style="font-size:14.5px; font-weight:900;">GS World Pty Ltd</div>
+                    <div style="font-size:11px; color:#334155;">40 Harley Crescent Condell Park NSW 2200, Phone : 9791-1533 Fax : 9791-9433 Email : admin@gsworld.com.au</div>
+                </div>
+            </div>
+        `;
+    }
+
     const WD_HANDOFF_STORAGE_KEY = 'gsworld_wd_handoff_map_v1';
 
     function writeWorkDirectionHandoff(job, order = null, itemObj = null) {
@@ -4571,6 +5153,16 @@
                 + renderLouvreFlexPage3Html(d)
                 + renderLouvreFlexPage4Html(d);
         }
+        if (d.isGrandLouvre && d.grandLouvre) {
+            if (activeTab === '1') return renderGrandLouvrePage1Html(d, canEdit);
+            if (activeTab === '2') return renderGrandLouvrePage2Html(d);
+            if (activeTab === '3') return renderGrandLouvrePage3Html(d);
+            if (activeTab === '4') return renderGrandLouvrePage4Html(d);
+            return renderGrandLouvrePage1Html(d, canEdit)
+                + renderGrandLouvrePage2Html(d)
+                + renderGrandLouvrePage3Html(d)
+                + renderGrandLouvrePage4Html(d);
+        }
         if (activeTab === '1') return renderPage1Html(d, canEdit);
         if (activeTab === '2') return renderPage2Html(d);
         if (activeTab === '3') return renderPage3Html(d);
@@ -4591,14 +5183,16 @@
             'dispatchType', 'pcApplied', 'motorSize',
             'lfModule', 'lfFrontHeight', 'lfPostLenReduce', 'lfPostQtyReduce',
             'lfPostBaseType', 'lfAngleBar100x150', 'lfGutterLighting', 'lfDimmer',
-            'lfW1', 'lfW2', 'lfW3'
+            'lfW1', 'lfW2', 'lfW3',
+            'glFrontHeight', 'glPostLenReduce', 'glPostQtyReduce',
+            'glPostBaseType', 'glGutterLighting', 'glDimmer', 'glMotorType', 'glMotorBrand'
         ]);
 
         const renderView = () => {
             const canEdit = canCurrentUserEditWorkDirection();
             const d = deriveWorkDirectionData(job, order, itemObj);
-            const isLf = Boolean(d.isLouvreFlex && d.louvreFlex);
-            const tabs = isLf
+            const isFourPageLouvre = Boolean((d.isLouvreFlex && d.louvreFlex) || (d.isGrandLouvre && d.grandLouvre));
+            const tabs = isFourPageLouvre
                 ? [
                     { key: 'all', label: 'All 4 Pages' },
                     { key: '1', label: '1. Work Direction & Plan' },
@@ -4643,7 +5237,7 @@
                                 🖨️ Print Current View
                             </button>
                             <button type="button" class="btn btn-primary" id="btnGswdPrintAll5" style="padding:6px 12px; font-size:12px; font-weight:800; background:#1d4ed8;">
-                                🖨️ Print Full ${isLf ? '4' : '5'}-Page Pack
+                                🖨️ Print Full ${isFourPageLouvre ? '4' : '5'}-Page Pack
                             </button>
                         </div>
                     </div>
@@ -4681,7 +5275,7 @@
                     const saveAndMaybeRerender = () => {
                         const field = inp.getAttribute('data-wd-field');
                         saveOnly();
-                        if (field && field !== 'dispatchType' && isLf && RECALC_ON_CHANGE_FIELDS.has(field)) {
+                        if (field && field !== 'dispatchType' && isFourPageLouvre && RECALC_ON_CHANGE_FIELDS.has(field)) {
                             renderView();
                         }
                     };
@@ -4803,6 +5397,7 @@
     window.ERPWorkDirection = {
         deriveWorkDirectionData,
         computeLouvreFlexSpec,
+        computeGrandLouvreSpec,
         mountWorkDirectionIntoContainer,
         printFullWorkDirection,
         openWorkDirectionInNewTab,
