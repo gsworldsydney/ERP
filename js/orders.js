@@ -129,7 +129,7 @@ function hydrateCalcSpecStateFromOrderItem(item, parentOrder = null) {
     calcSpecState.louvreHeightMm = spec.height_mm ? String(spec.height_mm) : '';
     const savedExclPostQty = Math.max(0, parseInt(spec.excluded_post_qty ?? ord.excluded_post_qty ?? 0, 10) || 0);
     calcSpecState.louvreNoPosts = savedExclPostQty > 0;
-    calcSpecState.louvreNoPostQty = savedExclPostQty > 0 ? savedExclPostQty : 4;
+    calcSpecState.louvreNoPostQty = savedExclPostQty;
     const editOhL = Number(spec.overhang_left_mm) || 0;
     const editOhR = Number(spec.overhang_right_mm) || 0;
     calcSpecState.oztechOverhang = Boolean(editOhL > 0 || editOhR > 0 || spec.overhang_summary);
@@ -2162,6 +2162,7 @@ function renderOrderListTabHtml(orders) {
                                             ${it.arm_length_summary ? `<div style="font-size:11px; color:#1d4ed8; font-weight:700; margin-top:2px;">${escapeOrdersHtml(it.arm_length_summary)}</div>` : ''}
                                             ${it.overhang_summary ? `<div style="font-size:11px; color:#0369a1; font-weight:700; margin-top:2px;">${escapeOrdersHtml(it.overhang_summary)}</div>` : ''}
                                             ${it.height_summary ? `<div style="font-size:11px; color:#1d4ed8; font-weight:700; margin-top:2px;">${escapeOrdersHtml(it.height_summary)}</div>` : ''}
+                                    ${Number(it.excluded_post_qty) > 0 ? `<div style="font-size:11px; color:#059669; font-weight:700; margin-top:2px;">Excluded Posts: -${Number(it.excluded_post_qty)} EA</div>` : ''}
                                         </td>
                                         <td style="padding:8px 10px; color:#334155;">
                                             <div><strong>Frame:</strong> ${escapeOrdersHtml(it.frame_color || '-')} | <strong>Fabric:</strong> ${escapeOrdersHtml(it.fabric_spec || '-')} | <strong>Motor:</strong> ${escapeOrdersHtml(it.motor_type || '-')} (${escapeOrdersHtml(it.control_side || 'Right')})</div>
@@ -3953,7 +3954,24 @@ function bindCalcSpecControlEvents() {
     bindVal('calcOzNoPostQty', 'oztechNoPostQty', true, false);
     bindVal('calcLouvrePcGradeSelect', 'louvrePcGrade', false, false);
     bindChk('calcLouvreDimmerChk', 'louvreDimmer', true);
-    bindChk('calcLouvreNoPostsChk', 'louvreNoPosts', true);
+    const louvreNoPostsEl = document.getElementById('calcLouvreNoPostsChk');
+    if (louvreNoPostsEl) {
+        louvreNoPostsEl.addEventListener('change', () => {
+            s.louvreNoPosts = louvreNoPostsEl.checked;
+            if (!s.louvreNoPosts) {
+                s.louvreNoPostQty = 0;
+            }
+            renderCalcSpecControls();
+            recalculateNewOrderForm('spec');
+            if (s.louvreNoPosts) {
+                const qtyInp = document.getElementById('calcLouvreNoPostQty');
+                if (qtyInp) {
+                    qtyInp.focus();
+                    qtyInp.select();
+                }
+            }
+        });
+    }
     bindVal('calcLouvreNoPostQty', 'louvreNoPostQty', true, false);
 
     const louvreLedChk = document.getElementById('calcLouvreLedChk');
@@ -4446,6 +4464,15 @@ function recalculateNewOrderForm(triggerSource = '') {
         const parsedQ = parseInt(domQtyEl.value, 10);
         if (!isNaN(parsedQ) && parsedQ > 0) calcSpecState.qty = parsedQ;
     }
+    const domLouvreNoPostsChk = document.getElementById('calcLouvreNoPostsChk');
+    if (domLouvreNoPostsChk) {
+        calcSpecState.louvreNoPosts = domLouvreNoPostsChk.checked;
+    }
+    const domLouvreNoPostQty = document.getElementById('calcLouvreNoPostQty');
+    if (domLouvreNoPostQty && String(domLouvreNoPostQty.value).trim() !== '') {
+        const parsedExcl = parseInt(domLouvreNoPostQty.value, 10);
+        if (!isNaN(parsedExcl) && parsedExcl >= 0) calcSpecState.louvreNoPostQty = parsedExcl;
+    }
 
     const manualDisc = Math.min(100, Math.max(0, parseFloat(discInput.value) || 0));
     const qty = Math.max(1, parseInt(calcSpecState.qty, 10) || 1);
@@ -4485,6 +4512,8 @@ function recalculateNewOrderForm(triggerSource = '') {
                     <span style="opacity:0.45;">|</span>
                     <span>Module: <strong>${escapeOrdersHtml(lfPreview.moduleName)}</strong></span>
                     <span style="opacity:0.45;">|</span>
+                    <span>Posts: <strong>${lfPreview.frontPostQty} EA</strong>${lfPreview.postQtyReduce > 0 ? ` (-${lfPreview.postQtyReduce})` : ''}</span>
+                    <span style="opacity:0.45;">|</span>
                     <span>Stopper: <strong>F ${lfPreview.frontStopper} / B ${lfPreview.backStopper}mm</strong></span>
                     <span style="opacity:0.45;">|</span>
                     <span>Folded: <strong>${lfPreview.foldedDimension}mm</strong></span>
@@ -4505,9 +4534,9 @@ function recalculateNewOrderForm(triggerSource = '') {
                     <span style="opacity:0.45;">|</span>
                     <span>Bracket Gap: <strong>F ${glPreview.frontBracketGap} / B ${glPreview.backBracketGap}mm</strong></span>
                     <span style="opacity:0.45;">|</span>
-                    <span>Posts: <strong>${glPreview.frontPostQty} EA</strong></span>
+                    <span>Posts: <strong>${glPreview.frontPostQty} EA</strong>${glPreview.postQtyReduce > 0 ? ` (-${glPreview.postQtyReduce})` : ''}</span>
                     <span style="opacity:0.45;">|</span>
-                    <span>Actuator: <strong>${escapeOrdersHtml(String(glPreview.motorSize))}N</strong> (${glPreview.effectiveForceKg}kgf)</span>
+                    <span>Actuator: <strong>${escapeOrdersHtml(String(glPreview.motorSize))}N</strong></span>
                 `;
             }
             louvreHelperEl.innerHTML = `
@@ -4894,7 +4923,7 @@ function renderSalesOrderItemsListCard() {
             </td>
             <td>
                 <strong style="color:#0f172a;">${escapeOrdersHtml(it.product_code)} — ${escapeOrdersHtml(it.product_model || it.product_code)}</strong>
-                <div style="font-size:11.5px; color:#475569;">${it.width_mm} × ${it.drop_mm} mm${it.arm_length_summary ? ` (${escapeOrdersHtml(it.arm_length_summary)})` : ''}${it.overhang_summary ? ` (${escapeOrdersHtml(it.overhang_summary)})` : ''}${it.height_summary ? ` (${escapeOrdersHtml(it.height_summary)})` : ''} · ${escapeOrdersHtml(it.frame_color)} · ${escapeOrdersHtml(it.motor_type)}${it.led_summary && it.led_summary !== 'No LED' ? ` · LED: ${escapeOrdersHtml(it.led_summary)}` : ''}${it.valance_summary ? ` · ${escapeOrdersHtml(it.valance_summary)}` : ''}</div>
+                <div style="font-size:11.5px; color:#475569;">${it.width_mm} × ${it.drop_mm} mm${it.arm_length_summary ? ` (${escapeOrdersHtml(it.arm_length_summary)})` : ''}${it.overhang_summary ? ` (${escapeOrdersHtml(it.overhang_summary)})` : ''}${it.height_summary ? ` (${escapeOrdersHtml(it.height_summary)})` : ''}${Number(it.excluded_post_qty) > 0 ? ` · Excl. Posts: ${Number(it.excluded_post_qty)}` : ''} · ${escapeOrdersHtml(it.frame_color)} · ${escapeOrdersHtml(it.motor_type)}${it.led_summary && it.led_summary !== 'No LED' ? ` · LED: ${escapeOrdersHtml(it.led_summary)}` : ''}${it.valance_summary ? ` · ${escapeOrdersHtml(it.valance_summary)}` : ''}</div>
                 ${it.notes ? `<div style="font-size:11px; color:#0369a1;">${escapeOrdersHtml(it.notes)}</div>` : ''}
             </td>
             <td class="text-center"><strong>${it.qty} EA</strong></td>
@@ -5007,6 +5036,7 @@ function addProductLineItemToCurrentSalesOrder() {
         back_height_mm: calc.back_height_mm,
         height_mm: calc.height_mm,
         height_summary: calc.height_summary,
+        excluded_post_qty: calc.excluded_post_qty ?? 0,
         overhang_left_mm: calc.overhang_left_mm,
         overhang_right_mm: calc.overhang_right_mm,
         overhang_summary: calc.overhang_summary,
@@ -5047,6 +5077,8 @@ function addProductLineItemToCurrentSalesOrder() {
     calcSpecState.oztechOverhang = false;
     calcSpecState.oztechOverhangLeftMm = 0;
     calcSpecState.oztechOverhangRightMm = 0;
+    calcSpecState.louvreNoPosts = false;
+    calcSpecState.louvreNoPostQty = 0;
     calcSpecState.fabricCode = '';
     calcSpecState.pcOtherCode = '';
     const notesEl = document.getElementById('ordNotes');
@@ -5116,6 +5148,7 @@ async function createNewOrderRecord(autoGenerateJob = false) {
             back_height_mm: calc.back_height_mm,
             height_mm: calc.height_mm,
             height_summary: calc.height_summary,
+            excluded_post_qty: calc.excluded_post_qty ?? 0,
             overhang_left_mm: calc.overhang_left_mm,
             overhang_right_mm: calc.overhang_right_mm,
             overhang_summary: calc.overhang_summary,
@@ -5172,6 +5205,7 @@ async function createNewOrderRecord(autoGenerateJob = false) {
             back_height_mm: calc.back_height_mm,
             height_mm: calc.height_mm,
             height_summary: calc.height_summary,
+            excluded_post_qty: calc.excluded_post_qty ?? 0,
             overhang_left_mm: calc.overhang_left_mm,
             overhang_right_mm: calc.overhang_right_mm,
             overhang_summary: calc.overhang_summary,
@@ -5235,6 +5269,7 @@ async function createNewOrderRecord(autoGenerateJob = false) {
         back_height_mm: firstItem.back_height_mm ?? null,
         height_mm: firstItem.height_mm ?? null,
         height_summary: firstItem.height_summary || '',
+        excluded_post_qty: Number(firstItem.excluded_post_qty ?? 0) || 0,
         overhang_left_mm: firstItem.overhang_left_mm ?? 0,
         overhang_right_mm: firstItem.overhang_right_mm ?? 0,
         overhang_summary: firstItem.overhang_summary || '',
@@ -5279,6 +5314,8 @@ async function createNewOrderRecord(autoGenerateJob = false) {
     calcSpecState.isAddNewOpened = false;
     calcSpecState.orderKind = '';
     calcSpecState.dispatchType = '';
+    calcSpecState.louvreNoPosts = false;
+    calcSpecState.louvreNoPostQty = 0;
     currentSalesOrderItems = [];
     ordersSearchQuery = '';
     ordersFilterSource = 'ALL';
@@ -5529,6 +5566,7 @@ function openSalesOrderDetailModal(orderId) {
                                     ${it.arm_length_summary ? `<div style="font-size:11px; color:#1d4ed8; font-weight:700; margin-top:2px;">${escapeOrdersHtml(it.arm_length_summary)}</div>` : ''}
                                     ${it.overhang_summary ? `<div style="font-size:11px; color:#0369a1; font-weight:700; margin-top:2px;">${escapeOrdersHtml(it.overhang_summary)}</div>` : ''}
                                     ${it.height_summary ? `<div style="font-size:11px; color:#1d4ed8; font-weight:700; margin-top:2px;">${escapeOrdersHtml(it.height_summary)}</div>` : ''}
+                                    ${Number(it.excluded_post_qty) > 0 ? `<div style="font-size:11px; color:#059669; font-weight:700; margin-top:2px;">Excluded Posts: -${Number(it.excluded_post_qty)} EA</div>` : ''}
                                 </td>
                                 <td>
                                     <div>Frame: <strong>${escapeOrdersHtml(it.frame_color || '-')}</strong> · Control: <strong>${escapeOrdersHtml(it.control_side || '-')}</strong></div>

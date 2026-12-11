@@ -406,7 +406,7 @@ function normalizeCatalogItem(raw, fallbackNo = 1) {
     return {
         no: Math.max(1, parseInt(raw && (raw.no ?? raw.item_no)) || fallbackNo),
         code,
-        product: String((raw && raw.product) || '').trim(),
+        product: String((raw && (raw.product ?? raw.product_group)) || '').trim().toUpperCase(),
         type: isPart ? 'PART' : 'PROFILE',
         partType: isPart ? inferCatalogPartSubtype(raw, code) : 'PROFILE',
         category: String((raw && raw.category) || '').trim(),
@@ -2430,11 +2430,12 @@ function renderSidePanel(data, activeTier = null) {
             draggedProfileTransfer = null;
         });
 
+        const sidePanelMeta = [resolveItemProduct(profile), lengthText, colorText].filter(v => v && v !== '-').join(' · ');
         card.innerHTML = `
             <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-1.5 min-w-0 flex-1">
                     <i class="fa-solid fa-grip-vertical text-slate-500/80 text-[10px] shrink-0" title="${currentLang === 'en' ? 'Drag to another rack on 3D map' : '3D 맵의 다른 랙으로 드래그하여 이동'}"></i>
-                    ${imgSrc ? `<img src="${escapeHtml(imgSrc)}" alt="" class="w-6 h-6 rounded object-cover border border-slate-700 bg-white shrink-0">` : ''}
+                    ${imgSrc ? `<img src="${escapeHtml(imgSrc)}" alt="" draggable="false" title="${currentLang === 'en' ? 'Click to enlarge' : '클릭하여 크게 보기'}" onclick="event.stopPropagation(); openInventoryImagePreview(this.src, '${escapeJsAttr(profile.code || '')}', '${escapeJsAttr(displayName)}', '${escapeJsAttr(sidePanelMeta)}')" class="w-6 h-6 rounded object-contain border border-slate-700 bg-white shrink-0 cursor-zoom-in hover:ring-2 hover:ring-sky-400 hover:scale-110 transition-transform">` : ''}
                     <span class="text-[10px] font-bold text-rose-300 bg-rose-500/15 border border-rose-500/30 px-1.5 py-0.5 rounded shrink-0">${escapeHtml(layerLabel)}</span>
                     ${itemType === 'PART' ? `<span class="text-[9px] font-bold px-1 py-0.5 rounded bg-violet-500/20 text-violet-300 border border-violet-500/30 shrink-0">PART</span>` : ''}
                     <h3 class="font-bold text-slate-100 text-xs ${isSelected ? 'break-words' : 'truncate'}" title="${escapeHtml(displayName)}">${escapeHtml(displayName)}</h3>
@@ -3291,7 +3292,97 @@ function dismissInvAlertBanner() {
     renderInventoryPage();
 }
 
+let _erpLocalProductMapCache = null;
+let _erpLocalProductMapTs = 0;
+
+function getErpLocalProductMap() {
+    const now = Date.now();
+    if (_erpLocalProductMapCache && (now - _erpLocalProductMapTs) < 5000) {
+        return _erpLocalProductMapCache;
+    }
+    const map = new Map();
+    ['gsworld_erp_profiles_db_v1', 'gsworld_erp_parts_db_v1'].forEach(key => {
+        try {
+            const raw = localStorage.getItem(key);
+            if (!raw) return;
+            const arr = JSON.parse(raw);
+            if (!Array.isArray(arr)) return;
+            arr.forEach(it => {
+                if (!it) return;
+                const prod = String(it.product_group || it.product || '').trim().toUpperCase();
+                if (!prod || prod === '-') return;
+                const code = String(it.sku || it.code || '').trim().toUpperCase();
+                if (code) map.set(code, prod);
+            });
+        } catch (_) {}
+    });
+    _erpLocalProductMapCache = map;
+    _erpLocalProductMapTs = now;
+    return map;
+}
+
+function resolveItemProduct(code, rawProduct) {
+    const clean = String(rawProduct || '').trim().toUpperCase();
+    if (clean && clean !== '-') return clean;
+    const c = String(code || '').trim().toUpperCase();
+    if (c) {
+        // 1. Exact or base-code match from masterCatalogData (Supabase profile_catalog / part_catalog)
+        const exactCat = getCatalogItemByCode(c);
+        if (exactCat && exactCat.product && exactCat.product !== '-') {
+            return String(exactCat.product).trim().toUpperCase();
+        }
+        const segs = c.split('-');
+        if (segs.length >= 3) {
+            const basePrefix = segs.slice(0, 3).join('-') + '-';
+            const baseCat = (masterCatalogData || []).find(it =>
+                it && it.product && it.product !== '-' &&
+                (String(it.code || '').trim().toUpperCase() === segs.slice(0, 3).join('-') ||
+                 String(it.code || '').trim().toUpperCase().startsWith(basePrefix))
+            );
+            if (baseCat) return String(baseCat.product).trim().toUpperCase();
+        }
+        // 2. Fallback to ERP Profile DB / Part DB local cache
+        const localMap = getErpLocalProductMap();
+        if (localMap.has(c)) return localMap.get(c);
+        // 3. Fallback inference from standard GSWORLD code prefix
+        if (/^FA-/.test(c)) return 'FAA';
+        if (/^OZ-/.test(c)) return 'OZTECH';
+        if (/^(LV|LO|GL|LF)-/.test(c)) return 'LOUVRE';
+        if (/^WA-/.test(c)) return 'WA';
+        if (/^(TR|TS)-/.test(c)) return 'TRUSCREEN';
+        if (/^(GE|GN)-/.test(c)) return 'GENIUS';
+        if (/^(DA|DR)-/.test(c)) return 'DROP A';
+        if (/^CO-/.test(c)) return 'COMMON';
+    }
+    return '-';
+}
+
+function getInventoryProductBadgeClass(prod) {
+    const p = String(prod || '').trim().toUpperCase();
+    if (!p || p === '-') return 'bg-slate-800 border-slate-700 text-slate-400';
+    if (p.includes('FAA') || p.includes('FOLD')) return 'bg-sky-500/15 border-sky-500/35 text-sky-300';
+    if (p.includes('OZTECH')) return 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300';
+    if (p.includes('LOUVRE') || p.includes('GRAND')) return 'bg-amber-500/15 border-amber-500/35 text-amber-300';
+    if (p.includes('GENIUS') || p.includes('TRU') || p.includes('DROP')) return 'bg-violet-500/15 border-violet-500/35 text-violet-300';
+    if (p === 'WA' || p.includes('WINDOW')) return 'bg-cyan-500/15 border-cyan-500/35 text-cyan-300';
+    return 'bg-indigo-500/15 border-indigo-500/35 text-indigo-300';
+}
+
+function populateInventoryProductFilterDropdown(items) {
+    const prodSel = document.getElementById('inv-filter-product');
+    if (!prodSel) return 'ALL';
+    const prevVal = prodSel.value || 'ALL';
+    const products = Array.from(new Set(
+        (items || []).map(it => String(it.product || '').trim().toUpperCase()).filter(p => p && p !== '-')
+    )).sort((a, b) => a.localeCompare(b));
+    prodSel.innerHTML = `<option value="ALL">${currentLang === 'en' ? 'All Products' : '전체 제품'}</option>` +
+        products.map(p => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
+    prodSel.value = (prevVal !== 'ALL' && products.includes(prevVal)) ? prevVal : 'ALL';
+    return prodSel.value;
+}
+
 function setInventorySort(key) {
+    if (key === 'color') return;
     if (invSortKey === key) {
         invSortDir = (invSortDir === 'asc') ? 'desc' : 'asc';
     } else {
@@ -3302,7 +3393,8 @@ function setInventorySort(key) {
 }
 
 function updateInventorySortIndicators() {
-    const keys = ['code', 'name', 'length', 'color', 'totalQty', 'safetyStock'];
+    if (invSortKey === 'color') invSortKey = 'product';
+    const keys = ['code', 'product', 'name', 'length', 'totalQty', 'safetyStock'];
     keys.forEach(k => {
         const el = document.getElementById(`sort-ind-${k}`);
         if (!el) return;
@@ -3315,8 +3407,8 @@ function getGroupedInventoryData(onlyProfile = false) {
 
     factoryBlocksData.forEach(block => {
         (block.profiles || []).forEach((profile, profileIdx) => {
+            const catCheck = getCatalogItemByCode(profile.code);
             if (onlyProfile) {
-                const catCheck = getCatalogItemByCode(profile.code);
                 const resolvedType = String(profile.itemType || (catCheck ? catCheck.type : 'PROFILE')).toUpperCase();
                 if (resolvedType === 'PART') return;
             }
@@ -3326,6 +3418,7 @@ function getGroupedInventoryData(onlyProfile = false) {
                 groupsMap.set(normKey, {
                     key: normKey,
                     code: (profile.code || '').trim() || '-',
+                    product: resolveItemProduct(profile.code, (catCheck && catCheck.product) || profile.product || ''),
                     name: profile.name,
                     length: getProfileLength(profile) || '-',
                     color: getProfileColor(profile) || '-',
@@ -3436,7 +3529,7 @@ function getPartInventoryData() {
                 code: it.code,
                 name: it.partNameEng || it.oztechName || it.code,
                 oztechName: it.oztechName || '',
-                product: it.product || '',
+                product: resolveItemProduct(it.code, it.product),
                 partType: it.partType || inferCatalogPartSubtype(it, it.code),
                 length: (it.size && it.size !== '-') ? it.size : ((it.length && it.length !== '-') ? it.length : '-'),
                 color: (it.colour && it.colour !== '-') ? it.colour : '-',
@@ -3492,7 +3585,7 @@ function syncInventoryTypeTabUI() {
     const facSel = document.getElementById('inv-filter-fac');
     const floorSel = document.getElementById('inv-filter-floor');
     const ptSel = document.getElementById('inv-filter-parttype');
-    const pcSel = document.getElementById('inv-filter-partcolor');
+    const prodSel = document.getElementById('inv-filter-product');
     const expBtn = document.getElementById('inv-btn-expand-all');
     const colBtn = document.getElementById('inv-btn-collapse-all');
     const impBtn = document.getElementById('inv-btn-import-excel');
@@ -3502,7 +3595,7 @@ function syncInventoryTypeTabUI() {
     if (facSel) facSel.classList.toggle('hidden', isPart);
     if (floorSel) floorSel.classList.toggle('hidden', isPart);
     if (ptSel) ptSel.classList.toggle('hidden', !isPart);
-    if (pcSel) pcSel.classList.toggle('hidden', !isPart);
+    if (prodSel) prodSel.classList.toggle('hidden', false);
     if (expBtn) expBtn.classList.toggle('hidden', false);
     if (colBtn) colBtn.classList.toggle('hidden', false);
     if (impBtn) impBtn.classList.toggle('hidden', false);
@@ -4055,15 +4148,8 @@ function renderInventoryAlertBanner(dangerGroups, warningGroups) {
 function renderInventoryPartRows() {
     const allParts = getPartInventoryData();
 
-    // Populate dynamic Part Color dropdown while preserving current selection
-    const pcSel = document.getElementById('inv-filter-partcolor');
-    if (pcSel) {
-        const prevCol = pcSel.value || 'ALL';
-        const colors = Array.from(new Set(allParts.map(p => p.color).filter(c => c && c !== '-'))).sort((a, b) => a.localeCompare(b));
-        pcSel.innerHTML = `<option value="ALL">${currentLang === 'en' ? 'All Colors' : '전체 색상'}</option>` +
-            colors.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
-        pcSel.value = (prevCol !== 'ALL' && colors.includes(prevCol)) ? prevCol : 'ALL';
-    }
+    // Populate dynamic Product dropdown while preserving current selection
+    const productFilter = populateInventoryProductFilterDropdown(allParts);
 
     const dangerParts = [];
     const warningParts = [];
@@ -4090,11 +4176,10 @@ function renderInventoryPartRows() {
 
     const query = (document.getElementById('inv-search-input')?.value || '').trim().toUpperCase();
     const partTypeFilter = document.getElementById('inv-filter-parttype')?.value || 'ALL';
-    const partColorFilter = document.getElementById('inv-filter-partcolor')?.value || 'ALL';
 
     const filteredParts = allParts.filter(p => {
         if (partTypeFilter !== 'ALL' && p.partType !== partTypeFilter) return false;
-        if (partColorFilter !== 'ALL' && p.color !== partColorFilter) return false;
+        if (productFilter !== 'ALL' && p.product !== productFilter) return false;
         if (invQuickFilter === 'multi' && p.totalQty <= 0) return false;
         if (invQuickFilter === 'low' && p.alertLevel !== 'warning' && p.alertLevel !== 'danger') return false;
         if (invQuickFilter === 'warning' && p.alertLevel !== 'warning') return false;
@@ -4112,7 +4197,7 @@ function renderInventoryPartRows() {
     if (filteredParts.length === 0) {
         tbody.innerHTML = `
             <tr>
-                <td colspan="8" class="py-16 text-center text-slate-400 text-sm">
+                <td colspan="9" class="py-16 text-center text-slate-400 text-sm">
                     <i class="fa-solid fa-screwdriver-wrench text-3xl text-slate-600 mb-3 block"></i>
                     ${currentLang === 'en' ? 'No matching part items found.' : '조건에 일치하는 파트 재고 항목이 없습니다.'}
                 </td>
@@ -4149,8 +4234,9 @@ function renderInventoryPartRows() {
                     ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-semibold">${t('badge_normal')}</span>`
                     : `<span class="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700 text-[10px] font-semibold">-</span>`));
 
+        const partPreviewMeta = [p.product, p.length, p.color].filter(v => v && v !== '-').join(' · ');
         const thumbHtml = p.img
-            ? `<img src="${escapeHtml(p.img)}" alt="" class="w-7 h-7 rounded object-cover border border-slate-700 bg-white shrink-0">`
+            ? `<img src="${escapeHtml(p.img)}" alt="" title="${currentLang === 'en' ? 'Click to enlarge' : '클릭하여 크게 보기'}" onclick="event.stopPropagation(); openInventoryImagePreview(this.src, '${escapeJsAttr(p.code)}', '${escapeJsAttr(p.name)}', '${escapeJsAttr(partPreviewMeta)}')" class="w-8 h-8 rounded object-contain border border-slate-700 bg-white shrink-0 cursor-zoom-in hover:ring-2 hover:ring-sky-400 hover:scale-110 transition-transform">`
             : '';
 
         const locChipsHtml = p.locations.length > 0
@@ -4177,6 +4263,9 @@ function renderInventoryPartRows() {
                     <span class="font-mono font-bold text-sky-400 bg-slate-900 border border-slate-700 px-2 py-0.5 rounded-md text-[11px]">${escapeHtml(p.code)}</span>
                     ${isMulti ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">${p.locations.length}${t('unit_locs')}</span>` : ''}
                 </div>
+            </td>
+            <td class="py-2.5 px-2 align-middle whitespace-nowrap">
+                <span class="px-2 py-0.5 rounded-md border font-bold text-[11px] ${getInventoryProductBadgeClass(p.product)}">${escapeHtml(p.product || '-')}</span>
             </td>
             <td class="py-2.5 px-2 align-middle font-semibold text-slate-100">
                 <div class="flex items-center gap-2 min-w-0">
@@ -4248,6 +4337,7 @@ function renderInventoryPartRows() {
                             ${escapeHtml(loc.fac)} · ${floorLabel}
                         </span>
                     </td>
+                    <td class="py-2 px-2 align-middle whitespace-nowrap text-slate-500 text-[10px]">${escapeHtml(p.product || '-')}</td>
                     <td class="py-2 px-2 align-middle whitespace-nowrap">
                         <div class="inline-flex items-center gap-1.5">
                             <button onclick="jumpToLocationFromInventory('${escapeJsAttr(loc.blockId)}', ${tVal === null ? 'null' : tVal});"
@@ -4306,6 +4396,7 @@ function renderInventoryPage() {
     }
 
     const allGroups = getGroupedInventoryData(true);
+    const productFilter = populateInventoryProductFilterDropdown(allGroups);
 
     // 전체 KPI 갱신 (프로파일 TOTAL vs 안전재고 기준 경고/위험 집계)
     const dangerGroups = [];
@@ -4336,6 +4427,8 @@ function renderInventoryPage() {
     const floorFilter = document.getElementById('inv-filter-floor').value;
 
     const filteredGroups = allGroups.map(grp => {
+        if (productFilter !== 'ALL' && grp.product !== productFilter) return null;
+
         const matchingLocs = grp.locations.filter(loc => {
             if (facFilter !== 'ALL' && loc.fac !== facFilter) return false;
             if (floorFilter !== 'ALL' && loc.floor !== floorFilter) return false;
@@ -4351,6 +4444,7 @@ function renderInventoryPage() {
         if (query) {
             const groupMatch =
                 grp.code.toUpperCase().includes(query) ||
+                (grp.product || '').toUpperCase().includes(query) ||
                 grp.name.toUpperCase().includes(query) ||
                 grp.length.toUpperCase().includes(query) ||
                 grp.color.toUpperCase().includes(query);
@@ -4375,7 +4469,7 @@ function renderInventoryPage() {
     if (filteredGroups.length === 0) {
         tbody.innerHTML = `
             <tr>
-                <td colspan="8" class="py-16 text-center text-slate-400 text-sm">
+                <td colspan="9" class="py-16 text-center text-slate-400 text-sm">
                     <i class="fa-solid fa-box-open text-3xl text-slate-600 mb-3 block"></i>
                     ${currentLang === 'en' ? 'No matching profile items found.' : '조건에 일치하는 프로파일 재고 항목이 없습니다.'}
                 </td>
@@ -4438,8 +4532,9 @@ function renderInventoryPage() {
             : '';
 
         const catInfo = getCatalogItemByCode(grp.code);
+        const profilePreviewMeta = [grp.product, grp.length, grp.color].filter(v => v && v !== '-').join(' · ');
         const catThumbHtml = (catInfo && catInfo.img)
-            ? `<img src="${escapeHtml(catInfo.img)}" alt="" class="w-7 h-7 rounded object-cover border border-slate-700 bg-white shrink-0">`
+            ? `<img src="${escapeHtml(catInfo.img)}" alt="" title="${currentLang === 'en' ? 'Click to enlarge' : '클릭하여 크게 보기'}" onclick="event.stopPropagation(); openInventoryImagePreview(this.src, '${escapeJsAttr(grp.code)}', '${escapeJsAttr(grp.name)}', '${escapeJsAttr(profilePreviewMeta)}')" class="w-8 h-8 rounded object-contain border border-slate-700 bg-white shrink-0 cursor-zoom-in hover:ring-2 hover:ring-sky-400 hover:scale-110 transition-transform">`
             : '';
         const catOzName = (catInfo && catInfo.oztechName) ? `<div class="text-[10px] text-slate-400 truncate max-w-[240px]">${escapeHtml(catInfo.oztechName)}</div>` : '';
 
@@ -4450,6 +4545,9 @@ function renderInventoryPage() {
                     <span class="font-mono font-bold text-sky-400 bg-slate-900 border border-slate-700 px-2 py-0.5 rounded-md text-[11px]">${escapeHtml(grp.code)}</span>
                     ${isMulti ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">${grp.locations.length}${t('unit_locs')}</span>` : ''}
                 </div>
+            </td>
+            <td class="py-2.5 px-2 align-middle whitespace-nowrap">
+                <span class="px-2 py-0.5 rounded-md border font-bold text-[11px] ${getInventoryProductBadgeClass(grp.product)}">${escapeHtml(grp.product || '-')}</span>
             </td>
             <td class="py-2.5 px-2 align-middle font-semibold text-slate-100">
                 <div class="flex items-center gap-2 min-w-0">
@@ -4523,6 +4621,7 @@ function renderInventoryPage() {
                             ${escapeHtml(loc.fac)} · ${floorLabel}
                         </span>
                     </td>
+                    <td class="py-2 px-2 align-middle whitespace-nowrap text-slate-500 text-[10px]">${escapeHtml(grp.product || '-')}</td>
                     <td class="py-2 px-2 align-middle whitespace-nowrap">
                         <div class="inline-flex items-center gap-1.5">
                             <button onclick="jumpToLocationFromInventory('${escapeJsAttr(loc.blockId)}', ${tVal === null ? 'null' : tVal});"
@@ -4915,7 +5014,29 @@ function handleExcelFileSelect(event) {
                 if (!rackCode) {
                     if (invItemTypeTab === 'PART' || (profileCode && getCatalogItemByCode(profileCode)?.type === 'PART')) {
                         const location = String(pickExcelCol(row, ['Location', '보관위치', '위치'], 'Parts Shelf')).trim() || 'Parts Shelf';
-                        parsedPartStock.push({ code: profileCode, name: profileName || profileCode, qty, minQty, length, color, location });
+                        const product = String(pickExcelCol(row, ['Product', '제품', '제품군'], '')).trim().toUpperCase();
+                        const partType = String(pickExcelCol(row, ['Type', 'PartType', '타입'], '')).trim().toUpperCase();
+                        const madeIn = String(pickExcelCol(row, ['MADE IN', 'MadeIn', '원산지'], '')).trim().toUpperCase();
+                        const active = String(pickExcelCol(row, ['ACTIVE', 'Active'], 'YES')).trim().toUpperCase() === 'NO' ? 'NO' : 'YES';
+                        const manufacture = String(pickExcelCol(row, ['Manufacture', 'Manufacturer', '제조사'], '')).trim().toUpperCase();
+                        const oztechName = String(pickExcelCol(row, ['OZTECH NAME', 'OztechName', '한글명'], '')).trim();
+                        const itemNo = parseInt(pickExcelCol(row, ['No.', 'No', 'ItemNo', '번호'], ''), 10) || 0;
+                        parsedPartStock.push({
+                            no: itemNo,
+                            code: profileCode,
+                            name: profileName || profileCode,
+                            oztechName,
+                            product,
+                            partType,
+                            madeIn,
+                            active,
+                            manufacture,
+                            qty,
+                            minQty,
+                            length,
+                            color,
+                            location
+                        });
                     }
                     return;
                 }
@@ -5029,13 +5150,59 @@ function applyExcelImport(mode) {
 
     if (partStockRows.length > 0 && inventoryRows.length === 0 && rackRows.length === 0) {
         let updatedParts = 0;
+        let addedParts = 0;
+        if (mode === 'replace') {
+            masterCatalogData = (masterCatalogData || []).filter(it => it && it.type !== 'PART');
+        }
+        let maxNo = (masterCatalogData || [])
+            .filter(it => it && it.type === 'PART')
+            .reduce((mx, it) => Math.max(mx, Number(it.no) || 0), 0);
+
         partStockRows.forEach(row => {
-            const cat = getCatalogItemByCode(row.code);
+            const cleanCode = String(row.code || '').trim().toUpperCase();
+            if (!cleanCode) return;
+            const cat = getCatalogItemByCode(cleanCode);
             if (cat && cat.type === 'PART') {
                 cat.stockQty = row.qty;
                 cat.minQty = row.minQty;
                 if (row.location) cat.location = row.location;
+                if (row.name) cat.partNameEng = row.name;
+                if (row.oztechName) cat.oztechName = row.oztechName;
+                if (row.product) cat.product = row.product;
+                if (row.partType) cat.partType = row.partType;
+                if (row.madeIn) cat.madeIn = row.madeIn;
+                if (row.manufacture) cat.manufacture = row.manufacture;
+                if (row.length && row.length !== '-') { cat.size = row.length; cat.length = row.length; }
+                if (row.color && row.color !== '-') cat.colour = row.color;
                 updatedParts++;
+            } else {
+                maxNo += 1;
+                const newPart = {
+                    no: row.no > 0 ? row.no : maxNo,
+                    code: cleanCode,
+                    product: row.product || resolveItemProduct(cleanCode, ''),
+                    type: 'PART',
+                    partType: row.partType || inferCatalogPartSubtype({ part_type: row.partType }, cleanCode),
+                    madeIn: row.madeIn || '',
+                    active: row.active === 'NO' ? 'NO' : 'YES',
+                    manufacture: row.manufacture || '',
+                    partNameEng: row.name || cleanCode,
+                    oztechName: row.oztechName || '',
+                    colour: (row.color && row.color !== '-') ? row.color : '',
+                    size: (row.length && row.length !== '-') ? row.length : '',
+                    length: (row.length && row.length !== '-') ? row.length : '',
+                    unit: /^FA-PCH-A[123]-/i.test(cleanCode) ? 'PAIR' : 'EA',
+                    stockQty: row.qty,
+                    minQty: row.minQty,
+                    unitCost: 15,
+                    location: row.location || 'Parts Shelf',
+                    category: 'Hardware & Brackets',
+                    moldNo: '',
+                    weight: '',
+                    img: ''
+                };
+                masterCatalogData.push(newPart);
+                addedParts++;
             }
         });
         saveMasterCatalog(false);
@@ -5044,20 +5211,40 @@ function applyExcelImport(mode) {
             (async () => {
                 try {
                     const partRows = buildSplitCatalogRowsForSupabase(masterCatalogData, 'PART', true);
+                    if (mode === 'replace') {
+                        const { data: remPartCodes } = await supabaseClient.from('part_catalog').select('code').range(0, 4999);
+                        if (Array.isArray(remPartCodes)) {
+                            const keepSet = new Set(partRows.map(r => r.code));
+                            const delCodes = remPartCodes.map(r => r.code).filter(c => c && !keepSet.has(c));
+                            for (let i = 0; i < delCodes.length; i += 100) {
+                                await supabaseClient.from('part_catalog').delete().in('code', delCodes.slice(i, i + 100));
+                            }
+                        }
+                    }
+                    let ptErr = null;
                     for (let i = 0; i < partRows.length; i += 100) {
-                        await supabaseClient.from('part_catalog').upsert(partRows.slice(i, i + 100), { onConflict: 'code' });
+                        const { error } = await supabaseClient.from('part_catalog').upsert(partRows.slice(i, i + 100), { onConflict: 'code' });
+                        if (error) { ptErr = error; break; }
+                    }
+                    if (ptErr && (String(ptErr.code || '') === 'PGRST204' || String(ptErr.code || '') === '42703')) {
+                        const compatRows = buildSplitCatalogRowsForSupabase(masterCatalogData, 'PART', false);
+                        for (let i = 0; i < compatRows.length; i += 100) {
+                            await supabaseClient.from('part_catalog').upsert(compatRows.slice(i, i + 100), { onConflict: 'code' });
+                        }
                     }
                     await syncPartsFallbackSnapshotToErpSettings(masterCatalogData);
-                } catch (_) {} finally {
-                    setTimeout(() => { isPushingToCloud = false; }, 350);
+                } catch (err) {
+                    console.warn('Part Excel import cloud sync warning:', err);
+                } finally {
+                    setTimeout(() => { isPushingToCloud = false; }, 500);
                 }
             })();
         }
         closeExcelImportModal();
         renderInventoryPage();
         showToast(currentLang === 'en'
-            ? `Part Excel import complete (${updatedParts} parts updated).`
-            : `파트 엑셀 반영 완료 (${updatedParts}건 업데이트).`);
+            ? `Part Excel import complete (${updatedParts} updated, ${addedParts} added).`
+            : `파트 엑셀 반영 완료 (수정 ${updatedParts}건 · 신규 ${addedParts}건).`);
         return;
     }
 
@@ -6325,39 +6512,34 @@ async function pushDataToSupabase({ silent = false, reportErrors = !silent } = {
         const splitProfileRows = buildSplitCatalogRowsForSupabase(masterCatalogData, 'PROFILE');
         const splitPartRows = buildSplitCatalogRowsForSupabase(masterCatalogData, 'PART');
 
-        // 1) profile_catalog sync
+        // 1) profile_catalog sync (upsert-only during routine 3D rack saves — NEVER wipe profiles added in ERP Profile DB!)
         try {
             if (splitProfileRows.length > 0) {
-                const { error: pCatErr } = await supabaseClient.from('profile_catalog').upsert(splitProfileRows, { onConflict: 'code' });
-                if (!pCatErr) {
-                    const { data: remProfCodes } = await supabaseClient.from('profile_catalog').select('code');
-                    if (Array.isArray(remProfCodes)) {
-                        const keepSet = new Set(splitProfileRows.map(r => r.code));
-                        const delCodes = remProfCodes.map(r => r.code).filter(c => !keepSet.has(c));
-                        if (delCodes.length > 0) await supabaseClient.from('profile_catalog').delete().in('code', delCodes);
-                    }
+                for (let i = 0; i < splitProfileRows.length; i += 100) {
+                    await supabaseClient.from('profile_catalog').upsert(splitProfileRows.slice(i, i + 100), { onConflict: 'code' });
                 }
             }
         } catch (_) {}
 
-        // 2) part_catalog sync (+ erp_settings fallback snapshot so ERP Part DB always matches)
+        // 2) part_catalog sync (upsert-only during routine 3D rack saves — NEVER delete newer cloud parts!)
         try {
             if (splitPartRows.length > 0) {
-                let { error: ptCatErr } = await supabaseClient.from('part_catalog').upsert(splitPartRows, { onConflict: 'code' });
+                let ptCatErr = null;
+                for (let i = 0; i < splitPartRows.length; i += 100) {
+                    const { error } = await supabaseClient.from('part_catalog').upsert(splitPartRows.slice(i, i + 100), { onConflict: 'code' });
+                    if (error) { ptCatErr = error; break; }
+                }
                 if (ptCatErr && (String(ptCatErr.code || '') === 'PGRST204' || String(ptCatErr.code || '') === '42703')) {
                     const compatPartRows = buildSplitCatalogRowsForSupabase(masterCatalogData, 'PART', false);
-                    const retryRes = await supabaseClient.from('part_catalog').upsert(compatPartRows, { onConflict: 'code' });
-                    ptCatErr = retryRes.error;
-                }
-                if (!ptCatErr) {
-                    const { data: remPartCodes } = await supabaseClient.from('part_catalog').select('code');
-                    if (Array.isArray(remPartCodes)) {
-                        const keepSet = new Set(splitPartRows.map(r => r.code));
-                        const delCodes = remPartCodes.map(r => r.code).filter(c => !keepSet.has(c));
-                        if (delCodes.length > 0) await supabaseClient.from('part_catalog').delete().in('code', delCodes);
+                    for (let i = 0; i < compatPartRows.length; i += 100) {
+                        await supabaseClient.from('part_catalog').upsert(compatPartRows.slice(i, i + 100), { onConflict: 'code' });
                     }
                 }
-                await syncPartsFallbackSnapshotToErpSettings(masterCatalogData);
+                // Only update erp_settings fallback if part_catalog doesn't have more parts than local memory
+                const { count: cloudPartCnt } = await supabaseClient.from('part_catalog').select('code', { count: 'exact', head: true });
+                if (!cloudPartCnt || splitPartRows.length >= cloudPartCnt) {
+                    await syncPartsFallbackSnapshotToErpSettings(masterCatalogData);
+                }
             }
         } catch (_) {}
 
@@ -7648,6 +7830,70 @@ function handleCatalogExcelImport(event) {
     reader.readAsArrayBuffer(file);
 }
 
+function openInventoryImagePreview(imgUrl, code = '', name = '', metaText = '') {
+    if (!imgUrl) return;
+    let modal = document.getElementById('inv-img-lightbox');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'inv-img-lightbox';
+        modal.className = 'fixed inset-0 z-[80] hidden items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm';
+        modal.innerHTML = `
+            <div class="w-full max-w-lg rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl overflow-hidden flex flex-col" onclick="event.stopPropagation()">
+                <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-3">
+                    <div class="min-w-0 flex items-center gap-2">
+                        <span id="inv-img-lightbox-code" class="font-mono font-bold text-sky-400 bg-slate-950 border border-slate-700 px-2 py-0.5 rounded-md text-xs shrink-0"></span>
+                        <h3 id="inv-img-lightbox-name" class="font-bold text-sm text-slate-100 truncate"></h3>
+                    </div>
+                    <button type="button" onclick="closeInventoryImagePreview()" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white flex items-center justify-center transition shrink-0" title="Close (ESC)">
+                        <i class="fa-solid fa-xmark text-sm"></i>
+                    </button>
+                </div>
+                <div class="p-5 flex items-center justify-center bg-slate-950/60">
+                    <div class="w-full rounded-xl bg-white border border-slate-700/40 p-4 flex items-center justify-center min-h-[260px] max-h-[62vh] shadow-inner">
+                        <img id="inv-img-lightbox-img" src="" alt="" class="max-w-full max-h-[56vh] min-w-[220px] min-h-[220px] object-contain select-none">
+                    </div>
+                </div>
+                <div class="px-4 py-2.5 border-t border-slate-800 flex items-center justify-between gap-2 text-xs text-slate-400">
+                    <span id="inv-img-lightbox-meta" class="truncate font-medium text-slate-300"></span>
+                    <span class="text-[11px] text-slate-500 shrink-0">ESC</span>
+                </div>
+            </div>
+        `;
+        modal.addEventListener('click', () => closeInventoryImagePreview());
+        document.body.appendChild(modal);
+    }
+
+    const imgEl = document.getElementById('inv-img-lightbox-img');
+    const codeEl = document.getElementById('inv-img-lightbox-code');
+    const nameEl = document.getElementById('inv-img-lightbox-name');
+    const metaEl = document.getElementById('inv-img-lightbox-meta');
+    if (imgEl) {
+        imgEl.src = imgUrl;
+        imgEl.alt = name || code || 'Image Preview';
+    }
+    if (codeEl) {
+        codeEl.textContent = code || '-';
+        codeEl.classList.toggle('hidden', !code);
+    }
+    if (nameEl) {
+        nameEl.textContent = name || '';
+        nameEl.title = name || '';
+    }
+    if (metaEl) {
+        metaEl.textContent = metaText || '';
+    }
+
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+}
+
+function closeInventoryImagePreview() {
+    const modal = document.getElementById('inv-img-lightbox');
+    if (!modal) return;
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+}
+
 // 모달 입력창에서 Enter 키로 Save/확인 실행 (한글 IME 조합 중 및 버튼/텍스트영역 포커스 제외)
 const MODAL_ENTER_SUBMIT_HANDLERS = [
     ['rack-modal', () => saveRackModal()],
@@ -7658,6 +7904,14 @@ const MODAL_ENTER_SUBMIT_HANDLERS = [
 ];
 
 document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+        const imgLightbox = document.getElementById('inv-img-lightbox');
+        if (imgLightbox && !imgLightbox.classList.contains('hidden')) {
+            e.preventDefault();
+            closeInventoryImagePreview();
+            return;
+        }
+    }
     if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
     const tag = e.target?.tagName;
     if (tag === 'BUTTON' || tag === 'A' || tag === 'TEXTAREA') return;

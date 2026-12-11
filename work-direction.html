@@ -202,11 +202,11 @@
         </div>
     </main>
 
-    <script src="js/config.js?v=96"></script>
+    <script src="js/config.js?v=97"></script>
     <script src="js/i18n.js?v=114"></script>
-    <script src="js/state.js?v=113"></script>
+    <script src="js/state.js?v=114"></script>
     <script src="js/parts-master-data.js?v=108"></script>
-    <script src="js/work-direction.js?v=118"></script>
+    <script src="js/work-direction.js?v=119"></script>
     <script>
         (function () {
             'use strict';
@@ -215,13 +215,47 @@
             const STORAGE_KEY_AUTH_MIRROR = 'gsworld_erp_active_auth_mirror_v1';
             const STORAGE_KEY_SUPABASE = 'gsworld_erp_supabase_config';
 
-            // 1. Restore session auth (from tab sessionStorage or same-browser mirror)
+            // 1. Restore session auth (from opener ERPApp, tab sessionStorage, or same-browser mirror)
+            function resolveViewerLevel(obj) {
+                if (!obj || typeof obj !== 'object') return '';
+                const aliases = {
+                    'level a': 'Level A', 'level 1': 'Level A', 'level s': 'Level A', 'a': 'Level A', 'admin': 'Level A', 'super admin': 'Level A', 'master': 'Level A',
+                    'level b': 'Level B', 'level 2': 'Level B', 'b': 'Level B', 'accounting': 'Level B', 'manager': 'Level B',
+                    'level c': 'Level C', 'level 3': 'Level C',
+                    'level d': 'Level D', 'level 4': 'Level D',
+                    'level e': 'Level E', 'level 5': 'Level E',
+                    'level f': 'Level F', 'level 6': 'Level F'
+                };
+                // Prioritize authoritative columns (role, discount_note) before legacy local employee_level
+                const candidates = [obj.role, obj.discount_note, obj.level, obj.employee_level];
+                for (const c of candidates) {
+                    const clean = String(c || '').trim().toLowerCase();
+                    if (aliases[clean]) return aliases[clean];
+                    if (/^level\s*a\b/.test(clean) || /^level\s*1\b/.test(clean)) return 'Level A';
+                    if (/^level\s*b\b/.test(clean) || /^level\s*2\b/.test(clean)) return 'Level B';
+                }
+                const ct = String(obj.card_type || '').toLowerCase();
+                if (Boolean(obj.is_admin) || ct.includes('admin') || ct.includes('management')) return 'Level A';
+                if (ct.includes('accounting')) return 'Level B';
+                return '';
+            }
+
             function ensureViewerAuth() {
                 let auth = null;
                 try {
-                    const rawS = sessionStorage.getItem(STORAGE_KEY_EMPLOYEE_AUTH);
-                    if (rawS) auth = JSON.parse(rawS);
+                    if (window.opener && window.opener.ERPApp && typeof window.opener.ERPApp.getActiveEmployee === 'function') {
+                        const openerEmp = window.opener.ERPApp.getActiveEmployee();
+                        if (openerEmp && (openerEmp.login_id || openerEmp.card_id || openerEmp.email)) {
+                            auth = { ...openerEmp };
+                        }
+                    }
                 } catch (_) {}
+                if (!auth) {
+                    try {
+                        const rawS = sessionStorage.getItem(STORAGE_KEY_EMPLOYEE_AUTH);
+                        if (rawS) auth = JSON.parse(rawS);
+                    } catch (_) {}
+                }
                 if (!auth || (!auth.login_id && !auth.card_id && !auth.email)) {
                     try {
                         const rawM = localStorage.getItem(STORAGE_KEY_AUTH_MIRROR);
@@ -240,7 +274,7 @@
                     return null;
                 }
 
-                // Resolve employee level from local contacts so Level A Edit Mode works identically to main ERP
+                // Resolve employee level from local contacts so Level A/B Edit Mode works identically to main ERP
                 let resolvedEmp = { ...auth };
                 try {
                     const rawContacts = localStorage.getItem('gsworld_erp_contacts_v2') || localStorage.getItem('gsworld_erp_contacts');
@@ -255,21 +289,29 @@
                             )
                         );
                         if (card) {
-                            const lvl = card.employee_level || card.role || (card.is_admin ? 'Level A' : '');
+                            const lvl = resolveViewerLevel(card) || resolveViewerLevel(auth) || 'Level C';
                             resolvedEmp = {
                                 ...auth,
-                                name: card.name || auth.login_id,
-                                level: lvl || 'Level C',
-                                employee_level: lvl || 'Level C',
-                                role: lvl || 'Level C',
-                                is_admin: Boolean(card.is_admin) || String(lvl).toUpperCase() === 'LEVEL A'
+                                name: card.name || auth.name || auth.login_id,
+                                level: lvl,
+                                employee_level: lvl,
+                                role: lvl,
+                                is_admin: Boolean(card.is_admin) || lvl === 'Level A'
                             };
                         } else if (typeof ERP_EMPLOYEE_ACCOUNTS !== 'undefined' && Array.isArray(ERP_EMPLOYEE_ACCOUNTS)) {
                             const preset = ERP_EMPLOYEE_ACCOUNTS.find(e => String(e.login_id || '').toLowerCase() === key);
-                            if (preset) resolvedEmp = { ...preset, ...auth };
+                            if (preset) {
+                                const lvl = resolveViewerLevel(preset) || resolveViewerLevel(auth) || 'Level C';
+                                resolvedEmp = { ...preset, ...auth, level: lvl, employee_level: lvl, role: lvl };
+                            }
                         }
                     }
                 } catch (_) {}
+
+                const finalLvl = resolveViewerLevel(resolvedEmp) || 'Level C';
+                resolvedEmp.level = finalLvl;
+                resolvedEmp.employee_level = finalLvl;
+                resolvedEmp.role = finalLvl;
 
                 window.ERPApp = window.ERPApp || {
                     getActiveEmployee: () => resolvedEmp

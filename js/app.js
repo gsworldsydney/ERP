@@ -206,22 +206,29 @@
                 .from('contacts')
                 .select('*');
             if (!error && Array.isArray(data) && data.length > 0) {
-                const current = getAllStoredContacts();
-                const map = new Map();
-                current.forEach(c => { if (c && c.card_id) map.set(c.card_id, c); });
-                data.forEach(c => { if (c && c.card_id) map.set(c.card_id, { ...(map.get(c.card_id) || {}), ...c }); });
-                const merged = Array.from(map.values());
-                localStorage.setItem('gsworld_erp_contacts_v2', JSON.stringify(merged));
+                // Use authoritative Supabase rows directly so stale local fields never override cloud roles
+                localStorage.setItem('gsworld_erp_contacts_v2', JSON.stringify(data));
+                if (window.ERPState && Array.isArray(window.ERPState.contacts)) {
+                    window.ERPState.contacts = data;
+                }
             }
         } catch (_) {}
     }
 
     function resolveEmployeeLevel(empCard) {
-        const validLevels = ['Level A', 'Level B', 'Level C', 'Level D', 'Level E', 'Level F'];
-        const candidates = [empCard?.employee_level, empCard?.role, empCard?.discount_note];
+        const levelAliases = {
+            'level a': 'Level A', 'level 1': 'Level A',
+            'level b': 'Level B', 'level 2': 'Level B',
+            'level c': 'Level C', 'level 3': 'Level C',
+            'level d': 'Level D', 'level 4': 'Level D',
+            'level e': 'Level E', 'level 5': 'Level E',
+            'level f': 'Level F', 'level 6': 'Level F'
+        };
+        // Prioritize Supabase-persisted columns (role, discount_note) before any legacy local employee_level property
+        const candidates = [empCard?.role, empCard?.discount_note, empCard?.employee_level];
         for (const c of candidates) {
-            const clean = String(c || '').trim();
-            if (validLevels.includes(clean)) return clean;
+            const clean = String(c || '').trim().toLowerCase();
+            if (levelAliases[clean]) return levelAliases[clean];
         }
         const cardTypeStr = String(empCard?.card_type || '').toLowerCase();
         if (Boolean(empCard?.is_admin) || cardTypeStr.includes('admin') || cardTypeStr.includes('management')) return 'Level A';
@@ -283,31 +290,50 @@
         return [];
     }
 
-    function getEmployeeAccount(loginIdOrRole) {
-        const key = String(loginIdOrRole || 'admin').trim().toLowerCase();
+    function getEmployeeAccount(loginIdOrRole, authHint = null) {
+        const key = String(loginIdOrRole || '').trim().toLowerCase();
         const allEmps = getStoredEmployeeCards();
 
         // 1. Prioritize Employee Contact Cards registered in 1. Contacts
-        const empCard = (allEmps || []).find(c =>
-            String(c.login_id || '').trim().toLowerCase() === key ||
-            String(c.card_id || '').trim().toLowerCase() === key ||
-            String(c.email || '').trim().toLowerCase() === key
-        );
+        const empCard = key
+            ? (allEmps || []).find(c =>
+                String(c.login_id || '').trim().toLowerCase() === key ||
+                String(c.card_id || '').trim().toLowerCase() === key ||
+                String(c.email || '').trim().toLowerCase() === key
+            )
+            : null;
         if (empCard) {
             return buildEmployeeAccountFromCard(empCard);
         }
 
-        // 2. Fallback to preset accounts if no matching Employee Contact Card exists
-        const foundPreset = ERP_EMPLOYEE_ACCOUNTS.find(
-            e => e.login_id.toLowerCase() === key || e.role.toLowerCase() === key
-        );
-        if (foundPreset) return foundPreset;
-
-        if (allEmps.length > 0) {
-            return buildEmployeeAccountFromCard(allEmps[0]);
+        // 2. If login session carries authenticated level/role metadata, honor it immediately (never escalate to Admin)
+        const hint = authHint || readRestoredEmployeeAuth();
+        if (hint && (hint.level || hint.role)) {
+            return buildEmployeeAccountFromCard({
+                login_id: hint.login_id || loginIdOrRole || 'staff',
+                card_id: hint.card_id || '',
+                name: hint.name || hint.login_id || 'Staff',
+                role: hint.level || hint.role,
+                is_admin: Boolean(hint.is_admin)
+            });
         }
 
-        return ERP_EMPLOYEE_ACCOUNTS[0];
+        // 3. Fallback to preset accounts only if explicitly matching login_id/role
+        const foundPreset = key
+            ? ERP_EMPLOYEE_ACCOUNTS.find(
+                e => e.login_id.toLowerCase() === key || e.role.toLowerCase() === key
+            )
+            : null;
+        if (foundPreset) return foundPreset;
+
+        // 4. Fail-closed least-privilege fallback (never default unknown accounts to Level A Admin)
+        return buildEmployeeAccountFromCard({
+            login_id: loginIdOrRole || 'staff',
+            card_id: '',
+            name: loginIdOrRole || 'Staff',
+            role: 'Level C',
+            is_admin: false
+        });
     }
 
     async function authenticateEmployeeCredentials(loginIdRaw, passwordRaw) {
@@ -773,8 +799,10 @@
             if (allowedViews.includes(mod)) {
                 navEl.classList.remove('hidden');
                 navEl.classList.remove('disabled');
+                navEl.style.display = '';
             } else {
                 navEl.classList.add('hidden');
+                navEl.style.display = 'none';
             }
             if (mod === activeModule) {
                 navEl.classList.add('active');
@@ -836,7 +864,13 @@
             const targetView = allowedViews.includes(activeEmployee.default_view)
                 ? activeEmployee.default_view
                 : (allowedViews[0] || 'dashboard');
-            switchModule(targetView);
+            if (isPersistentShellHost()) {
+                navigateShell(targetView, {}, { animate: false, replaceHistory: true });
+            } else if (IS_EMBEDDED_FRAME) {
+                requestParentShellNavigate(targetView, {}, { animate: false, replaceHistory: true });
+            } else {
+                window.location.replace(MODULE_PAGES[targetView] || 'index.html');
+            }
         } else if (activeModule === 'inventory') {
             const restrictedInvTabs = getRestrictedInventoryTabs();
             const curInvTab = activeShellSubTabs.inventory || new URLSearchParams(window.location.search).get('tab') || '';
@@ -927,6 +961,7 @@
             }
         });
         q.set('embed', '1');
+        q.set('v', '139');
         return `${baseFile}?${q.toString()}`;
     }
 
@@ -1798,8 +1833,18 @@
 
         if (restoredAuth && (restoredAuth.login_id || restoredAuth.card_id || restoredAuth.email)) {
             isEmployeeAuthenticated = true;
-            activeEmployee = getEmployeeAccount(restoredAuth.login_id || restoredAuth.card_id || restoredAuth.email);
+            activeEmployee = getEmployeeAccount(restoredAuth.login_id || restoredAuth.card_id || restoredAuth.email, restoredAuth);
             adminOverride = Boolean(activeEmployee.is_admin);
+            // If an embedded child module is NOT permitted for this role, block rendering and redirect immediately
+            const initAllowed = adminOverride ? ALL_MODULES : (activeEmployee.allowed_views || []);
+            if (IS_EMBEDDED_FRAME && !initAllowed.includes(activeModule)) {
+                document.documentElement.style.visibility = 'hidden';
+                const safeMod = initAllowed.includes(activeEmployee.default_view)
+                    ? activeEmployee.default_view
+                    : (initAllowed[0] || 'dashboard');
+                requestParentShellNavigate(safeMod, {}, { animate: false, replaceHistory: true });
+                return;
+            }
             document.documentElement.style.visibility = 'visible';
             const erpLayout = document.querySelector('.erp-layout');
             if (erpLayout) erpLayout.style.visibility = 'visible';
@@ -1833,7 +1878,7 @@
             syncGlobal3dInventoryOnStartup();
             syncGlobalOrdersFromSupabaseOnStartup();
             await syncEmployeeContactsFromSupabase();
-            activeEmployee = getEmployeeAccount(restoredAuth.login_id || restoredAuth.card_id || restoredAuth.email);
+            activeEmployee = getEmployeeAccount(restoredAuth.login_id || restoredAuth.card_id || restoredAuth.email, restoredAuth);
             adminOverride = Boolean(activeEmployee.is_admin);
             applyRolePermissionsUI();
             updateGlobalSidebarBadges();
@@ -1873,7 +1918,7 @@
         }
 
         if (restoredAuth) {
-            activeEmployee = getEmployeeAccount(restoredAuth.login_id || restoredAuth.card_id || restoredAuth.email);
+            activeEmployee = getEmployeeAccount(restoredAuth.login_id || restoredAuth.card_id || restoredAuth.email, restoredAuth);
             adminOverride = Boolean(activeEmployee.is_admin);
         }
         applyRolePermissionsUI();

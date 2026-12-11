@@ -87,10 +87,49 @@
             .trim();
     }
 
-    function canCurrentUserEditWorkDirection() {
+    function normalizeWdEmployeeLevel(obj) {
+        if (!obj || typeof obj !== 'object') return '';
+        const candidates = [obj.level, obj.role, obj.discount_note, obj.employee_level]
+            .map(v => String(v || '').trim().toUpperCase())
+            .filter(Boolean);
+        for (const v of candidates) {
+            if (
+                v === 'LEVEL A' || v === 'LEVEL 1' || v === 'LEVEL S' || v === 'A' ||
+                v === 'ADMIN' || v === 'SUPER ADMIN' || v === 'MASTER' ||
+                /^LEVEL\s*A\b/.test(v) || /^LEVEL\s*1\b/.test(v)
+            ) {
+                return 'Level A';
+            }
+            if (
+                v === 'LEVEL B' || v === 'LEVEL 2' || v === 'B' ||
+                v === 'ACCOUNTING' || v === 'MANAGER' ||
+                /^LEVEL\s*B\b/.test(v) || /^LEVEL\s*2\b/.test(v)
+            ) {
+                return 'Level B';
+            }
+            if (/^LEVEL\s*([C-F]|[3-6])\b/.test(v)) {
+                const m = v.match(/^LEVEL\s*([C-F]|[3-6])\b/);
+                const mapNum = { '3': 'C', '4': 'D', '5': 'E', '6': 'F' };
+                return `Level ${mapNum[m[1]] || m[1]}`;
+            }
+        }
+        const cardType = String(obj.card_type || '').trim().toUpperCase();
+        if (Boolean(obj.is_admin) || cardType.includes('ADMIN') || cardType.includes('MANAGEMENT')) return 'Level A';
+        if (cardType.includes('ACCOUNTING')) return 'Level B';
+        return '';
+    }
+
+    function getCurrentWorkDirectionEmployeeLevel() {
         let emp = (window.ERPApp && typeof window.ERPApp.getActiveEmployee === 'function')
             ? window.ERPApp.getActiveEmployee()
             : null;
+        if (!emp) {
+            try {
+                if (window.opener && window.opener.ERPApp && typeof window.opener.ERPApp.getActiveEmployee === 'function') {
+                    emp = window.opener.ERPApp.getActiveEmployee();
+                }
+            } catch (_) {}
+        }
         if (!emp) {
             try {
                 const raw = sessionStorage.getItem('gsworld_erp_employee_auth_v1')
@@ -98,21 +137,9 @@
                 if (raw) emp = JSON.parse(raw);
             } catch (_) {}
         }
-        if (!emp) return false;
-        if (Boolean(emp.is_admin)) return true;
-        const candidates = [emp.level, emp.employee_level, emp.role]
-            .map(v => String(v || '').trim().toUpperCase())
-            .filter(Boolean);
-        if (candidates.some(v =>
-            v === 'LEVEL A' ||
-            v === 'LEVEL S' ||
-            v === 'ADMIN' ||
-            v === 'SUPER ADMIN' ||
-            v === 'MASTER'
-        )) {
-            return true;
-        }
-        // Resolve employee card level from contacts store when auth object only holds login_id/card_id
+        if (!emp) return '';
+
+        // 1. Check contacts store first (authoritative cloud/local employee card: role -> discount_note -> employee_level)
         try {
             const rawContacts = localStorage.getItem('gsworld_erp_contacts_v2') || localStorage.getItem('gsworld_erp_contacts');
             if (rawContacts) {
@@ -127,14 +154,37 @@
                         )
                     );
                     if (card) {
-                        if (Boolean(card.is_admin)) return true;
-                        const cLvl = String(card.employee_level || card.role || '').trim().toUpperCase();
-                        if (cLvl === 'LEVEL A' || cLvl === 'LEVEL S' || cLvl === 'ADMIN') return true;
+                        const cardLvl = normalizeWdEmployeeLevel(card);
+                        if (cardLvl) return cardLvl;
                     }
                 }
             }
         } catch (_) {}
-        return false;
+
+        // 2. Check active session employee object
+        const empLvl = normalizeWdEmployeeLevel(emp);
+        if (empLvl) return empLvl;
+
+        // 3. Fallback to preset employee accounts if defined
+        try {
+            if (typeof ERP_EMPLOYEE_ACCOUNTS !== 'undefined' && Array.isArray(ERP_EMPLOYEE_ACCOUNTS)) {
+                const key = String(emp.login_id || emp.card_id || emp.email || '').trim().toLowerCase();
+                const preset = ERP_EMPLOYEE_ACCOUNTS.find(e =>
+                    e && (String(e.login_id || '').trim().toLowerCase() === key || String(e.role || '').trim().toLowerCase() === key)
+                );
+                if (preset) {
+                    const pLvl = normalizeWdEmployeeLevel(preset);
+                    if (pLvl) return pLvl;
+                }
+            }
+        } catch (_) {}
+
+        return '';
+    }
+
+    function canCurrentUserEditWorkDirection() {
+        const lvl = getCurrentWorkDirectionEmployeeLevel();
+        return lvl === 'Level A' || lvl === 'Level B';
     }
 
     function resolveLinkedOrder(job, explicitOrder = null) {
@@ -1284,12 +1334,8 @@
         const matchedWidthTier = Math.min(4000, Math.max(2000, Math.ceil(w / 500) * 500));
         const bladeWeightKg = Math.ceil((((matchedWidthTier / 1000) * n * 3.51) - 1e-9) * 100) / 100;
         const effectiveForceKg = Number((bladeWeightKg * 0.65).toFixed(3));
-        let motorSize = '750';
-        if (effectiveForceKg > 290) motorSize = '3000';
-        else if (effectiveForceKg >= 250) motorSize = '2500';
-        else if (effectiveForceKg >= 200) motorSize = '2000';
-        else if (effectiveForceKg > 150) motorSize = '1500';
-        else if (effectiveForceKg > 100) motorSize = '1000';
+        // Grand Louvre always uses standard 2500N actuator motor
+        const motorSize = '2500';
         return { motorSize, bladeWeightKg, effectiveForceKg, matchedWidthTier };
     }
 
@@ -5077,13 +5123,21 @@
         ['gsworld_erp_jobs_v1', 'gsworld_erp_jobs_v2', 'gsworld_jobs'].forEach(storageKey => {
             try {
                 const raw = localStorage.getItem(storageKey);
-                if (!raw) return;
+                if (!raw) {
+                    if (storageKey === 'gsworld_erp_jobs_v1') {
+                        localStorage.setItem(storageKey, JSON.stringify([job]));
+                    }
+                    return;
+                }
                 const list = JSON.parse(raw);
                 if (!Array.isArray(list)) return;
                 const idx = list.findIndex(matchJob);
                 if (idx !== -1) {
                     list[idx].wd_overrides = job.wd_overrides;
                     list[idx].updated_at = job.updated_at;
+                    localStorage.setItem(storageKey, JSON.stringify(list));
+                } else if (storageKey === 'gsworld_erp_jobs_v1') {
+                    list.unshift(job);
                     localStorage.setItem(storageKey, JSON.stringify(list));
                 }
             } catch (_) {}
@@ -5211,8 +5265,9 @@
 
             const pagesHtml = renderWorkDirectionPagesHtml(d, activeTab, canEdit);
 
+            const activeEditLevel = getCurrentWorkDirectionEmployeeLevel() || 'Level A/B';
             const accessBadgeHtml = canEdit
-                ? `<span style="font-size:11.5px; font-weight:800; color:#1d4ed8; background:#eff6ff; border:1px solid #bfdbfe; padding:5px 10px; border-radius:6px;">✏️ Level A Edit Mode</span>`
+                ? `<span title="Click any highlighted field or Remarks to edit &amp; auto-save" style="font-size:11.5px; font-weight:800; color:#1d4ed8; background:#eff6ff; border:1px solid #bfdbfe; padding:5px 10px; border-radius:6px;">✏️ ${esc(activeEditLevel)} Edit Mode</span>`
                 : `<span style="font-size:11.5px; font-weight:800; color:#475569; background:#e2e8f0; border:1px solid #cbd5e1; padding:5px 10px; border-radius:6px;">🔒 View Only</span>`;
 
             const revToolbarBadgeHtml = d.revisionCount > 0

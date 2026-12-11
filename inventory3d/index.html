@@ -22,7 +22,7 @@
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <!-- Supabase JS v2 SDK (실시간 클라우드 DB 동기화) -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    <link rel="stylesheet" href="styles.css?v=34">
+    <link rel="stylesheet" href="styles.css?v=35">
 </head>
 <body class="bg-slate-950 text-slate-100 h-screen w-screen flex flex-col">
 
@@ -364,8 +364,9 @@
                             <option value="IDLER">IDLER</option>
                         </select>
 
-                        <select id="inv-filter-partcolor" onchange="renderInventoryPage()" class="hidden bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2 text-[13px] font-medium text-slate-200 focus:outline-none focus:border-sky-400">
-                            <option value="ALL">All Colors</option>
+                        <!-- 공통 Product 필터 (Profile & Part) -->
+                        <select id="inv-filter-product" onchange="renderInventoryPage()" class="bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2 text-[13px] font-medium text-slate-200 focus:outline-none focus:border-sky-400">
+                            <option value="ALL">All Products</option>
                         </select>
 
                         <div class="flex items-center bg-slate-900 p-1 rounded-xl border border-slate-800 text-[13px]">
@@ -404,14 +405,17 @@
                             <th onclick="setInventorySort('code')" class="py-2.5 pl-4 pr-2 font-semibold cursor-pointer hover:text-white whitespace-nowrap w-32">
                                 <span data-i18n="th_code">Code</span> <span id="sort-ind-code" class="text-sky-400 ml-0.5"></span>
                             </th>
+                            <th onclick="setInventorySort('product')" class="py-2.5 px-2 font-semibold cursor-pointer hover:text-white whitespace-nowrap w-24">
+                                <span>Product</span> <span id="sort-ind-product" class="text-sky-400 ml-0.5"></span>
+                            </th>
                             <th onclick="setInventorySort('name')" class="py-2.5 px-2 font-semibold cursor-pointer hover:text-white min-w-[160px]">
                                 <span id="inv-th-name-label" data-i18n="th_name">Profile Name</span> <span id="sort-ind-name" class="text-sky-400 ml-0.5">▲</span>
                             </th>
                             <th onclick="setInventorySort('length')" class="py-2.5 px-2 font-semibold cursor-pointer hover:text-white whitespace-nowrap w-20">
                                 <span id="inv-th-len-label" data-i18n="th_length">Length</span> <span id="sort-ind-length" class="text-sky-400 ml-0.5"></span>
                             </th>
-                            <th onclick="setInventorySort('color')" class="py-2.5 px-2 font-semibold cursor-pointer hover:text-white whitespace-nowrap w-24">
-                                <span data-i18n="th_color">Color</span> <span id="sort-ind-color" class="text-sky-400 ml-0.5"></span>
+                            <th class="py-2.5 px-2 font-semibold whitespace-nowrap w-24">
+                                <span data-i18n="th_color">Color</span>
                             </th>
                             <th id="inv-th-loc-label" class="py-2.5 px-2 font-semibold min-w-[170px]" data-i18n="th_locations">Locations (Click for 3D)</th>
                             <th onclick="setInventorySort('totalQty')" class="py-2.5 px-2 font-semibold text-right cursor-pointer hover:text-white whitespace-nowrap w-28">
@@ -980,6 +984,6 @@
     </div>
 
     <script src="../js/parts-master-data.js?v=108"></script>
-    <script src="app.js?v=49"></script>
+    <script src="app.js?v=53"></script>
 </body>
 </html>

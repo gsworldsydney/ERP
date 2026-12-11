@@ -76,7 +76,13 @@ function renderDashboardModule() {
     const metrics = getDashboardData();
     const activeEmp = (window.ERPApp && typeof window.ERPApp.getActiveEmployee === 'function')
         ? window.ERPApp.getActiveEmployee()
-        : { login_id: 'jun', name: 'Jun Park (System Admin)', role: 'Admin', role_label: 'System Admin / Management' };
+        : { login_id: 'jun', name: 'Jun Park (System Admin)', role: 'Admin', role_label: 'System Admin / Management', allowed_views: ['dashboard', 'contacts', 'orders', 'workstatus', 'inventory', 'analysis', 'accounting', 'settings'] };
+    const allowedViews = Array.isArray(activeEmp?.allowed_views)
+        ? activeEmp.allowed_views
+        : ((typeof ERP_EMPLOYEE_LEVELS !== 'undefined' && ERP_EMPLOYEE_LEVELS[activeEmp?.level || activeEmp?.role]?.allowed_views) || ['dashboard', 'workstatus', 'inventory']);
+    const canOrders = Boolean(activeEmp?.is_admin) || allowedViews.includes('orders');
+    const canAccounting = Boolean(activeEmp?.is_admin) || allowedViews.includes('accounting');
+    const visibleKpiCols = 3 + (canOrders ? 1 : 0) + (canAccounting ? 1 : 0);
 
     const setBadge = (id, val) => {
         const el = document.getElementById(id);
@@ -227,15 +233,17 @@ function renderDashboardModule() {
                     <i data-lucide="clipboard-list"></i>
                     <span>${tDash('Open Job Status', 'Job Status 보드 열기')}</span>
                 </button>
+                ${canOrders ? `
                 <button type="button" class="btn btn-primary" id="btnDashGoNewOrder">
                     <i data-lucide="plus"></i>
                     <span>${tDash('+ New Order / Job Sheet', '+ 신규 오더 / 작업지시서 생성')}</span>
                 </button>
+                ` : ''}
             </div>
         </header>
 
-        <!-- Top 5 Glass KPI Cards -->
-        <section class="kpi-grid category-cards" style="grid-template-columns: repeat(5, 1fr); margin-bottom:18px;">
+        <!-- Top Role-Aware Glass KPI Cards -->
+        <section class="kpi-grid category-cards" style="grid-template-columns: repeat(${visibleKpiCols}, 1fr); margin-bottom:18px;">
             <div class="cat-card kpi-card" data-goto="inventory" style="border-top:2px solid var(--rose-solid);">
                 <div class="cat-card-top">
                     <span class="cat-label">${tDash('Low Stock Alerts', '부족 재고 현황')}</span>
@@ -264,6 +272,7 @@ function renderDashboardModule() {
                 <div class="cat-desc">${tDash('Active across 6 stages (Fabric~Dispatch)', '6단계 공정(Fabric~Dispatch) 진행중')}</div>
             </div>
 
+            ${canOrders ? `
             <div class="cat-card kpi-card" data-goto="orders-portal" style="border-top:2px solid var(--amber);">
                 <div class="cat-card-top">
                     <span class="cat-label">${tDash('Pending & Portal', '대기 및 포탈 오더')}</span>
@@ -274,6 +283,7 @@ function renderDashboardModule() {
                 </div>
                 <div class="cat-desc">${tDash(`Portal: ${metrics.pendingPortalCount} · Unissued: ${metrics.ordersWithoutJobs.length}`, `포탈 미승인 ${metrics.pendingPortalCount}건 · 미발행 ${metrics.ordersWithoutJobs.length}건`)}</div>
             </div>
+            ` : ''}
 
             <div class="cat-card kpi-card" data-goto="workstatus" style="border-top:2px solid var(--rose-solid);">
                 <div class="cat-card-top">
@@ -286,6 +296,7 @@ function renderDashboardModule() {
                 <div class="cat-desc">${tDash('Urgent factory floor attention required', '공장 라인 긴급 확인 및 조치 대상')}</div>
             </div>
 
+            ${canAccounting ? `
             <div class="cat-card kpi-card" data-goto="accounting" style="border-top:2px solid var(--emerald);">
                 <div class="cat-card-top">
                     <span class="cat-label">${tDash('Sales & A/R Balance', '누적 매출 및 미수금')}</span>
@@ -296,6 +307,7 @@ function renderDashboardModule() {
                 </div>
                 <div class="cat-desc">${tDash('Total A/R:', '총 미수금(A/R):')} $${Number(metrics.totalArBalance || 0).toLocaleString('en-AU', { maximumFractionDigits: 0 })}</div>
             </div>
+            ` : ''}
         </section>
 
         <!-- Section 1: 6-Stage Factory Work Production Status -->
@@ -349,6 +361,7 @@ function renderDashboardModule() {
                     </div>
                 </section>
 
+                ${canOrders ? `
                 <!-- Pending Portal Orders & Unissued Jobs -->
                 <section class="panel-card">
                     <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:12px;">
@@ -362,6 +375,7 @@ function renderDashboardModule() {
                         ${pendingHtml || `<div style="padding:14px; text-align:center; color:var(--text-muted);">${tDash('No pending portal orders or unissued job sheets.', '대기 중인 포탈 주문 또는 미발행 작업지시서가 없습니다.')}</div>`}
                     </div>
                 </section>
+                ` : ''}
             </div>
         </div>
     `;
@@ -411,7 +425,7 @@ function bindDashboardEvents() {
     if (btnGoWorkStatus) btnGoWorkStatus.addEventListener('click', () => goModule('workstatus', { tab: 'board' }));
     if (btnOpenKanban) btnOpenKanban.addEventListener('click', () => goModule('workstatus', { tab: 'board' }));
     if (btnGoIssues) btnGoIssues.addEventListener('click', () => goModule('workstatus', { tab: 'board' }));
-    if (btnGoInventory) btnGoInventory.addEventListener('click', () => goModule('inventory', { tab: 'profiles' }));
+    if (btnGoInventory) btnGoInventory.addEventListener('click', () => goModule('inventory', { tab: 'full-inventory' }));
     if (btnGoNewOrder) {
         btnGoNewOrder.addEventListener('click', () => {
             goModule('orders', { tab: 'new-order' });

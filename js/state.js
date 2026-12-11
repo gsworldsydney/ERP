@@ -2431,6 +2431,7 @@
                 const nextBracketsSum = spec.brackets_summary ?? updatedOrd.brackets_summary ?? '';
                 const nextSensorsSum = spec.sensors_summary ?? updatedOrd.sensors_summary ?? '';
                 const nextDispatch = updatedOrd.dispatch_type || spec.dispatch_type || job.dispatch_type || '';
+                const nextExcludedPostQty = Number(spec.excluded_post_qty ?? updatedOrd.excluded_post_qty ?? 0) || 0;
                 const nextNotes = spec.notes ?? updatedOrd.notes ?? '';
 
                 const changes = [];
@@ -2465,6 +2466,11 @@
                 cmp('Brackets', job.brackets_summary || 'None', nextBracketsSum || 'None');
                 cmp('Sensors', job.sensors_summary || 'None', nextSensorsSum || 'None');
                 const dispChanged = cmp('Dispatch', job.dispatch_type || '-', nextDispatch || '-');
+                const prevExcludedPostQty = Number(job.excluded_post_qty || 0) || 0;
+                const exclPostsChanged = prevExcludedPostQty !== nextExcludedPostQty;
+                if (exclPostsChanged) {
+                    changes.push(`Excluded Posts: ${prevExcludedPostQty} -> ${nextExcludedPostQty}`);
+                }
                 const notesChanged = cmp('Notes', job.notes || '', nextNotes || '');
 
                 if (changes.length === 0) return;
@@ -2488,6 +2494,10 @@
                     if (dispChanged) {
                         delete job.wd_overrides.dispatchType;
                         delete job.wd_overrides.dispatchNote;
+                    }
+                    if (exclPostsChanged) {
+                        delete job.wd_overrides.lfPostQtyReduce;
+                        delete job.wd_overrides.glPostQtyReduce;
                     }
                     if (notesChanged) delete job.wd_overrides.remarks;
                 }

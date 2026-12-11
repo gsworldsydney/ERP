@@ -101,6 +101,8 @@
         partTypeFilter: 'ALL',
         partColourFilter: 'ALL',
         partSizeFilter: 'ALL',
+        sortKey: 'item_no',         // 'item_no' | 'sku' | 'product' | 'type' | 'name'
+        sortDir: 'asc',             // 'asc' | 'desc'
         lowStockOnly: false,
         logTypeFilter: 'ALL',
         logSearchQuery: '',
@@ -1310,14 +1312,11 @@
             oztech_name: String(p.oztech_name ?? p.oztechName ?? ''),
             colour: colClean,
             length: sizeClean,
-            mold_no: '',
-            weight: '',
             unit: String(p.unit || (window.GSWORLD_PART_CODE_UTILS ? window.GSWORLD_PART_CODE_UTILS.inferUnitFromPartSize(sizeClean) : 'EA')),
             stock_qty: Math.max(0, Number(p.stock_qty) || 0),
             min_qty: Math.max(0, Number(p.min_qty) || 0),
             unit_cost: Number(p.unit_cost) || 15,
             location: String(p.location || 'Parts Shelf'),
-            supplier_card_id: String(p.supplier_card_id || ''),
             img: String(p.img || ''),
             updated_at: now
         };
@@ -1328,6 +1327,73 @@
         return base;
     }
 
+    function extractMissingColumnName(err) {
+        if (!err) return '';
+        const msg = String(err.message || err.details || '');
+        const m1 = msg.match(/Could not find the ['"]([^'"]+)['"] column/i);
+        if (m1 && m1[1]) return m1[1];
+        const m2 = msg.match(/column\s+["']?([a-zA-Z0-9_]+)["']?\s+of relation/i);
+        if (m2 && m2[1]) return m2[1];
+        const m3 = msg.match(/column\s+["']?([a-zA-Z0-9_]+)["']?\s+does not exist/i);
+        if (m3 && m3[1]) return m3[1];
+        return '';
+    }
+
+    async function upsertPartCatalogRowsResilient(sbClient, rawRows) {
+        if (!sbClient || !Array.isArray(rawRows) || rawRows.length === 0) {
+            return { ok: true, missingTable: false, error: null };
+        }
+        // Deduplicate by code within payload (last row wins) so Postgres ON CONFLICT never hits duplicate key in batch
+        const dedup = new Map();
+        rawRows.forEach(r => {
+            if (r && r.code) dedup.set(String(r.code).trim(), { ...r, code: String(r.code).trim() });
+        });
+        let rows = Array.from(dedup.values());
+        const strippedCols = new Set();
+
+        for (let attempt = 0; attempt < 8; attempt++) {
+            let batchErr = null;
+            for (let i = 0; i < rows.length; i += 100) {
+                const { error } = await sbClient.from('part_catalog').upsert(rows.slice(i, i + 100), { onConflict: 'code' });
+                if (error) {
+                    batchErr = error;
+                    break;
+                }
+            }
+            if (!batchErr) {
+                return { ok: true, missingTable: false, error: null };
+            }
+            if (isMissingTableError(batchErr)) {
+                return { ok: false, missingTable: true, error: batchErr };
+            }
+            if (isMissingColumnError(batchErr)) {
+                const missingCol = extractMissingColumnName(batchErr);
+                if (missingCol && !strippedCols.has(missingCol)) {
+                    strippedCols.add(missingCol);
+                    rows = rows.map(r => {
+                        const copy = { ...r };
+                        delete copy[missingCol];
+                        return copy;
+                    });
+                    continue;
+                }
+                // Fallback: strip optional extended columns together once
+                if (!strippedCols.has('__compat__')) {
+                    strippedCols.add('__compat__');
+                    const optionalCols = ['supplier_card_id', 'size', 'part_type', 'mold_no', 'weight', 'unit_cost', 'category', 'location', 'stock_qty', 'min_qty', 'unit'];
+                    rows = rows.map(r => {
+                        const copy = { ...r };
+                        optionalCols.forEach(c => { delete copy[c]; });
+                        return copy;
+                    });
+                    continue;
+                }
+            }
+            return { ok: false, missingTable: false, error: batchErr };
+        }
+        return { ok: false, missingTable: false, error: new Error('Exceeded column fallback retries for part_catalog') };
+    }
+
     async function replacePartDatabaseWithMasterList(options = {}) {
         const masterList = Array.isArray(window.GSWORLD_PART_MASTER_LIST) ? window.GSWORLD_PART_MASTER_LIST : [];
         const force = Boolean(options.force);
@@ -1336,6 +1402,28 @@
 
         if (!force && localStorage.getItem(STORAGE_KEY_PARTS_MASTER_VER) === ver) {
             return false;
+        }
+
+        // CRITICAL GUARD: On automatic init (force === false), NEVER overwrite existing parts in Supabase!
+        // Prevents a fresh browser/cleared cache from wiping user-imported parts (e.g. 220 parts) back to 166!
+        if (!force) {
+            const sbGuard = get3dSupabaseClient();
+            if (sbGuard) {
+                try {
+                    const [partCntRes, settingsRes] = await Promise.all([
+                        sbGuard.from('part_catalog').select('code', { count: 'exact', head: true }),
+                        sbGuard.from('erp_settings').select('setting_value').eq('setting_key', PART_SETTINGS_CLOUD_KEY).maybeSingle()
+                    ]);
+                    const remotePartCount = (!partCntRes.error && Number(partCntRes.count) > 0) ? Number(partCntRes.count) : 0;
+                    const fallbackPartCount = (!settingsRes.error && settingsRes.data && Array.isArray(settingsRes.data.setting_value))
+                        ? settingsRes.data.setting_value.length
+                        : 0;
+                    if (remotePartCount > 0 || fallbackPartCount > 0) {
+                        try { localStorage.setItem(STORAGE_KEY_PARTS_MASTER_VER, ver); } catch (_) {}
+                        return false;
+                    }
+                } catch (_) {}
+            }
         }
 
         // 1. Replace all PART rows in window.ERPState.inventory (keep all PROFILE rows untouched)
@@ -1414,25 +1502,11 @@
                     }
 
                     const fullRows = masterList.map((r, idx) => buildPartCatalogDbRow(r, idx + 1, true));
-                    let upsertErr = null;
-                    for (let i = 0; i < fullRows.length; i += 100) {
-                        const { error } = await sbClient.from('part_catalog').upsert(fullRows.slice(i, i + 100), { onConflict: 'code' });
-                        if (error) { upsertErr = error; break; }
-                    }
+                    const upsertRes = await upsertPartCatalogRowsResilient(sbClient, fullRows);
 
-                    if (upsertErr && isMissingColumnError(upsertErr)) {
-                        // Fallback when size / part_type columns haven't been altered yet in Supabase
-                        const compatRows = masterList.map((r, idx) => buildPartCatalogDbRow(r, idx + 1, false));
-                        upsertErr = null;
-                        for (let i = 0; i < compatRows.length; i += 100) {
-                            const { error } = await sbClient.from('part_catalog').upsert(compatRows.slice(i, i + 100), { onConflict: 'code' });
-                            if (error) { upsertErr = error; break; }
-                        }
-                    }
-
-                    if (upsertErr && isMissingTableError(upsertErr)) {
+                    if (upsertRes.missingTable) {
                         await syncAllPartsFallbackToErpSettings(sbClient);
-                    } else if (!upsertErr) {
+                    } else if (upsertRes.ok) {
                         uiState.splitDbStatus.partCatalogReady = true;
                         // Remove stale PART rows from legacy catalog_items so old parts never leak back
                         try {
@@ -1442,6 +1516,8 @@
                         try {
                             await syncAllPartsFallbackToErpSettings(sbClient);
                         } catch (_) {}
+                    } else if (upsertRes.error) {
+                        throw upsertRes.error;
                     }
 
                     localStorage.setItem(STORAGE_KEY_PARTS_MASTER_VER, ver);
@@ -1508,14 +1584,9 @@
         };
 
         const partRow = buildPartCatalogDbRow(partObj, nextPartNo, true);
-        let { error: partErr } = await sbClient.from('part_catalog').upsert([partRow], { onConflict: 'code' });
-        if (partErr && isMissingColumnError(partErr)) {
-            const compatRow = buildPartCatalogDbRow(partObj, nextPartNo, false);
-            const retryRes = await sbClient.from('part_catalog').upsert([compatRow], { onConflict: 'code' });
-            partErr = retryRes.error;
-        }
-        if (partErr) {
-            if (isMissingTableError(partErr)) {
+        const upsertRes = await upsertPartCatalogRowsResilient(sbClient, [partRow]);
+        if (!upsertRes.ok) {
+            if (upsertRes.missingTable) {
                 uiState.splitDbStatus.partCatalogReady = false;
                 await syncAllPartsFallbackToErpSettings(sbClient);
                 const iframe = document.getElementById('erpInventory3dIframe');
@@ -1524,7 +1595,7 @@
                 }
                 return true;
             }
-            throw partErr;
+            throw upsertRes.error;
         }
         uiState.splitDbStatus.partCatalogReady = true;
         try { await syncAllPartsFallbackToErpSettings(sbClient); } catch (_) {}
@@ -1915,6 +1986,52 @@
         renderInventoryView();
         return res;
     }
+
+    function compressInventoryImageFile(file, maxDim = 280) {
+        return new Promise((resolve, reject) => {
+            if (!file || !file.type || !file.type.startsWith('image/')) {
+                reject(new Error('Invalid image file'));
+                return;
+            }
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+                const rawUrl = String(ev.target?.result || '');
+                const img = new Image();
+                img.onload = () => {
+                    try {
+                        let w = img.naturalWidth || img.width || maxDim;
+                        let h = img.naturalHeight || img.height || maxDim;
+                        if (w > maxDim || h > maxDim) {
+                            if (w >= h) {
+                                h = Math.max(1, Math.round((h * maxDim) / w));
+                                w = maxDim;
+                            } else {
+                                w = Math.max(1, Math.round((w * maxDim) / h));
+                                h = maxDim;
+                            }
+                        }
+                        const canvas = document.createElement('canvas');
+                        canvas.width = w;
+                        canvas.height = h;
+                        const ctx = canvas.getContext('2d');
+                        ctx.fillStyle = '#ffffff';
+                        ctx.fillRect(0, 0, w, h);
+                        ctx.drawImage(img, 0, 0, w, h);
+                        const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+                        resolve(dataUrl);
+                    } catch (_) {
+                        resolve(rawUrl);
+                    }
+                };
+                img.onerror = () => resolve(rawUrl);
+                img.src = rawUrl;
+            };
+            reader.onerror = () => reject(new Error('Failed to read image file'));
+            reader.readAsDataURL(file);
+        });
+    }
+
+    let pendingQuickImgSku = '';
 
     function savePartItem(itemPayload, editId = null) {
         if (!window.ERPState || typeof window.ERPState.saveInventoryItem !== 'function') return;
@@ -2578,7 +2695,7 @@
                 return;
             }
 
-            let iframeParams = 'v=49';
+            let iframeParams = 'v=53';
             if (target3dPage === 'inventory') {
                 iframeParams += '&page=inventory';
             }
@@ -2654,6 +2771,52 @@
             }
             return true;
         });
+
+        // Sort filtered Profile DB / Part DB rows (supports Product, Type, No., Code, Name)
+        const sortDirMul = uiState.sortDir === 'desc' ? -1 : 1;
+        const resolveSortProduct = (it) => String(it.product_group || ((it.product_lines && it.product_lines[0]) || '')).trim().toUpperCase();
+        const resolveSortType = (it) => (it.item_type === 'PART' ? inferPartSubtype(it, it.sku) : 'PROFILE');
+        filteredItems.sort((a, b) => {
+            if (uiState.sortKey === 'product') {
+                const pa = resolveSortProduct(a) || 'ZZZ';
+                const pb = resolveSortProduct(b) || 'ZZZ';
+                const cmp = pa.localeCompare(pb, 'en', { numeric: true, sensitivity: 'base' });
+                if (cmp !== 0) return cmp * sortDirMul;
+                const aNo = (Number(a.item_no) && Number(a.item_no) < 9999) ? Number(a.item_no) : 9999;
+                const bNo = (Number(b.item_no) && Number(b.item_no) < 9999) ? Number(b.item_no) : 9999;
+                if (aNo !== bNo) return aNo - bNo;
+                return String(a.sku || '').localeCompare(String(b.sku || ''), 'en', { numeric: true });
+            }
+            if (uiState.sortKey === 'type') {
+                const ta = resolveSortType(a);
+                const tb = resolveSortType(b);
+                const cmp = ta.localeCompare(tb, 'en', { sensitivity: 'base' });
+                if (cmp !== 0) return cmp * sortDirMul;
+                const pCmp = resolveSortProduct(a).localeCompare(resolveSortProduct(b), 'en', { sensitivity: 'base' });
+                if (pCmp !== 0) return pCmp;
+                return String(a.sku || '').localeCompare(String(b.sku || ''), 'en', { numeric: true });
+            }
+            if (uiState.sortKey === 'sku') {
+                return String(a.sku || '').localeCompare(String(b.sku || ''), 'en', { numeric: true }) * sortDirMul;
+            }
+            if (uiState.sortKey === 'name') {
+                const cmp = String(a.name || '').localeCompare(String(b.name || ''), 'en', { numeric: true, sensitivity: 'base' });
+                if (cmp !== 0) return cmp * sortDirMul;
+                return String(a.sku || '').localeCompare(String(b.sku || ''), 'en', { numeric: true });
+            }
+            // Default: item_no
+            const aNo = (Number(a.item_no) && Number(a.item_no) < 9999) ? Number(a.item_no) : 9999;
+            const bNo = (Number(b.item_no) && Number(b.item_no) < 9999) ? Number(b.item_no) : 9999;
+            if (aNo !== bNo) return (aNo - bNo) * sortDirMul;
+            return String(a.sku || '').localeCompare(String(b.sku || ''), 'en', { numeric: true }) * sortDirMul;
+        });
+
+        const renderSortInd = (key) => {
+            if (uiState.sortKey === key) {
+                return `<span style="color:var(--primary); font-weight:900; margin-left:3px;">${uiState.sortDir === 'asc' ? '▲' : '▼'}</span>`;
+            }
+            return `<span style="color:#94a3b8; font-size:10px; margin-left:3px; opacity:0.75;">⇅</span>`;
+        };
 
         const activeLowStockCount = activePool.filter(isItemLowStockAlert).length;
         const profileTotalUnits = profileItems.reduce((s, i) => s + (Number(i.stock_qty) || 0), 0);
@@ -2853,29 +3016,27 @@
                         <thead>
                             ${isPartsTab ? `
                                 <tr>
-                                    <th style="width:48px;">No.</th>
-                                    <th>${t('Part Code', '파트 Code')}</th>
-                                    <th>${t('Product / Type', '제품군 / 구분')}</th>
-                                    <th>${t('PART NAME (Eng / Oztech)', '파트명 (PART NAME)')}</th>
+                                    <th data-inv-sort="item_no" style="width:54px; cursor:pointer; user-select:none; white-space:nowrap;">No.${renderSortInd('item_no')}</th>
+                                    <th data-inv-sort="sku" style="cursor:pointer; user-select:none; white-space:nowrap;">${t('Part Code', '파트 Code')}${renderSortInd('sku')}</th>
+                                    <th data-inv-sort="product" style="cursor:pointer; user-select:none; white-space:nowrap;">${t('Product', '제품군')}${renderSortInd('product')}</th>
+                                    <th data-inv-sort="type" style="cursor:pointer; user-select:none; white-space:nowrap;">${t('Type', '구분')}${renderSortInd('type')}</th>
+                                    <th data-inv-sort="name" style="cursor:pointer; user-select:none;">${t('PART NAME (Eng / Oztech)', '파트명 (PART NAME)')}${renderSortInd('name')}</th>
                                     <th>${t('Colour', '컬러 (Colour)')}</th>
                                     <th>${t('SIZE', '사이즈 (SIZE)')}</th>
                                     <th>${t('Stock Status', '재고 상태')}</th>
-                                    <th class="text-right">${t('Stock Qty', '현재고')}</th>
-                                    <th class="text-right">${t('Min Safety', '안전재고')}</th>
                                     ${canViewCost ? `<th class="text-right">${t('Unit Cost', '단가 (AUD)')}</th>` : ''}
                                     <th>${t('Maker / Origin', '제조사 / 원산지')}</th>
                                     <th class="text-right">${t('Action', '관리')}</th>
                                 </tr>
                             ` : `
                                 <tr>
-                                    <th style="width:48px;">No.</th>
-                                    <th>${t('Profile Code / 3D Rack', '프로파일 Code / 3D 랙 위치')}</th>
-                                    <th>${t('Product', '제품군')}</th>
-                                    <th>${t('PROFILE NAME (Eng)', '프로파일명 (PROFILE NAME)')}</th>
+                                    <th data-inv-sort="item_no" style="width:54px; cursor:pointer; user-select:none; white-space:nowrap;">No.${renderSortInd('item_no')}</th>
+                                    <th data-inv-sort="sku" style="cursor:pointer; user-select:none; white-space:nowrap;">${t('Profile Code / 3D Rack', '프로파일 Code / 3D 랙 위치')}${renderSortInd('sku')}</th>
+                                    <th data-inv-sort="product" style="cursor:pointer; user-select:none; white-space:nowrap;">${t('Product', '제품군')}${renderSortInd('product')}</th>
+                                    <th data-inv-sort="type" style="cursor:pointer; user-select:none; white-space:nowrap;">${t('Type', '구분')}${renderSortInd('type')}</th>
+                                    <th data-inv-sort="name" style="cursor:pointer; user-select:none;">${t('PROFILE NAME (Eng)', '프로파일명 (PROFILE NAME)')}${renderSortInd('name')}</th>
                                     <th>${t('Spec (Length · Colour · Mold · Weight)', '규격 (길이 · 색상 · 금형 · 중량)')}</th>
                                     <th>${t('Stock Status', '재고 상태')}</th>
-                                    <th class="text-right">${t('Stock Qty', '현재고')}</th>
-                                    <th class="text-right">${t('Min Safety', '안전재고')}</th>
                                     ${canViewCost ? `<th class="text-right">${t('Unit Cost', '단가 (AUD)')}</th>` : ''}
                                     <th>${t('Maker / Origin', '제조사 / 원산지')}</th>
                                     <th class="text-right">${t('Action', '관리')}</th>
@@ -2885,7 +3046,7 @@
                         <tbody id="inventoryTableBody">
                             ${filteredItems.length === 0 ? `
                                 <tr>
-                                    <td colspan="${isPartsTab ? (canViewCost ? 12 : 11) : (canViewCost ? 11 : 10)}" style="text-align:center; padding:32px; color:var(--text-muted);">
+                                    <td colspan="${isPartsTab ? (canViewCost ? 11 : 10) : (canViewCost ? 10 : 9)}" style="text-align:center; padding:32px; color:var(--text-muted);">
                                         <div style="margin-bottom:8px; font-weight:600; color:var(--text-secondary);">
                                             ${isPartsTab
                                                 ? t('No matching parts found in Part DB. Click "+ Add Part" or adjust your filter.', '파트 DB에 일치하는 항목이 없습니다. "+ 신규 파트 등록" 버튼을 누르거나 필터를 변경해보세요.')
@@ -2925,20 +3086,24 @@
                                                 📍 ${escapeHtml(locDisplay)}
                                             </div>
                                         </td>
-                                        <td>
-                                            <div style="display:flex; flex-direction:column; gap:3px; align-items:flex-start;">
-                                                <span class="disc-tag" style="font-weight:700;">${escapeHtml(prodBadge)}</span>
-                                                <div style="display:flex; gap:4px; align-items:center;">
-                                                    <span class="badge" style="font-size:10px; padding:1px 7px; background:${isPart ? (partSubtype === 'BRACKET' ? 'var(--amber-soft)' : (partSubtype === 'IDLER' ? 'var(--emerald-soft)' : 'var(--violet-soft)')) : 'var(--cyan-soft)'}; color:${isPart ? (partSubtype === 'BRACKET' ? 'var(--amber)' : (partSubtype === 'IDLER' ? 'var(--emerald)' : 'var(--violet)')) : 'var(--cyan)'};">
-                                                        ${escapeHtml(partSubtype)}
-                                                    </span>
-                                                    ${isInactive ? `<span class="badge" style="font-size:10px;">NO</span>` : ''}
-                                                </div>
+                                        <td style="white-space:nowrap;">
+                                            <span class="disc-tag" style="font-weight:700;">${escapeHtml(prodBadge)}</span>
+                                        </td>
+                                        <td style="white-space:nowrap;">
+                                            <div style="display:inline-flex; gap:4px; align-items:center;">
+                                                <span class="badge" style="font-size:10px; padding:2px 8px; background:${isPart ? (partSubtype === 'BRACKET' ? 'var(--amber-soft)' : (partSubtype === 'IDLER' ? 'var(--emerald-soft)' : 'var(--violet-soft)')) : 'var(--cyan-soft)'}; color:${isPart ? (partSubtype === 'BRACKET' ? 'var(--amber)' : (partSubtype === 'IDLER' ? 'var(--emerald)' : 'var(--violet)')) : 'var(--cyan)'};">
+                                                    ${escapeHtml(partSubtype)}
+                                                </span>
+                                                ${isInactive ? `<span class="badge" style="font-size:10px;">NO</span>` : ''}
                                             </div>
                                         </td>
                                         <td class="primary-cell">
-                                            <div style="display:flex; align-items:center; gap:8px;">
-                                                ${item.img ? `<img src="${escapeHtml(item.img)}" alt="" style="width:28px; height:28px; border-radius:6px; object-fit:cover; border:1px solid var(--border); background:#fff; flex-shrink:0;">` : ''}
+                                            <div style="display:flex; align-items:center; gap:9px;">
+                                                <button type="button" data-quick-img-sku="${escapeHtml(item.sku)}" title="${item.img ? t('Click to change image', '클릭하여 이미지 변경') : t('Click to upload image', '클릭하여 이미지 등록')}" style="width:36px; height:36px; padding:0; border-radius:7px; border:${item.img ? '1px solid var(--border-strong)' : '1.5px dashed #94a3b8'}; background:#ffffff; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; overflow:hidden; transition:border-color 0.15s;">
+                                                    ${item.img
+                                                        ? `<img src="${escapeHtml(item.img)}" alt="" style="width:100%; height:100%; object-fit:contain; display:block;">`
+                                                        : `<span style="font-size:14px; color:#94a3b8; line-height:1;">📷</span>`}
+                                                </button>
                                                 <div>
                                                     <strong>${escapeHtml(item.name)}</strong>
                                                     ${isPart && item.oztech_name ? `<div style="font-size:11px; color:var(--text-muted); margin-top:1px;">${escapeHtml(item.oztech_name)}</div>` : ''}
@@ -2974,34 +3139,6 @@
                                                 <div class="stock-bar-track">
                                                     <div class="stock-bar-fill ${h.level} ${h.barColor}" style="width:${h.pct}%;"></div>
                                                 </div>
-                                            </div>
-                                        </td>
-                                        <td class="text-right money-val" style="white-space:nowrap;">
-                                            <div style="display:inline-flex; align-items:center; justify-content:flex-end; gap:4px;">
-                                                <input
-                                                    type="number"
-                                                    min="0"
-                                                    step="1"
-                                                    class="inv-inline-num-input ${h.level === 'danger' ? 'danger' : (Number(item.stock_qty) === 0 ? 'zero' : '')}"
-                                                    data-inline-qty-sku="${escapeHtml(item.sku)}"
-                                                    value="${Math.round(Number(item.stock_qty) || 0)}"
-                                                    title="${t('Type quantity & press Enter to save directly to Supabase DB', '수량 입력 후 Enter 또는 포커스 이동 시 Supabase DB에 즉시 반영됩니다')}"
-                                                >
-                                                <small style="color:var(--text-muted); min-width:22px; text-align:left;">${escapeHtml(item.unit)}</small>
-                                            </div>
-                                        </td>
-                                        <td class="text-right money-val" style="white-space:nowrap;">
-                                            <div style="display:inline-flex; align-items:center; justify-content:flex-end; gap:4px;">
-                                                <input
-                                                    type="number"
-                                                    min="0"
-                                                    step="1"
-                                                    class="inv-inline-num-input min-input"
-                                                    data-inline-min-sku="${escapeHtml(item.sku)}"
-                                                    value="${Math.round(Number(item.min_qty) || 0)}"
-                                                    title="${t('Min Safety Stock (saves directly to Supabase DB)', '최소 안전재고 (변경 시 Supabase DB 즉시 반영)')}"
-                                                >
-                                                <small style="color:var(--text-muted); min-width:22px; text-align:left;">${escapeHtml(item.unit)}</small>
                                             </div>
                                         </td>
                                         ${canViewCost ? `
@@ -3296,14 +3433,6 @@
                                     </div>
                                 `}
                                 <div class="inv-field">
-                                    <label for="invFormStockQty">${t('Current Stock Qty *', '현재 재고 수량 *')}</label>
-                                    <input type="number" step="1" min="0" id="invFormStockQty" required value="${editingItem ? Math.round(Number(editingItem.stock_qty) || 0) : 0}">
-                                </div>
-                                <div class="inv-field">
-                                    <label for="invFormMinQty">${t('Min Safety Stock *', '최소 안전재고 *')}</label>
-                                    <input type="number" step="1" min="0" id="invFormMinQty" required value="${editingItem ? Math.round(Number(editingItem.min_qty) || 0) : 0}">
-                                </div>
-                                <div class="inv-field">
                                     <label for="invFormUnit">${t('Unit *', '단위 *')}</label>
                                     <select id="invFormUnit">
                                         ${['EA', 'PAIR', 'KIT', 'SET', 'm', 'sqm', 'kg', 'roll'].map(u => `
@@ -3347,6 +3476,29 @@
                                         <input type="hidden" id="invFormLocation" value="${escapeHtml(editingItem ? (editingItem.location || 'Unassigned') : 'C-1F-A1')}">
                                     </div>
                                 `}
+                                <!-- Item Image Upload & Preview (Profile DB & Part DB) -->
+                                <div class="inv-field full">
+                                    <label for="invFormImgUrl">${t('Item Image (Upload File, Paste Screenshot Ctrl+V, or Image URL)', '품목 이미지 (파일 업로드, 스크린샷 붙여넣기 Ctrl+V 또는 이미지 URL)')}</label>
+                                    <div style="display:flex; align-items:center; gap:12px; padding:10px 12px; border:1px solid #cbd5e1; border-radius:8px; background:#f8fafc;">
+                                        <div id="invFormImgPreviewBox" style="width:68px; height:68px; border-radius:8px; border:1px solid #cbd5e1; background:#ffffff; display:flex; align-items:center; justify-content:center; overflow:hidden; flex-shrink:0;">
+                                            ${editingItem && editingItem.img
+                                                ? `<img id="invFormImgPreview" src="${escapeHtml(editingItem.img)}" alt="Preview" style="width:100%; height:100%; object-fit:contain; display:block;">`
+                                                : `<span id="invFormImgPlaceholder" style="font-size:24px; color:#94a3b8;">📷</span>`}
+                                        </div>
+                                        <div style="flex:1; min-width:0; display:flex; flex-direction:column; gap:7px;">
+                                            <div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px;">
+                                                <input type="file" id="invFormImgFile" accept="image/*" style="display:none;">
+                                                <button type="button" class="btn btn-secondary" id="btnInvFormImgUpload" style="padding:5px 11px; font-size:12px; font-weight:700;">
+                                                    📷 ${t('Upload Image', '이미지 파일 선택')}
+                                                </button>
+                                                <button type="button" class="btn-mini" id="btnInvFormImgClear" style="${editingItem && editingItem.img ? '' : 'display:none;'} color:#dc2626; border-color:#fecaca; background:#fef2f2; font-weight:700;">
+                                                    ✕ ${t('Remove', '이미지 삭제')}
+                                                </button>
+                                            </div>
+                                            <input type="text" id="invFormImgUrl" value="${escapeHtml(editingItem && editingItem.img ? editingItem.img : '')}" placeholder="${t('Image URL or auto-filled after upload...', '이미지 URL 입력 또는 파일 업로드 시 자동 입력...')}" style="font-size:12px;">
+                                        </div>
+                                    </div>
+                                </div>
                             </div>
                             <div class="modal-footer-full" style="padding:12px 20px; border-top:1px solid var(--border); display:flex; justify-content:flex-end; gap:8px;">
                                 <button type="button" class="btn btn-secondary" id="btnInvCancelModal">${t('Cancel', '취소')}</button>
@@ -3356,6 +3508,7 @@
                     </div>
                 </div>
             ` : ''}
+            <input type="file" id="invQuickImgFileInput" accept="image/*" style="display:none;">
         `;
 
         bindInventoryDomEvents(container);
@@ -3436,6 +3589,21 @@
                 renderInventoryView();
             });
         }
+
+        // Column header sorting (Product, Type, No., Code, Name)
+        container.querySelectorAll('[data-inv-sort]').forEach(th => {
+            th.addEventListener('click', () => {
+                const key = th.getAttribute('data-inv-sort');
+                if (!key) return;
+                if (uiState.sortKey === key) {
+                    uiState.sortDir = uiState.sortDir === 'asc' ? 'desc' : 'asc';
+                } else {
+                    uiState.sortKey = key;
+                    uiState.sortDir = 'asc';
+                }
+                renderInventoryView();
+            });
+        });
 
         // Sub-tabs (Profiles DB / Parts DB / Logs / BOM)
         container.querySelectorAll('[data-inv-subtab]').forEach(btn => {
@@ -3567,6 +3735,36 @@
                 setExactMinSafetyQty(sku, nextMin);
             });
         });
+
+        // Quick 1-Click Image Upload from Profile DB / Part DB table rows
+        const quickImgFileInput = container.querySelector('#invQuickImgFileInput');
+        container.querySelectorAll('[data-quick-img-sku]').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const sku = btn.getAttribute('data-quick-img-sku');
+                if (!sku || !quickImgFileInput) return;
+                pendingQuickImgSku = sku;
+                quickImgFileInput.value = '';
+                quickImgFileInput.click();
+            });
+        });
+        if (quickImgFileInput) {
+            quickImgFileInput.addEventListener('change', async (e) => {
+                const file = e.target.files && e.target.files[0];
+                const sku = pendingQuickImgSku;
+                pendingQuickImgSku = '';
+                if (!file || !sku) return;
+                const targetItem = getInventoryItems().find(i => String(i.sku || '').trim().toUpperCase() === String(sku).trim().toUpperCase());
+                if (!targetItem) return;
+                try {
+                    const dataUrl = await compressInventoryImageFile(file, 280);
+                    savePartItem({ ...targetItem, img: dataUrl }, targetItem.id);
+                    showDbSyncToast(t(`Image updated for [${targetItem.sku}] & syncing to Supabase...`, `[${targetItem.sku}] 이미지 등록 완료 (Supabase 동기화 중)...`), 'success');
+                } catch (err) {
+                    showDbSyncToast(t('Failed to process image file.', '이미지 파일을 처리할 수 없습니다.'), 'error');
+                }
+            });
+        }
 
         // Edit Part
         container.querySelectorAll('[data-edit-sku]').forEach(btn => {
@@ -3700,6 +3898,71 @@
 
         const form = container.querySelector('#invPartForm');
         if (form) {
+            // Modal Image Upload, URL Preview, Remove & Clipboard Paste (Ctrl+V)
+            const imgUrlInput = form.querySelector('#invFormImgUrl');
+            const imgFileInput = form.querySelector('#invFormImgFile');
+            const btnImgUpload = form.querySelector('#btnInvFormImgUpload');
+            const btnImgClear = form.querySelector('#btnInvFormImgClear');
+            const imgPreviewBox = form.querySelector('#invFormImgPreviewBox');
+
+            const syncModalImgPreview = (val) => {
+                const clean = String(val || '').trim();
+                if (imgPreviewBox) {
+                    imgPreviewBox.innerHTML = clean
+                        ? `<img id="invFormImgPreview" src="${escapeHtml(clean)}" alt="Preview" style="width:100%; height:100%; object-fit:contain; display:block;">`
+                        : `<span id="invFormImgPlaceholder" style="font-size:24px; color:#94a3b8;">📷</span>`;
+                }
+                if (btnImgClear) {
+                    btnImgClear.style.display = clean ? '' : 'none';
+                }
+            };
+
+            if (btnImgUpload && imgFileInput) {
+                btnImgUpload.addEventListener('click', () => {
+                    imgFileInput.value = '';
+                    imgFileInput.click();
+                });
+                imgFileInput.addEventListener('change', async (e) => {
+                    const file = e.target.files && e.target.files[0];
+                    if (!file) return;
+                    try {
+                        const dataUrl = await compressInventoryImageFile(file, 280);
+                        if (imgUrlInput) imgUrlInput.value = dataUrl;
+                        syncModalImgPreview(dataUrl);
+                    } catch (_) {
+                        showDbSyncToast(t('Failed to load selected image.', '선택한 이미지를 불러오지 못했습니다.'), 'error');
+                    }
+                });
+            }
+            if (btnImgClear && imgUrlInput) {
+                btnImgClear.addEventListener('click', () => {
+                    imgUrlInput.value = '';
+                    syncModalImgPreview('');
+                });
+            }
+            if (imgUrlInput) {
+                imgUrlInput.addEventListener('input', () => syncModalImgPreview(imgUrlInput.value));
+                imgUrlInput.addEventListener('change', () => syncModalImgPreview(imgUrlInput.value));
+            }
+            form.addEventListener('paste', async (e) => {
+                const items = e.clipboardData && e.clipboardData.items;
+                if (!items) return;
+                for (let i = 0; i < items.length; i++) {
+                    if (items[i].type && items[i].type.startsWith('image/')) {
+                        const file = items[i].getAsFile();
+                        if (!file) continue;
+                        e.preventDefault();
+                        try {
+                            const dataUrl = await compressInventoryImageFile(file, 280);
+                            if (imgUrlInput) imgUrlInput.value = dataUrl;
+                            syncModalImgPreview(dataUrl);
+                            showDbSyncToast(t('Image pasted! Click Save to apply.', '이미지가 붙여넣기 되었습니다. 저장 버튼을 눌러 반영하세요.'), 'success');
+                        } catch (_) {}
+                        break;
+                    }
+                }
+            });
+
             const modalTypeInit = document.getElementById('invFormItemType')?.value;
             if (modalTypeInit === 'PART' && window.GSWORLD_PART_CODE_UTILS) {
                 const { buildPartCode, extractPartSizeCode2, extractPartColourCode2, inferUnitFromPartSize } = window.GSWORLD_PART_CODE_UTILS;
@@ -3751,8 +4014,10 @@
                 const editId = uiState.editingPartId;
                 const prevItem = editId ? getInventoryItems().find(i => i.id === editId || i.sku === editId) : null;
                 const modalType = (document.getElementById('invFormItemType')?.value === 'PART') ? 'PART' : 'PROFILE';
-                const rawStock = parseFloat(document.getElementById('invFormStockQty').value);
-                const rawMin = parseFloat(document.getElementById('invFormMinQty').value);
+                const stockQtyEl = document.getElementById('invFormStockQty');
+                const minQtyEl = document.getElementById('invFormMinQty');
+                const rawStock = stockQtyEl ? parseFloat(stockQtyEl.value) : (prevItem ? Number(prevItem.stock_qty) || 0 : 0);
+                const rawMin = minQtyEl ? parseFloat(minQtyEl.value) : (prevItem ? Number(prevItem.min_qty) || 0 : 0);
                 const unitCostInp = document.getElementById('invFormUnitCost');
                 const resolvedUnitCost = unitCostInp
                     ? (parseFloat(unitCostInp.value) || 0)
@@ -3813,6 +4078,7 @@
                     unit: document.getElementById('invFormUnit').value,
                     unit_cost: resolvedUnitCost,
                     supplier_card_id: prevItem ? (prevItem.supplier_card_id || '') : '',
+                    img: (document.getElementById('invFormImgUrl')?.value || '').trim(),
                     location: computedLoc,
                     preferred_rack_id: prefRackId,
                     preferred_tier: prefTier
@@ -4207,10 +4473,13 @@
             try { localStorage.setItem(STORAGE_KEY_PARTS_MASTER_VER, ver); } catch (_) {}
         }
 
-        // Sync to Supabase DB
+        // Sync to Supabase DB under Realtime lock so mid-upload events never revert imported rows
         let cloudOk = false;
+        let cloudErrMsg = '';
         const sbClient = get3dSupabaseClient();
         if (sbClient) {
+            isPushingErpTo3dDb = true;
+            activeSkuSyncCount += 1;
             showDbSyncToast(
                 t(`Importing ${uniqueImported.length} ${isPart ? 'parts' : 'profiles'} to Supabase DB...`, `Supabase DB에 ${isPart ? '파트' : '프로파일'} ${uniqueImported.length}건 저장 중...`),
                 'saving'
@@ -4228,27 +4497,18 @@
                         }
                     }
                     const rowsToSync = (isReplace ? nextTargetList : uniqueImported).map((r, idx) => buildPartCatalogDbRow(r, idx + 1, true));
-                    let upsertErr = null;
-                    for (let i = 0; i < rowsToSync.length; i += 100) {
-                        const { error } = await sbClient.from('part_catalog').upsert(rowsToSync.slice(i, i + 100), { onConflict: 'code' });
-                        if (error) { upsertErr = error; break; }
-                    }
-                    if (upsertErr && isMissingColumnError(upsertErr)) {
-                        const compatRows = (isReplace ? nextTargetList : uniqueImported).map((r, idx) => buildPartCatalogDbRow(r, idx + 1, false));
-                        upsertErr = null;
-                        for (let i = 0; i < compatRows.length; i += 100) {
-                            const { error } = await sbClient.from('part_catalog').upsert(compatRows.slice(i, i + 100), { onConflict: 'code' });
-                            if (error) { upsertErr = error; break; }
-                        }
-                    }
-                    if (upsertErr && isMissingTableError(upsertErr)) {
+                    const upsertRes = await upsertPartCatalogRowsResilient(sbClient, rowsToSync);
+                    if (upsertRes.missingTable) {
                         await syncAllPartsFallbackToErpSettings(sbClient);
                         cloudOk = true;
-                    } else if (!upsertErr) {
+                    } else if (upsertRes.ok) {
                         uiState.splitDbStatus.partCatalogReady = true;
                         try { await sbClient.from('catalog_items').delete().eq('item_type', 'PART'); } catch (_) {}
                         try { await syncAllPartsFallbackToErpSettings(sbClient); } catch (_) {}
                         cloudOk = true;
+                    } else if (upsertRes.error) {
+                        cloudErrMsg = upsertRes.error.message || 'Supabase part_catalog upsert failed';
+                        console.error('[InventoryModule] Part import Supabase error:', upsertRes.error);
                     }
                 } else {
                     if (isReplace) {
@@ -4321,7 +4581,19 @@
                     }
                 }
             } catch (err) {
+                cloudErrMsg = (err && err.message) ? err.message : 'Cloud sync error';
                 console.warn('[InventoryModule] Import Supabase sync warning:', err);
+            } finally {
+                activeSkuSyncCount = Math.max(0, activeSkuSyncCount - 1);
+                const iframe = document.getElementById('erpInventory3dIframe');
+                if (cloudOk && iframe && iframe.contentWindow) {
+                    try { iframe.contentWindow.postMessage({ type: 'ERP_PULL_SUPABASE_NOW' }, '*'); } catch (_) {}
+                }
+                setTimeout(() => {
+                    if (activeSkuSyncCount === 0 && pendingSkuSyncPayloads.size === 0) {
+                        isPushingErpTo3dDb = false;
+                    }
+                }, 800);
             }
         }
 
@@ -4331,9 +4603,9 @@
         renderInventoryView();
         showDbSyncToast(
             cloudOk
-                ? t(`Imported ${uniqueImported.length} ${isPart ? 'parts' : 'profiles'} & synced to Supabase`, `${isPart ? '파트' : '프로파일'} ${uniqueImported.length}건 Import 및 Supabase 동기화 완료`)
-                : t(`Imported ${uniqueImported.length} ${isPart ? 'parts' : 'profiles'} locally`, `${isPart ? '파트' : '프로파일'} ${uniqueImported.length}건 로컬 Import 완료`),
-            'success'
+                ? t(`Imported ${uniqueImported.length} ${isPart ? 'parts' : 'profiles'} (Total: ${nextTargetList.length}) & synced to Supabase`, `${isPart ? '파트' : '프로파일'} ${uniqueImported.length}건 Import 완료 (총 ${nextTargetList.length}건 · Supabase 저장됨)`)
+                : t(`Imported ${uniqueImported.length} locally, but Supabase sync failed: ${cloudErrMsg || 'check connection'}`, `로컬 ${uniqueImported.length}건 반영 (Supabase 저장 실패: ${cloudErrMsg || '연결 확인 필요'})`),
+            cloudOk ? 'success' : 'error'
         );
         return { count: uniqueImported.length, cloudOk };
     }

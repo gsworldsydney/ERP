@@ -432,7 +432,8 @@ html[data-theme="light-glass"] #move-profile-modal > div,
 html[data-theme="light-glass"] #supabase-modal > div,
 html[data-theme="light-glass"] #excel-import-modal > div,
 html[data-theme="light-glass"] #confirm-modal > div,
-html[data-theme="light-glass"] #admin-modal > div {
+html[data-theme="light-glass"] #admin-modal > div,
+html[data-theme="light-glass"] #inv-img-lightbox > div {
     background-color: #ffffff !important;
     border-color: var(--erp-border-strong) !important;
     box-shadow: 0 24px 56px rgba(15, 23, 42, 0.18) !important;

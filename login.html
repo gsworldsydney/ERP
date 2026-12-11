@@ -296,7 +296,7 @@
         </div>
     </main>
 
-    <script src="js/config.js?v=96"></script>
+    <script src="js/config.js?v=97"></script>
     <script src="js/i18n.js?v=114"></script>
     <script src="js/theme-motion.js?v=114"></script>
     <script>
@@ -365,35 +365,62 @@
                 try {
                     const { data, error } = await sb.from('contacts').select('*');
                     if (!error && Array.isArray(data) && data.length > 0) {
-                        const map = new Map();
-                        getStoredContacts().forEach(c => { if (c && c.card_id) map.set(c.card_id, c); });
-                        data.forEach(c => { if (c && c.card_id) map.set(c.card_id, { ...(map.get(c.card_id) || {}), ...c }); });
-                        const merged = Array.from(map.values());
-                        localStorage.setItem('gsworld_erp_contacts_v2', JSON.stringify(merged));
-                        return merged;
+                        // Replace local cache cleanly with authoritative Supabase records so stale local level fields cannot shadow cloud roles
+                        localStorage.setItem('gsworld_erp_contacts_v2', JSON.stringify(data));
+                        return data;
                     }
                 } catch (_) {}
                 return getStoredContacts();
             }
 
-            function resolveDefaultPageForEmployee(empCard) {
-                const validLevels = ['Level A', 'Level B', 'Level C', 'Level D', 'Level E', 'Level F'];
-                let level = 'Level C';
-                for (const c of [empCard?.employee_level, empCard?.role, empCard?.discount_note]) {
-                    const clean = String(c || '').trim();
-                    if (validLevels.includes(clean)) { level = clean; break; }
+            function resolveEmployeeLevelFromCard(empCard) {
+                const levelAliases = {
+                    'level a': 'Level A', 'level 1': 'Level A',
+                    'level b': 'Level B', 'level 2': 'Level B',
+                    'level c': 'Level C', 'level 3': 'Level C',
+                    'level d': 'Level D', 'level 4': 'Level D',
+                    'level e': 'Level E', 'level 5': 'Level E',
+                    'level f': 'Level F', 'level 6': 'Level F'
+                };
+                for (const c of [empCard?.role, empCard?.discount_note, empCard?.employee_level]) {
+                    const clean = String(c || '').trim().toLowerCase();
+                    if (levelAliases[clean]) return levelAliases[clean];
                 }
                 const cardTypeStr = String(empCard?.card_type || '').toLowerCase();
-                if (!validLevels.includes(level)) {
-                    if (Boolean(empCard?.is_admin) || cardTypeStr.includes('admin') || cardTypeStr.includes('management')) level = 'Level A';
-                    else if (cardTypeStr.includes('accounting')) level = 'Level B';
-                    else if (cardTypeStr.includes('factory')) level = 'Level F';
-                }
+                if (Boolean(empCard?.is_admin) || cardTypeStr.includes('admin') || cardTypeStr.includes('management')) return 'Level A';
+                if (cardTypeStr.includes('accounting')) return 'Level B';
+                if (cardTypeStr.includes('factory')) return 'Level F';
+                return 'Level C';
+            }
+
+            function resolveSafeTargetForEmployee(empCard, requestedNext) {
+                const level = resolveEmployeeLevelFromCard(empCard);
                 const levelMeta = (typeof ERP_EMPLOYEE_LEVELS !== 'undefined' && ERP_EMPLOYEE_LEVELS[level])
                     ? ERP_EMPLOYEE_LEVELS[level]
                     : null;
+                const allowedViews = (levelMeta && Array.isArray(levelMeta.allowed_views))
+                    ? levelMeta.allowed_views
+                    : ['dashboard', 'workstatus', 'inventory'];
                 const defMod = (levelMeta && levelMeta.default_view) || 'dashboard';
-                return MODULE_PAGES[defMod] || 'index.html';
+                const fallbackPage = MODULE_PAGES[defMod] || 'index.html';
+
+                if (!requestedNext) return fallbackPage;
+                try {
+                    const u = new URL(requestedNext, window.location.href);
+                    const file = (u.pathname.split('/').pop() || 'index.html').toLowerCase();
+                    const pageParam = String(u.searchParams.get('page') || u.searchParams.get('module') || '').trim().toLowerCase();
+                    let targetMod = pageParam || '';
+                    if (!targetMod) {
+                        for (const [m, f] of Object.entries(MODULE_PAGES)) {
+                            if (f.toLowerCase() === file) { targetMod = m; break; }
+                        }
+                    }
+                    if (!targetMod) targetMod = 'dashboard';
+                    if (allowedViews.includes(targetMod)) {
+                        return requestedNext;
+                    }
+                } catch (_) {}
+                return fallbackPage;
             }
 
             const form = document.getElementById('erpStandaloneLoginForm');
@@ -453,15 +480,20 @@
                             return;
                         }
 
+                        const resolvedLevel = resolveEmployeeLevelFromCard(matchedCard);
                         const authPayload = JSON.stringify({
                             login_id: matchedCard.login_id || matchedCard.card_id,
                             card_id: matchedCard.card_id || '',
-                            email: matchedCard.email || ''
+                            email: matchedCard.email || '',
+                            name: matchedCard.name || '',
+                            level: resolvedLevel,
+                            role: resolvedLevel,
+                            is_admin: resolvedLevel === 'Level A'
                         });
                         sessionStorage.setItem(STORAGE_KEY_EMPLOYEE_AUTH, authPayload);
                         try { localStorage.setItem(STORAGE_KEY_AUTH_MIRROR, authPayload); } catch (_) {}
 
-                        const nextUrl = params.get('next') || resolveDefaultPageForEmployee(matchedCard);
+                        const nextUrl = resolveSafeTargetForEmployee(matchedCard, params.get('next'));
                         window.location.replace(nextUrl);
                         return;
                     }
