@@ -2853,6 +2853,14 @@
             ? ((editingItem.item_type === 'PART') ? 'PART' : 'PROFILE')
             : uiState.modalItemType;
         const bothSplitTablesReady = uiState.splitDbStatus.profileCatalogReady && uiState.splitDbStatus.partCatalogReady;
+        const makerSuggestions = Array.from(new Set([
+            'OZTECH', 'DUOCAI', 'ULK', 'GAIGER', 'SOMFY',
+            ...items.map(it => String(it.manufacture || '').trim().toUpperCase()).filter(Boolean)
+        ])).sort();
+        const originSuggestions = Array.from(new Set([
+            'KOREA', 'CHINA', 'MALAYSIA', 'GERMANY', 'AUSTRALIA', 'VIETNAM', 'TAIWAN', 'ITALY',
+            ...items.map(it => String(it.made_in || '').trim().toUpperCase()).filter(Boolean)
+        ])).sort();
 
         container.innerHTML = `
             <!-- Header -->
@@ -3332,6 +3340,12 @@
                         </div>
                         <form id="invPartForm">
                             <input type="hidden" id="invFormItemType" value="${activeModalType}">
+                            <datalist id="invMadeInDatalist">
+                                ${originSuggestions.map(v => `<option value="${escapeHtml(v)}"></option>`).join('')}
+                            </datalist>
+                            <datalist id="invMakerDatalist">
+                                ${makerSuggestions.map(v => `<option value="${escapeHtml(v)}"></option>`).join('')}
+                            </datalist>
                             <div class="inv-modal-grid">
                                 ${activeModalType === 'PART' ? `
                                     <div class="inv-field">
@@ -3356,26 +3370,19 @@
                                         <input type="hidden" id="invFormCategory" value="${escapeHtml(editingItem ? (editingItem.category || 'Hardware & Brackets') : 'Hardware & Brackets')}">
                                     </div>
                                     <div class="inv-field">
-                                        <label for="invFormMadeIn">${t('MADE IN *', '원산지 (MADE IN) *')}</label>
-                                        <input type="text" id="invFormMadeIn" required list="invMadeInDatalist" value="${escapeHtml(editingItem ? (editingItem.made_in || 'KOREA') : 'KOREA')}" placeholder="KOREA / CHINA / GERMANY">
-                                        <datalist id="invMadeInDatalist">
-                                            <option value="KOREA"></option>
-                                            <option value="CHINA"></option>
-                                            <option value="GERMANY"></option>
-                                            <option value="MALAYSIA"></option>
-                                            <option value="AUSTRALIA"></option>
-                                        </datalist>
-                                    </div>
-                                    <div class="inv-field">
-                                        <label for="invFormManufacture">${t('Manufacture', '제조사 (Manufacture)')}</label>
-                                        <input type="text" id="invFormManufacture" value="${escapeHtml(editingItem ? (editingItem.manufacture || '') : '')}" placeholder="OZTECH / DUOCAI / ULK / GAIGER">
-                                    </div>
-                                    <div class="inv-field">
                                         <label for="invFormActive">${t('ACTIVE', '활성 (ACTIVE)')}</label>
                                         <select id="invFormActive">
                                             <option value="YES" ${!editingItem || String(editingItem.active || 'YES').toUpperCase() !== 'NO' ? 'selected' : ''}>YES</option>
                                             <option value="NO" ${editingItem && String(editingItem.active || '').toUpperCase() === 'NO' ? 'selected' : ''}>NO</option>
                                         </select>
+                                    </div>
+                                    <div class="inv-field">
+                                        <label for="invFormManufacture">${t('Maker (Manufacture)', '제조사 (Maker)')}</label>
+                                        <input type="text" id="invFormManufacture" list="invMakerDatalist" value="${escapeHtml(editingItem ? (editingItem.manufacture || '') : '')}" placeholder="OZTECH / DUOCAI / ULK / GAIGER">
+                                    </div>
+                                    <div class="inv-field">
+                                        <label for="invFormMadeIn">${t('Origin (MADE IN)', '원산지 (Origin)')}</label>
+                                        <input type="text" id="invFormMadeIn" list="invMadeInDatalist" value="${escapeHtml(editingItem ? (editingItem.made_in || '') : 'KOREA')}" placeholder="KOREA / CHINA / GERMANY / AUSTRALIA">
                                     </div>
                                     <div class="inv-field">
                                         <label for="invFormColour">${t('Colour *', '컬러 (Colour) *')}</label>
@@ -3392,7 +3399,10 @@
                                         </datalist>
                                     </div>
                                     <div class="inv-field full">
-                                        <label for="invFormSku">${t('Part Code (Auto-extracted from SIZE & Colour) *', '파트 코드 (사이즈 + 컬러 자동 추출 기록) *')}</label>
+                                        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                                            <label for="invFormSku" style="margin:0;">${t('Part Code *', '파트 코드 (Part Code) *')}</label>
+                                            <button type="button" id="btnInvAutoPartCode" class="btn-mini" style="font-size:11px; padding:2px 8px;">↻ ${t('Auto Code', '코드 자동생성')}</button>
+                                        </div>
                                         <input type="text" id="invFormSku" required value="${escapeHtml(editingItem ? editingItem.sku : '')}" placeholder="e.g. FA-PCH-A1-15WH / FA-BKO-A13-KIMF" style="font-family:var(--font-mono); font-weight:800; color:var(--primary-light);">
                                         <div id="invPartCodeRuleHint" style="font-size:11px; color:var(--text-muted); margin-top:2px; font-family:var(--font-mono);"></div>
                                     </div>
@@ -3406,6 +3416,10 @@
                                     </div>
                                 ` : `
                                     <div class="inv-field">
+                                        <label for="invFormNo">${t('No. *', '번호 (No.) *')}</label>
+                                        <input type="number" min="1" step="1" id="invFormNo" required value="${editingItem && editingItem.item_no && editingItem.item_no < 9999 ? editingItem.item_no : (profileItems.reduce((mx, p) => Math.max(mx, (Number(p.item_no) < 9999 ? Number(p.item_no) : 0)), 0) + 1)}" placeholder="e.g. 1">
+                                    </div>
+                                    <div class="inv-field">
                                         <label for="invFormSku">${t('Profile Code *', '프로파일 Code *')}</label>
                                         <input type="text" id="invFormSku" required value="${escapeHtml(editingItem ? editingItem.sku : `FA-PKO-NEW-${Math.floor(100 + Math.random() * 899)}`)}" placeholder="e.g. FA-PKO-A1-4.7WH">
                                     </div>
@@ -3418,16 +3432,24 @@
                                             `).join('')}
                                         </select>
                                     </div>
-                                    <input type="hidden" id="invFormCategory" value="Extrusions / Aluminium Profiles">
                                     <div class="inv-field">
                                         <label for="invFormLengthMm">${t('Length (mm)', '바 길이 (mm)')}</label>
                                         <input type="text" id="invFormLengthMm" value="${escapeHtml(editingItem && editingItem.length_mm && editingItem.length_mm !== '-' ? editingItem.length_mm : '')}" placeholder="e.g. 4700 / 5800 / 6700 / 11000">
                                     </div>
                                     <div class="inv-field">
+                                        <label for="invFormManufacture">${t('Maker (Manufacture)', '제조사 (Maker)')}</label>
+                                        <input type="text" id="invFormManufacture" list="invMakerDatalist" value="${escapeHtml(editingItem ? (editingItem.manufacture || '') : '')}" placeholder="OZTECH / DUOCAI / ULK / ...">
+                                    </div>
+                                    <div class="inv-field">
+                                        <label for="invFormMadeIn">${t('Origin (MADE IN)', '원산지 (Origin)')}</label>
+                                        <input type="text" id="invFormMadeIn" list="invMadeInDatalist" value="${escapeHtml(editingItem ? (editingItem.made_in || '') : '')}" placeholder="KOREA / CHINA / MALAYSIA / AUSTRALIA">
+                                    </div>
+                                    <input type="hidden" id="invFormCategory" value="Extrusions / Aluminium Profiles">
+                                    <div class="inv-field">
                                         <label for="invFormColour">${t('Colour', '색상 (Colour)')}</label>
                                         <input type="text" id="invFormColour" value="${escapeHtml(editingItem && editingItem.colour && editingItem.colour !== '-' ? editingItem.colour : '')}" placeholder="e.g. White, Black, Mill Finish">
                                     </div>
-                                    <div class="inv-field full">
+                                    <div class="inv-field">
                                         <label for="invFormName">${t('Profile Name (Eng) *', '프로파일명 (Eng) *')}</label>
                                         <input type="text" id="invFormName" required value="${escapeHtml(editingItem ? editingItem.name : '')}" placeholder="e.g. FAMILY FRONT BAR / SQUARE BAR">
                                     </div>
@@ -3966,7 +3988,15 @@
             const modalTypeInit = document.getElementById('invFormItemType')?.value;
             if (modalTypeInit === 'PART' && window.GSWORLD_PART_CODE_UTILS) {
                 const { buildPartCode, extractPartSizeCode2, extractPartColourCode2, inferUnitFromPartSize } = window.GSWORLD_PART_CODE_UTILS;
-                const syncPartAutoCode = () => {
+                const isEditingPart = Boolean(uiState.editingPartId);
+                let userManuallyEditedSku = isEditingPart;
+                const skuInputEl = document.getElementById('invFormSku');
+                if (skuInputEl) {
+                    skuInputEl.addEventListener('input', () => {
+                        userManuallyEditedSku = true;
+                    });
+                }
+                const syncPartAutoCode = (forceApply = false) => {
                     const noVal = document.getElementById('invFormPartNo')?.value;
                     const prodVal = document.getElementById('invFormProduct')?.value;
                     const stVal = document.getElementById('invFormPartSubtype')?.value;
@@ -3987,10 +4017,10 @@
                         size: sizeVal,
                         colour: colVal
                     });
-                    if (skuEl && autoCode) {
+                    if (skuEl && autoCode && (forceApply || !userManuallyEditedSku)) {
                         skuEl.value = autoCode;
                     }
-                    if (unitEl && !uiState.editingPartId) {
+                    if (unitEl && !isEditingPart) {
                         unitEl.value = inferUnitFromPartSize(sizeVal);
                     }
                     if (hintEl) {
@@ -4002,11 +4032,18 @@
                 ['invFormPartNo', 'invFormProduct', 'invFormPartSubtype', 'invFormMadeIn', 'invFormActive', 'invFormSize', 'invFormColour'].forEach(id => {
                     const el = document.getElementById(id);
                     if (el) {
-                        el.addEventListener('input', syncPartAutoCode);
-                        el.addEventListener('change', syncPartAutoCode);
+                        el.addEventListener('input', () => syncPartAutoCode(false));
+                        el.addEventListener('change', () => syncPartAutoCode(false));
                     }
                 });
-                syncPartAutoCode();
+                const btnAutoCode = document.getElementById('btnInvAutoPartCode');
+                if (btnAutoCode) {
+                    btnAutoCode.addEventListener('click', () => {
+                        userManuallyEditedSku = false;
+                        syncPartAutoCode(true);
+                    });
+                }
+                syncPartAutoCode(false);
             }
 
             form.addEventListener('submit', (e) => {
@@ -4026,7 +4063,11 @@
                 const colourVal = (document.getElementById('invFormColour')?.value || '').trim().toUpperCase() || '-';
                 const sizeVal = (document.getElementById('invFormSize')?.value || '').trim().toUpperCase() || '-';
                 const lenVal = (document.getElementById('invFormLengthMm')?.value || '').trim().replace(/mm$/i, '') || '-';
-                const partNoVal = parseInt(document.getElementById('invFormPartNo')?.value, 10) || (prevItem ? Number(prevItem.item_no) || 1 : 1);
+                const noInputEl = document.getElementById('invFormPartNo') || document.getElementById('invFormNo');
+                const parsedItemNo = noInputEl ? parseInt(noInputEl.value, 10) : NaN;
+                const resolvedItemNo = (!isNaN(parsedItemNo) && parsedItemNo > 0)
+                    ? parsedItemNo
+                    : (prevItem && Number(prevItem.item_no) && Number(prevItem.item_no) < 9999 ? Number(prevItem.item_no) : 1);
                 const partSubtypeVal = (document.getElementById('invFormPartSubtype')?.value || 'PART').trim().toUpperCase();
                 const madeInVal = (document.getElementById('invFormMadeIn')?.value || '').trim().toUpperCase();
                 const mfgVal = (document.getElementById('invFormManufacture')?.value || '').trim().toUpperCase();
@@ -4046,7 +4087,7 @@
                         : (document.getElementById('invFormLocation')?.value.trim() || 'Unassigned'));
 
                 let finalSku = document.getElementById('invFormSku').value.trim().toUpperCase();
-                if (modalType === 'PART' && window.GSWORLD_PART_CODE_UTILS && sizeVal !== '-' && colourVal !== '-') {
+                if (!editId && modalType === 'PART' && window.GSWORLD_PART_CODE_UTILS && sizeVal !== '-' && colourVal !== '-') {
                     const expectedSuffix = `-${window.GSWORLD_PART_CODE_UTILS.extractPartSizeCode2(sizeVal)}${window.GSWORLD_PART_CODE_UTILS.extractPartColourCode2(colourVal)}`;
                     if (expectedSuffix.length > 1 && !finalSku.endsWith(expectedSuffix)) {
                         finalSku = window.GSWORLD_PART_CODE_UTILS.applySizeColourSuffixToPartCode(finalSku, sizeVal, colourVal);
@@ -4055,7 +4096,7 @@
 
                 const payload = {
                     sku: finalSku,
-                    item_no: modalType === 'PART' ? partNoVal : (prevItem ? prevItem.item_no : undefined),
+                    item_no: resolvedItemNo,
                     item_type: modalType,
                     part_type: modalType === 'PART' ? partSubtypeVal : 'PROFILE',
                     db_source: modalType === 'PART' ? 'part_catalog' : 'profile_catalog',
@@ -4065,8 +4106,8 @@
                         : 'Extrusions / Aluminium Profiles',
                     name: document.getElementById('invFormName').value.trim(),
                     oztech_name: modalType === 'PART' ? ozNameVal : (prevItem ? (prevItem.oztech_name || '') : ''),
-                    made_in: modalType === 'PART' ? madeInVal : (prevItem ? (prevItem.made_in || '') : ''),
-                    manufacture: modalType === 'PART' ? mfgVal : (prevItem ? (prevItem.manufacture || '') : ''),
+                    made_in: madeInVal,
+                    manufacture: mfgVal,
                     active: modalType === 'PART' ? activeVal : (prevItem ? (prevItem.active || 'YES') : 'YES'),
                     colour: colourVal,
                     size: modalType === 'PART' ? sizeVal : '',

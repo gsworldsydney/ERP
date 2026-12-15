@@ -118,7 +118,10 @@ function hydrateCalcSpecStateFromOrderItem(item, parentOrder = null) {
     calcSpecState.qty = Math.max(1, parseInt(spec.qty ?? ord.qty ?? 1, 10) || 1);
 
     if (calcSpecState.category === 'OZTECH') {
-        if (calcSpecState.widthMm > 9000) calcSpecState.oztechModule = 'triple';
+        const savedOzMod = String(spec.oztech_module ?? ord.oztech_module ?? '').toLowerCase();
+        if (savedOzMod === 'single' || savedOzMod === 'double' || savedOzMod === 'triple') {
+            calcSpecState.oztechModule = savedOzMod;
+        } else if (calcSpecState.widthMm > 9000) calcSpecState.oztechModule = 'triple';
         else if (calcSpecState.widthMm > 5000) calcSpecState.oztechModule = 'double';
         else calcSpecState.oztechModule = 'single';
     }
@@ -128,8 +131,10 @@ function hydrateCalcSpecStateFromOrderItem(item, parentOrder = null) {
     calcSpecState.oztechHeightMm = spec.height_mm ? String(spec.height_mm) : '';
     calcSpecState.louvreHeightMm = spec.height_mm ? String(spec.height_mm) : '';
     const savedExclPostQty = Math.max(0, parseInt(spec.excluded_post_qty ?? ord.excluded_post_qty ?? 0, 10) || 0);
-    calcSpecState.louvreNoPosts = savedExclPostQty > 0;
-    calcSpecState.louvreNoPostQty = savedExclPostQty;
+    calcSpecState.louvreNoPosts = calcSpecState.category === 'LOUVRE' && savedExclPostQty > 0;
+    calcSpecState.louvreNoPostQty = calcSpecState.category === 'LOUVRE' ? savedExclPostQty : 0;
+    calcSpecState.oztechNoPosts = calcSpecState.category === 'OZTECH' && savedExclPostQty > 0;
+    calcSpecState.oztechNoPostQty = calcSpecState.category === 'OZTECH' ? savedExclPostQty : 0;
     const editOhL = Number(spec.overhang_left_mm) || 0;
     const editOhR = Number(spec.overhang_right_mm) || 0;
     calcSpecState.oztechOverhang = Boolean(editOhL > 0 || editOhR > 0 || spec.overhang_summary);
@@ -4847,9 +4852,12 @@ function recalculateNewOrderForm(triggerSource = '') {
         back_height_mm: backHeightMm,
         height_mm: singleHeightMm,
         height_summary: heightSummary,
+        oztech_module: calcSpecState.category === 'OZTECH' ? (calcSpecState.oztechModule || '') : '',
         excluded_post_qty: (calcSpecState.category === 'LOUVRE' && calcSpecState.louvreNoPosts)
             ? Math.max(0, parseInt(calcSpecState.louvreNoPostQty, 10) || 0)
-            : 0,
+            : ((calcSpecState.category === 'OZTECH' && calcSpecState.oztechNoPosts)
+                ? Math.max(0, parseInt(calcSpecState.oztechNoPostQty, 10) || 0)
+                : 0),
         overhang_left_mm: overhangLeftMm,
         overhang_right_mm: overhangRightMm,
         overhang_summary: overhangSummary,
@@ -5767,8 +5775,10 @@ function generateJobSheetForOrder(orderId, openModalImmediately = true, itemInde
             : 'Minsoo Kim';
         const nowStr = new Date().toLocaleString('en-AU');
 
-        const due = new Date();
-        due.setDate(due.getDate() + (PRODUCT_CATALOG[specSource.product_code]?.leadTimeDays || 7));
+        const rawIssueDt = order.order_date ? new Date(String(order.order_date).slice(0, 10) + 'T00:00:00') : new Date();
+        const due = isNaN(rawIssueDt.getTime()) ? new Date() : rawIssueDt;
+        due.setDate(due.getDate() + 21); // Default Due Date: Issue Date + 3 Weeks
+        const dueYmdStr = `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, '0')}-${String(due.getDate()).padStart(2, '0')}`;
 
         existingJob = {
             id: 'job-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5),
@@ -5789,6 +5799,7 @@ function generateJobSheetForOrder(orderId, openModalImmediately = true, itemInde
             back_height_mm: specSource.back_height_mm ?? null,
             height_mm: specSource.height_mm ?? null,
             height_summary: specSource.height_summary || '',
+            oztech_module: specSource.oztech_module || order.oztech_module || '',
             excluded_post_qty: Number(specSource.excluded_post_qty ?? order.excluded_post_qty ?? 0) || 0,
             overhang_left_mm: specSource.overhang_left_mm ?? 0,
             overhang_right_mm: specSource.overhang_right_mm ?? 0,
@@ -5818,7 +5829,7 @@ function generateJobSheetForOrder(orderId, openModalImmediately = true, itemInde
             has_issue: false,
             issue_description: '',
             bom_deducted: false,
-            due_date: due.toISOString().slice(0, 10),
+            due_date: dueYmdStr,
             created_at: new Date().toISOString(),
             stage_history: [
                 {

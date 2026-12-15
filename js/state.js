@@ -2498,6 +2498,7 @@
                     if (exclPostsChanged) {
                         delete job.wd_overrides.lfPostQtyReduce;
                         delete job.wd_overrides.glPostQtyReduce;
+                        delete job.wd_overrides.otPostQtyReduce;
                     }
                     if (notesChanged) delete job.wd_overrides.remarks;
                 }
@@ -2513,6 +2514,7 @@
                 job.back_height_mm = spec.back_height_mm ?? updatedOrd.back_height_mm ?? null;
                 job.height_mm = spec.height_mm ?? updatedOrd.height_mm ?? null;
                 job.height_summary = spec.height_summary || updatedOrd.height_summary || '';
+                job.oztech_module = spec.oztech_module || updatedOrd.oztech_module || '';
                 job.excluded_post_qty = Number(spec.excluded_post_qty ?? updatedOrd.excluded_post_qty ?? 0) || 0;
                 job.overhang_left_mm = spec.overhang_left_mm ?? updatedOrd.overhang_left_mm ?? 0;
                 job.overhang_right_mm = spec.overhang_right_mm ?? updatedOrd.overhang_right_mm ?? 0;
@@ -2857,6 +2859,7 @@
                 back_height_mm: specSource.back_height_mm ?? ord.back_height_mm ?? null,
                 height_mm: specSource.height_mm ?? ord.height_mm ?? null,
                 height_summary: specSource.height_summary || ord.height_summary || '',
+                oztech_module: specSource.oztech_module || ord.oztech_module || '',
                 excluded_post_qty: Number(specSource.excluded_post_qty ?? ord.excluded_post_qty ?? 0) || 0,
                 overhang_left_mm: specSource.overhang_left_mm ?? ord.overhang_left_mm ?? 0,
                 overhang_right_mm: specSource.overhang_right_mm ?? ord.overhang_right_mm ?? 0,
@@ -3059,16 +3062,17 @@
                 });
             } else {
                 const newItem = this._computeInventoryStatus({
-                    id: 'inv-' + Date.now(),
+                    ...itemData,
+                    id: itemData.id || ('inv-' + Date.now()),
                     sku: itemData.sku || ('SKU-' + Math.floor(1000 + Math.random() * 9000)),
                     name: itemData.name || 'New Factory Part',
                     category: itemData.category || 'Hardware & Brackets',
-                    unit: itemData.unit || 'ea',
+                    unit: itemData.unit || 'EA',
                     stock_qty: Number(itemData.stock_qty) || 0,
-                    min_qty: Number(itemData.min_qty) || 10,
+                    min_qty: Number(itemData.min_qty) || 0,
                     unit_cost: Number(itemData.unit_cost) || 0,
-                    supplier_card_id: itemData.supplier_card_id || 'SP2000101',
-                    location: itemData.location || 'Rack A-01'
+                    supplier_card_id: itemData.supplier_card_id || '',
+                    location: itemData.location || 'Parts Shelf'
                 });
                 this.inventory.unshift(newItem);
             }

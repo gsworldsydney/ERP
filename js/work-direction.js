@@ -56,6 +56,23 @@
         return `<svg viewBox="0 0 ${totalWidth} ${height}" style="width:100%; max-width:250px; height:${height}px; display:block;" aria-label="${esc(encoded)}">${rects.join('')}</svg>`;
     }
 
+    function parseFlexibleDate(rawDate) {
+        if (!rawDate) return new Date();
+        const s = String(rawDate).trim();
+        const dmy = s.match(/^(\d{2})[\/\-](\d{2})[\/\-](\d{4})$/);
+        if (dmy) return new Date(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1]));
+        const ymd = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+        if (ymd) return new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]));
+        const parsed = new Date(s);
+        return isNaN(parsed.getTime()) ? new Date() : parsed;
+    }
+
+    function addDaysDdMmYyyy(rawDate, days = 21) {
+        const dt = parseFlexibleDate(rawDate);
+        dt.setDate(dt.getDate() + (Number(days) || 0));
+        return `${String(dt.getDate()).padStart(2, '0')}-${String(dt.getMonth() + 1).padStart(2, '0')}-${dt.getFullYear()}`;
+    }
+
     function formatDdMmYyyy(rawDate) {
         if (!rawDate) {
             const d = new Date();
@@ -1530,6 +1547,1361 @@
         };
     }
 
+    // =========================================================================
+    // OZTECH TERA / ARISTO (SINGLE / DOUBLE / TRIPLE MODULE) — EXACT ENGINEERING ENGINE
+    // Derived from OZTECH TERA & ARISTO Production Sheet (1/2/3 Module + Hidden Tables)
+    // =========================================================================
+    const OZTECH_TERA_ANGLE_TABLE = {
+        20: { 20: 2.7,  25: 3.5, 30: 4.5, 35: 5.0, 40: 5.7, 45: 6.0, 50: 7.0 },
+        30: { 20: 2.7,  25: 3.5, 30: 4.5, 35: 5.0, 40: 5.7, 45: 6.0, 50: 7.0 },
+        40: { 20: 2.7,  25: 3.5, 30: 4.5, 35: 5.0, 40: 5.7, 45: 6.0, 50: 7.0 },
+        50: { 20: 3.43, 25: 4.5, 30: 5.5, 35: 6.0, 40: 6.0, 45: 6.5, 50: 7.5 },
+        60: { 20: 3.43, 25: 4.5, 30: 5.5, 35: 6.0, 40: 6.0, 45: 7.5, 50: 8.5 },
+        70: { 20: 3.43, 25: 4.5, 30: 5.5, 35: 6.0, 40: 7.0, 45: 7.5, 50: 8.5 },
+        80: { 20: 4.5,  25: 5.5, 30: 6.5, 35: 7.0, 40: 7.0, 45: 9.0, 50: 10.0 },
+        90: { 20: 4.5,  25: 5.5, 30: 6.5, 35: 7.0, 40: 8.0, 45: 9.0, 50: 10.0 },
+        100:{ 20: 4.5,  25: 5.5, 30: 6.5, 35: 7.0, 40: 8.0, 45: 9.0, 50: 10.0 }
+    };
+
+    const OZTECH_TERA_MAXI_END_COVER_TABLE = {
+        '1.0': { endCoverMm: 200, deductTotalMm: 400 },
+        '1.5': { endCoverMm: 200, deductTotalMm: 400 },
+        '2.0': { endCoverMm: 250, deductTotalMm: 500 },
+        '2.5': { endCoverMm: 250, deductTotalMm: 500 },
+        '3.0': { endCoverMm: 300, deductTotalMm: 600 },
+        '3.5': { endCoverMm: 300, deductTotalMm: 600 },
+        '4.0': { endCoverMm: 400, deductTotalMm: 800 },
+        '4.5': { endCoverMm: 450, deductTotalMm: 900 },
+        '5.0': { endCoverMm: 500, deductTotalMm: 1000 },
+        '5.5': { endCoverMm: 350, deductTotalMm: 1400 },
+        '6.0': { endCoverMm: 350, deductTotalMm: 1400 },
+        '6.5': { endCoverMm: 450, deductTotalMm: 1800 },
+        '7.0': { endCoverMm: 450, deductTotalMm: 1800 },
+        '7.5': { endCoverMm: 450, deductTotalMm: 1800 },
+        '8.0': { endCoverMm: 500, deductTotalMm: 2000 },
+        '8.5': { endCoverMm: 550, deductTotalMm: 2200 },
+        '9.0': { endCoverMm: 600, deductTotalMm: 2400 },
+        '9.5': { endCoverMm: 500, deductTotalMm: 3000 },
+        '10.0':{ endCoverMm: 550, deductTotalMm: 3300 },
+        '10.5':{ endCoverMm: 600, deductTotalMm: 3600 },
+        '11.0':{ endCoverMm: 700, deductTotalMm: 4200 },
+        '11.5':{ endCoverMm: 750, deductTotalMm: 4500 },
+        '12.0':{ endCoverMm: 800, deductTotalMm: 4800 },
+        '12.5':{ endCoverMm: 850, deductTotalMm: 5100 },
+        '13.0':{ endCoverMm: 900, deductTotalMm: 5400 }
+    };
+
+    function lookupOztechHarbourMotorSize(widthMm, projMm) {
+        const wKey = Math.min(1500, Math.max(100, Math.ceil((Number(widthMm) || 1000) / 1000) * 100));
+        const pKey = Math.min(1000, Math.max(100, Math.ceil((Number(projMm) || 1000) / 1000) * 100));
+        if (wKey <= 400) {
+            if (pKey <= 550) return '80';
+            if (pKey <= 850) return '120';
+            return '80X2';
+        }
+        if (wKey <= 900) {
+            return pKey <= 850 ? '120' : '80X2';
+        }
+        if (pKey <= 450) return '120';
+        if (pKey <= 650) return '80X2';
+        return '120X2';
+    }
+
+    const OZTECH_HARBOUR_MAXI_TABLE = [
+        { maxBars: 3,  lines: 1, pos: '2' },
+        { maxBars: 5,  lines: 2, pos: '2, 4' },
+        { maxBars: 7,  lines: 3, pos: '1, 4, 7' },
+        { maxBars: 9,  lines: 3, pos: '2, 5, 8' },
+        { maxBars: 11, lines: 5, pos: '1, 4, 6, 8, 11' },
+        { maxBars: 13, lines: 5, pos: '1, 4, 7, 10, 13' },
+        { maxBars: 15, lines: 6, pos: '1, 4, 7, 9, 12, 15' },
+        { maxBars: 17, lines: 6, pos: '2, 5, 8, 10, 13, 16' },
+        { maxBars: 19, lines: 7, pos: '1, 4, 7, 10, 13, 16, 19' },
+        { maxBars: 21, lines: 8, pos: '1, 4, 7, 10, 12, 15, 18, 21' },
+        { maxBars: 99, lines: 8, pos: '2, 5, 8, 11, 13, 16, 19, 22' }
+    ];
+
+    function lookupOztechHarbourMaxiLines(midBarCount) {
+        const n = Math.max(1, Math.round(Number(midBarCount) || 3));
+        const row = OZTECH_HARBOUR_MAXI_TABLE.find(r => n <= r.maxBars) || OZTECH_HARBOUR_MAXI_TABLE[OZTECH_HARBOUR_MAXI_TABLE.length - 1];
+        return { lines: row.lines, posText: row.pos };
+    }
+
+    function lookupOztechTeraMotorSize(widthMm, projMm) {
+        const wKey = Math.min(1500, Math.max(100, Math.ceil((Number(widthMm) || 1000) / 1000) * 100));
+        const pKey = Math.min(1000, Math.max(100, Math.ceil((Number(projMm) || 1000) / 1000) * 100));
+        if (wKey <= 400) {
+            if (pKey <= 500) return '60';
+            if (pKey <= 900) return '80';
+            return '120';
+        }
+        if (wKey <= 900) {
+            return pKey <= 600 ? '80' : '120';
+        }
+        if (pKey <= 600) return '80';
+        if (pKey <= 850) return '120';
+        return '120X2';
+    }
+
+    function lookupOztechTeraRecAngle(projMm, bayWidthMm, addMiddleBar) {
+        const projRow = Math.min(100, Math.max(20, Math.ceil((Number(projMm) || 2000) / 1000) * 10));
+        const widthCol = Math.min(50, Math.max(20, Math.ceil(((Number(bayWidthMm) || 2000) / 100) / 5) * 5));
+        const rowMap = OZTECH_TERA_ANGLE_TABLE[projRow] || OZTECH_TERA_ANGLE_TABLE[50];
+        const baseAngle = rowMap[widthCol] ?? 6.0;
+        return Number((baseAngle * (String(addMiddleBar || 'NO').toUpperCase() === 'YES' ? 0.9 : 1)).toFixed(2));
+    }
+
+    function lookupOztechTeraMaxiEndCover(widthMm) {
+        const halfM = Math.min(13.0, Math.max(1.0, Math.ceil(((Number(widthMm) || 1000) / 1000) * 2) / 2));
+        const key = halfM.toFixed(1);
+        const rec = OZTECH_TERA_MAXI_END_COVER_TABLE[key] || { endCoverMm: 900, deductTotalMm: 5400 };
+        return { widthCeilHalfM: halfM, endCoverMm: rec.endCoverMm, deductTotalMm: rec.deductTotalMm };
+    }
+
+    function lookupOztechTeraMaxiDriver(watt) {
+        const w = Number(watt) || 0;
+        if (w <= 0) return '';
+        if (w < 40) return '40W - 24V';
+        if (w < 90) return '90W - 24V';
+        if (w < 150) return '150W - 24V';
+        if (w < 240) return '240W - 24V';
+        if (w < 320) return '320W - 24V';
+        if (w < 480) return '480W - 24V';
+        if (w < 600) return '600W - 24V';
+        return 'X (Split Driver)';
+    }
+
+    function lookupOztechTeraUniDriver(moduleCount, ledLines, uniMode) {
+        const lines = Math.max(1, Math.min(15, Math.round(Number(ledLines) || 1)));
+        const isExtra = String(uniMode || 'Normal').toUpperCase() === 'EXTRA';
+        if (moduleCount === 1) {
+            if (!isExtra) {
+                if (lines <= 4) return 'NPF-16D-24';
+                if (lines <= 6) return 'NPF-25D-24';
+                return 'NPF-60D-24';
+            }
+            if (lines <= 2) return 'NPF-16D-24';
+            if (lines <= 4) return 'NPF-25D-24';
+            if (lines <= 10) return 'NPF-60D-24';
+            return 'ELG-150-24B';
+        }
+        if (moduleCount === 2) {
+            if (!isExtra) {
+                if (lines <= 2) return 'NPF-16D-24';
+                if (lines <= 3) return 'NPF-25D-24';
+                if (lines <= 7) return 'NPF-60D-24';
+                return 'ELG-150-24B';
+            }
+            if (lines <= 1) return 'NPF-16D-24';
+            if (lines <= 2) return 'NPF-25D-24';
+            if (lines <= 5) return 'NPF-60D-24';
+            if (lines <= 11) return 'ELG-150-24B';
+            return 'ELG-240-24B';
+        }
+        // Triple Module
+        if (!isExtra) {
+            if (lines <= 1) return 'NPF-16D-24';
+            if (lines <= 4) return 'NPF-60D-24';
+            if (lines <= 11) return 'ELG-150-24B';
+            return 'ELG-240-24B';
+        }
+        if (lines <= 1) return 'NPF-16D-24';
+        if (lines <= 3) return 'NPF-60D-24';
+        if (lines <= 9) return 'ELG-150-24B';
+        return 'ELG-240-24B';
+    }
+
+    function getOztechPullerStockHint(lenMm) {
+        const v = Number(lenMm) || 0;
+        if (v <= 0) return '';
+        if (v > 6000) return 'Cannot Make (>6M)';
+        if (v <= 2330) return '7M (3 cuts) or 3.75M';
+        if (v <= 3490) return '7M (2 cuts) or 3.75M';
+        if (v <= 3750) return '3.75M';
+        if (v <= 4250) return '4.25M';
+        if (v <= 4850) return '4.85M';
+        return '7M (Single/O.H)';
+    }
+
+    function computeOztechTeraSpec(params = {}) {
+        const ov = params.ov || {};
+        const parseOvNum = (v) => (v !== undefined && v !== null && String(v).trim() !== '') ? Number(String(v).replace(/,/g, '').trim()) : NaN;
+        const ovW = parseOvNum(ov.otWidth);
+        const ovP = parseOvNum(ov.otProj);
+        const widthMm = Math.max(1000, Math.round((!isNaN(ovW) && ovW > 0) ? ovW : (Number(params.widthMm) || 4800)));
+        const projMm = Math.max(1000, Math.round((!isNaN(ovP) && ovP > 0) ? ovP : (Number(params.projMm) || 3500)));
+        const rawModel = String(params.rawModel || 'OZTECH TERA');
+        const rawOrderModule = String(params.orderModule || '').toUpperCase();
+
+        // Module Count: SINGLE (1), DOUBLE (2), TRIPLE (3)
+        let defaultMod = widthMm <= 5000 ? 'SINGLE' : (widthMm <= 9000 ? 'DOUBLE' : 'TRIPLE');
+        if (/TRIPLE|3/.test(rawOrderModule) || /\bTRIPLE\b/i.test(rawModel)) defaultMod = 'TRIPLE';
+        else if (/DOUBLE|2/.test(rawOrderModule) || /\bDOUBLE\b/i.test(rawModel)) defaultMod = 'DOUBLE';
+        else if (/SINGLE|1/.test(rawOrderModule) || /\bSINGLE\b/i.test(rawModel)) defaultMod = 'SINGLE';
+
+        const modRaw = String(ov.otModule ?? defaultMod).trim().toUpperCase();
+        const moduleLabel = modRaw.includes('TRIPLE') ? 'TRIPLE' : (modRaw.includes('DOUBLE') ? 'DOUBLE' : 'SINGLE');
+        const moduleCount = moduleLabel === 'TRIPLE' ? 3 : (moduleLabel === 'DOUBLE' ? 2 : 1);
+
+        // System Family & Structure Type: OZTECH HALO / HALO+ / HARBOUR / HARBOUR+ / MUSE / iZi (WALL BRACKET / GENERAL) / TERA & ARISTO (STANDARD / FREESTANDING / CANTILEVER)
+        const isHalo = Boolean(params.isHalo) || (/halo/i.test(rawModel) && !/(cantilever|free[\s-]*stand|plaza)/i.test(rawModel));
+        const isHaloPlus = isHalo && (projMm > 7000 || /halo\s*\+|halo[\s_-]*plus/i.test(rawModel));
+        const haloRafterType = isHalo ? (projMm > 7000 ? 'ARISTO' : 'TERA') : '';
+        const isHarbour = !isHalo && (Boolean(params.isHarbour) || /harbour/i.test(rawModel));
+        const isHarbourPlus = isHarbour && (projMm > 7000 || /harbour\s*\+|harbour[\s_-]*plus/i.test(rawModel));
+        const harbourRafterType = isHarbour ? (projMm > 7000 ? 'ARISTO' : 'TERA') : '';
+        const isMuse = !isHalo && !isHarbour && (Boolean(params.isMuse) || /\bmuse\b|oztech_muse/i.test(rawModel));
+        const isIzi = !isHalo && !isHarbour && !isMuse && (Boolean(params.isIzi) || (/izi/i.test(rawModel) && !/slope/i.test(rawModel)));
+        const defaultIziProjType = /general/i.test(rawModel) ? 'GENERAL' : 'WALL BRACKET';
+        const iziProjectionType = String(ov.otIziProjType ?? defaultIziProjType).trim().toUpperCase().includes('GENERAL') ? 'GENERAL' : 'WALL BRACKET';
+        const iziProjDeduct = isIzi ? (iziProjectionType === 'WALL BRACKET' ? -47 : 0) : 0;
+        const hangKitQty = isIzi ? Math.max(0, parseInt(ov.otHangKitQty ?? 0, 10) || 0) : 0;
+
+        const defaultIsCantilever = !isHalo && !isHarbour && !isMuse && !isIzi && /cantilever/i.test(rawModel);
+        const defaultIsFreestanding = !isHalo && !isHarbour && !isMuse && !isIzi && !defaultIsCantilever && /free[\s-]*stand/i.test(rawModel);
+        const defaultStructType = isHalo
+            ? (isHaloPlus ? 'HALO PLUS' : 'HALO')
+            : (isHarbour
+                ? (isHarbourPlus ? 'HARBOUR PLUS' : 'HARBOUR')
+                : (isMuse ? 'MUSE' : (isIzi ? iziProjectionType : (defaultIsCantilever ? 'CANTILEVER' : (defaultIsFreestanding ? 'FREESTANDING' : 'STANDARD')))));
+        const structRaw = String(ov.otStructureType ?? defaultStructType).trim().toUpperCase();
+        const isCantilever = !isHalo && !isHarbour && !isMuse && !isIzi && structRaw.includes('CANTILEVER');
+        const isFreestanding = !isHalo && !isHarbour && !isMuse && !isIzi && !isCantilever && structRaw.includes('FREE');
+        const structureType = isHalo
+            ? (isHaloPlus ? 'HALO PLUS' : 'HALO')
+            : (isHarbour
+                ? (isHarbourPlus ? 'HARBOUR PLUS' : 'HARBOUR')
+                : (isMuse ? 'MUSE' : (isIzi ? iziProjectionType : (isCantilever ? 'CANTILEVER' : (isFreestanding ? 'FREESTANDING' : 'STANDARD')))));
+        const isNoFrontFrame = isCantilever || isIzi;
+        const projOffsetFs = isFreestanding ? 100 : 0;
+        const effProjMm = isIzi ? Math.max(500, projMm + iziProjDeduct) : Math.max(500, projMm - projOffsetFs);
+
+        const radiusMm = isHalo
+            ? Math.max(5000, Math.round(Number(ov.otRadius ?? 15634) || 15634))
+            : (isHarbour ? Math.max(5000, Math.round(Number(ov.otRadius ?? 10058) || 10058)) : 0);
+        const haloProfileWarn = isHalo && radiusMm > 15634;
+        const harbourSideRafterBase = (isHarbour || isHalo)
+            ? (String(ov.otSideRafterBase ?? 'SIDE RAFTER BRACKET').trim() || 'SIDE RAFTER BRACKET')
+            : '';
+
+        const defaultFrontH = Math.round(Number(params.frontHeightMm) || (
+            isHalo
+                ? (moduleCount === 1 ? 2000 : (moduleCount === 2 ? 2400 : 2500))
+                : (isHarbour
+                    ? (moduleCount === 3 ? 2500 : 2000)
+                    : (isMuse
+                        ? (moduleCount === 3 ? 1665 : 300)
+                        : (isIzi
+                            ? (moduleCount === 1 ? 2955 : 3075)
+                            : (isCantilever && moduleCount === 1 ? 2100 : 2000))))
+        ));
+        const ovFH = parseOvNum(ov.otFrontHeight);
+        const frontHeightMm = !isNaN(ovFH)
+            ? Math.max(isHarbour ? 0 : (isMuse ? 150 : 500), Math.round(ovFH))
+            : defaultFrontH;
+
+        const recommendedBackHeight = isHalo
+            ? Math.round(
+                frontHeightMm + 290
+                + (0.035 * (projMm - 97))
+                + ((2 * radiusMm - Math.sqrt(Math.max(0, 4 * radiusMm * radiusMm - 4 * projMm * projMm))) / 2)
+            )
+            : 0;
+
+        const defaultBackH = Math.round(Number(params.backHeightMm) || (
+            isHalo
+                ? recommendedBackHeight
+                : (isHarbour
+                    ? 2292
+                    : (isMuse
+                        ? 2400
+                        : (isIzi
+                            ? (moduleCount === 1 ? 3080 : 3200)
+                            : (isCantilever
+                                ? (moduleCount === 2 ? 2400 : 3500)
+                                : (isFreestanding
+                                    ? (moduleCount === 1 ? 3250 : (moduleCount === 2 ? 3200 : 3600))
+                                    : (moduleCount === 1 ? 2950 : 3500))))))
+        ));
+        const ovBH = parseOvNum(ov.otBackHeight);
+        const backHeightMm = Math.max(500, Math.round((!isNaN(ovBH) && ovBH > 0) ? ovBH : defaultBackH));
+
+        const cantileverRodSize = Math.max(500, parseInt(ov.otCantileverRodSize ?? 2000, 10) || 2000);
+        const defaultSideRafterQty = (isFreestanding || isHarbour) ? 2 : 0;
+        const sideRafterQty = isNoFrontFrame ? 0 : Math.max(0, parseInt(ov.otSideRafterQty ?? defaultSideRafterQty, 10) || 0);
+        const sideRafterSupportQty = isNoFrontFrame ? 0 : Math.max(0, parseInt(ov.otSideRafterSupportQty ?? 0, 10) || 0);
+
+        // LED selection mapping from order summary
+        const rawLed = String(params.ledRaw || '').toUpperCase();
+        const hasValidLed = Boolean(rawLed && !/\(N\/A/i.test(rawLed));
+        const ordUni = hasValidLed && rawLed.includes('UNI');
+        const ordMaxi = hasValidLed && rawLed.includes('MAXI');
+        const ordGutter = !isNoFrontFrame && hasValidLed && rawLed.includes('GUTTER');
+        let defaultLedType = 'None';
+        if (ordMaxi && ordGutter) defaultLedType = 'Maxi + Gutter';
+        else if (ordUni && ordGutter) defaultLedType = 'Uni + Gutter';
+        else if (ordMaxi) defaultLedType = 'Maxi LED';
+        else if (ordUni) defaultLedType = 'Uni LED';
+        else if (ordGutter) defaultLedType = 'Gutter LED Only';
+        const ledTypeRaw = String(ov.otLedType ?? defaultLedType).trim() || 'None';
+        const ledTypeUpRaw = ledTypeRaw.toUpperCase();
+        const isMaxiMid = ledTypeUpRaw.startsWith('MAXI');
+        const isUniMid = ledTypeUpRaw.startsWith('UNI');
+        const hasMidLed = isMaxiMid || isUniMid;
+        const hasGutterLed = !isNoFrontFrame && ledTypeUpRaw.includes('GUTTER');
+        const ledType = isNoFrontFrame ? (isMaxiMid ? 'Maxi LED' : (isUniMid ? 'Uni LED' : 'None')) : ledTypeRaw;
+        const hasAnyLed = hasMidLed || hasGutterLed;
+
+        const defaultDimmer = (hasValidLed && rawLed.includes('DIMMER')) || /dimmer/i.test(String(params.sensorsRaw || '')) ? 'DIMMER' : 'ON-OFF';
+        const dimmerMode = String(ov.otDimmerMode ?? defaultDimmer).toUpperCase() === 'DIMMER' ? 'DIMMER' : 'ON-OFF';
+        const uniLedMode = String(ov.otUniLedMode ?? 'Normal').toUpperCase() === 'EXTRA' ? 'Extra' : 'Normal';
+
+        const gutterType = String(ov.otGutterType ?? 'LED GUTTER').toUpperCase().startsWith('K') ? 'K Type' : 'LED GUTTER';
+        const bracketType = String(ov.otBracketType ?? 'U Bracket').trim() || 'U Bracket';
+        const isSpecialBracket = !isNoFrontFrame && !isMuse && !isHarbour && !isHalo && /^spe/i.test(bracketType);
+        const isLBracket = !isNoFrontFrame && !isMuse && /^l\s*bracket/i.test(bracketType);
+
+        const addMiddleBar = String(ov.otAddMiddleBar ?? 'NO').toUpperCase() === 'YES' ? 'YES' : 'NO';
+        const defaultExtraTopSup = isHarbour
+            ? (projMm < 5000 ? 0 : 1)
+            : (isMuse ? (projMm >= 3500 ? 1 : 0) : (isCantilever ? 1 : 0));
+        const extraTopSupportLines = isIzi ? 0 : Math.max(0, Math.min(2, parseInt(ov.otExtraTopSup ?? defaultExtraTopSup, 10) || 0));
+        const backFlapRemove = String(ov.otBackFlapRemove ?? 'NO').toUpperCase() === 'YES' ? 'YES' : 'NO';
+
+        const defaultOhL = Math.max(0, Math.round(Number(params.overhangLeftMm) || 0));
+        const defaultOhR = Math.max(0, Math.round(Number(params.overhangRightMm) || 0));
+        const defaultOhYes = (defaultOhL > 0 || defaultOhR > 0) ? 'YES' : 'NO';
+        const overhangYesNo = String(ov.otOverhang ?? defaultOhYes).toUpperCase() === 'YES' ? 'YES' : 'NO';
+        const overhangLeftMm = overhangYesNo === 'YES' ? Math.max(0, Math.round(Number(ov.otOverhangLeft ?? defaultOhL) || 0)) : 0;
+        const overhangRightMm = overhangYesNo === 'YES' ? Math.max(0, Math.round(Number(ov.otOverhangRight ?? defaultOhR) || 0)) : 0;
+
+        const postSizeReduce = Math.max(0, Math.round(Number(ov.otPostSizeReduce ?? 0) || 0));
+        const defaultPostQtyReduce = Math.max(0, parseInt(params.excludedPostQty ?? 0, 10) || 0);
+        const postQtyReduce = Math.max(0, parseInt(ov.otPostQtyReduce ?? defaultPostQtyReduce, 10) || 0);
+        const doubleHangBracketQty = Math.max(0, parseInt(ov.otDoubleHangQty ?? 0, 10) || 0);
+        const couplingProfile = String(ov.otCouplingProfile ?? 'NO').toUpperCase() === 'YES' ? 'YES' : 'NO';
+        const postBaseRaw = String(ov.otPostBaseType ?? 'CASTING').trim().toUpperCase();
+        const postBaseType = (postBaseRaw === 'FLAT' || postBaseRaw === 'OLD') ? 'FLAT' : 'CASTING';
+
+        const defaultPcScope = String(params.rawFrameColor || '').toUpperCase().includes('FRAME ONLY') ? 'FRAME' : 'FULL';
+        const pcScopeRaw = String(ov.otPcScope ?? defaultPcScope).toUpperCase();
+        const pcScope = pcScopeRaw === 'FRAME' ? 'FRAME' : (pcScopeRaw === 'FABRIC SUPPORT' ? 'FABRIC SUPPORT' : 'FULL');
+        const pcYes = String(params.pcApplied || 'YES').toUpperCase() === 'YES';
+
+        const coatFrame = (qtyVal = 1) => (!pcYes || Number(qtyVal) <= 0 || pcScope === 'FABRIC SUPPORT') ? '' : 'YES';
+        const coatFabricSup = (qtyVal = 1) => (!pcYes || Number(qtyVal) <= 0 || pcScope === 'FRAME') ? '' : 'YES';
+
+        const opSide = String(ov.otOpSide ?? params.opSide ?? 'LEFT').toUpperCase() === 'RIGHT' ? 'RIGHT' : 'LEFT';
+        const motorBrand = String(ov.otMotorBrand ?? params.motorBrand ?? 'SOMFY').toUpperCase();
+
+        // System Name & Motor Size
+        const isAristoModel = !isIzi && !isMuse && !isHarbour && !isHalo && /\baristo\b/i.test(rawModel);
+        const isAristoRafter = isHalo
+            ? (haloRafterType === 'ARISTO')
+            : (isHarbour ? (harbourRafterType === 'ARISTO') : (!isIzi && !isMuse && (isAristoModel || projMm >= 7000)));
+        const isAristoSystem = !isIzi && !isMuse && !isHarbour && !isHalo && (isAristoModel || (!isCantilever && projMm > 7000));
+        const cantileverReinfWarn = isCantilever && projMm >= 7500;
+        const aristoMustWarn = !isNoFrontFrame && !isMuse && !isHarbour && !isHalo && effProjMm >= 7500;
+        const harbourAristoWarn = isHarbour && projMm >= 7500;
+        const museProjWarn = isMuse && projMm > 5000;
+        const autoMotorSize = (isHarbour || isHalo)
+            ? lookupOztechHarbourMotorSize(widthMm, projMm)
+            : lookupOztechTeraMotorSize(widthMm, isIzi ? projMm : effProjMm);
+        const motorSize = String(ov.motorSize ?? autoMotorSize).trim().toUpperCase() || autoMotorSize;
+        const isDualMotor = /x\s*2/i.test(motorSize) || (Number(motorSize) > 120);
+
+        // Slope Geometry (TERA/ARISTO/MUSE/iZi), Curved Slope Geometry (HALO) vs Arched Dome Geometry (HARBOUR)
+        const degToRad = (deg) => (deg * Math.PI) / 180;
+        const radToDeg = (rad) => (rad * 180) / Math.PI;
+        const heightDeduct = (isNoFrontFrame || isMuse) ? 125 : 292;
+        const tanVal = isHarbour
+            ? 0
+            : (isHalo
+                ? ((backHeightMm - frontHeightMm - 292) / Math.max(1, projMm - 105))
+                : ((backHeightMm - frontHeightMm - heightDeduct) / Math.max(1, (isIzi ? projMm : effProjMm) - 103.5)));
+        const angleDegRaw = isHarbour ? 0 : (57.29 * Math.atan(tanVal));
+        const angleDeg = Number(angleDegRaw.toFixed(1));
+        const cosVal = isHarbour ? 1 : Math.cos(angleDegRaw / 57.29);
+        const inclPct = isHarbour ? 0 : Number((100 * Math.tan(angleDegRaw / 57.29)).toFixed(2));
+
+        const x41 = 150.93 - 97.43; // 53.5
+        const x42 = Math.tan(degToRad(angleDegRaw / 2)) * x41;
+        const w42 = Math.tan(degToRad(angleDegRaw)) * (78.5 + x42);
+
+        // Special Bracket Geometry (W61..W63)
+        const w61 = Math.max(0, radToDeg(Math.atan((backHeightMm - frontHeightMm - 300.5) / Math.max(1, effProjMm - 235.7))));
+        const w62 = Number(radToDeg(Math.atan(
+            (backHeightMm - frontHeightMm - (300.5 + 73.4 * Math.sin(degToRad(w61)) + 177.2 * (1 - Math.cos(degToRad(w61)))))
+            / Math.max(1, effProjMm - 235.7)
+        )).toFixed(1));
+        const w63 = Math.round((effProjMm - 235.7) / Math.cos(degToRad(w62))) - 1;
+
+        // Conveyor Rafter Length (P78)
+        const u78 = ((effProjMm - 150.93) / Math.max(0.01, cosVal)) + w42;
+        const u78Cantilever = u78 - 100;
+        const u78Izi = (effProjMm - 207) / Math.max(0.01, cosVal);
+        const v78 = isFreestanding
+            ? (((effProjMm + 20 - 150.93) / Math.max(0.01, cosVal)) + w42)
+            : (u78 + 20);
+        const haloProjEff = gutterType === 'K Type' ? projMm : (projMm + 20);
+        const haloRafterLen = isHalo
+            ? Math.ceil(Math.sqrt(Math.pow(haloProjEff - 158, 2) + Math.pow(backHeightMm - frontHeightMm - 290, 2)))
+            : 0;
+        const rafterLenRaw = isHalo
+            ? haloRafterLen
+            : (isHarbour
+                ? (gutterType === 'K Type' ? projMm : (projMm + 40))
+                : (isMuse
+                    ? u78
+                    : (isIzi
+                        ? (u78Izi + (backFlapRemove === 'YES' ? 90 : 0))
+                        : (isCantilever
+                            ? (u78Cantilever + (backFlapRemove === 'YES' ? 90 : 0))
+                            : (gutterType === 'K Type' ? u78 : (isSpecialBracket ? w63 : v78))))));
+        const rafterLen = isHalo ? haloRafterLen : Math.round(rafterLenRaw);
+        const rafterQty = moduleCount + 1;
+
+        // HARBOUR & HALO Curved Rafter Metrics (Height of Rafter, Rafter Drop, Top Height)
+        const rafterHeightMm = isHalo
+            ? Math.round(radiusMm - Math.round(Math.sqrt(Math.max(0, radiusMm * radiusMm - Math.pow(rafterLen / 2, 2)))) + (projMm > 7000 ? 155 : 125))
+            : (isHarbour
+                ? Math.round(radiusMm - Math.round(Math.sqrt(Math.max(0, radiusMm * radiusMm - Math.pow(rafterLenRaw / 2, 2)))) + (projMm >= 7000 ? 155 : 125))
+                : 0);
+        const rafterDropRaw = isHarbour
+            ? (125 + (2 * radiusMm - Math.sqrt(Math.max(0, 4 * radiusMm * radiusMm - projMm * projMm))) / 2)
+            : 0;
+        const rafterDropMm = isHalo ? Math.round(backHeightMm - frontHeightMm) : (isHarbour ? Math.round(rafterDropRaw) : 0);
+        const topHeightMm = isHarbour ? Math.round(rafterDropRaw + frontHeightMm + 160) : 0;
+
+        // Recommended Angle & Angle Check Warning (HALO checks Recommended Back Height AD30 > Back Height)
+        const bayAvgWidth = widthMm / moduleCount;
+        const recommendedAngle = (isIzi || isHarbour || isHalo) ? 0 : lookupOztechTeraRecAngle(projMm, bayAvgWidth, addMiddleBar);
+        const checkAngleWarn = isHalo
+            ? (recommendedBackHeight > backHeightMm)
+            : (!isIzi && !isHarbour && recommendedAngle > angleDegRaw);
+
+        // HALO Curved Arc Fabric Length (E59 = U59 + BackFlap 90)
+        const haloArcFab = isHalo
+            ? Math.round(((57.29 * Math.acos(Math.max(-1, Math.min(1, 1 - (rafterLen * rafterLen) / Math.max(1, 2 * radiusMm * radiusMm))))) / 360) * 2 * Math.PI * radiusMm + 10)
+            : 0;
+        const haloFabLen = isHalo ? (haloArcFab + (backFlapRemove === 'YES' ? 90 : 0)) : 0;
+
+        // Middle Support Bars (A12) & Gap (A14) — HARBOUR is ALWAYS ODD: ODD(P78 / 470); HALO uses haloFabLen / 500
+        const stepDiv = (isIzi || isHalo) ? 500 : (recommendedAngle >= 6 ? 500 : 520);
+        const effRafterForBars = isHalo ? haloFabLen : (isNoFrontFrame ? rafterLenRaw : (rafterLenRaw + (backFlapRemove === 'YES' ? 90 : 0)));
+        let midBarCount;
+        if (isHarbour) {
+            let oddCnt = Math.ceil(rafterLenRaw / 470);
+            if (oddCnt % 2 === 0) oddCnt += 1;
+            midBarCount = Math.max(3, oddCnt);
+        } else {
+            midBarCount = Math.max(1, Math.floor(effRafterForBars / stepDiv) - 1 + (addMiddleBar === 'YES' ? 1 : 0));
+        }
+
+        // HARBOUR Arched Fabric Length (E59) & Gap (E63/A14)
+        const harbourArcLen = isHarbour
+            ? ((2 * 57.29 * Math.asin(Math.min(1, projMm / Math.max(1, 2 * radiusMm)))) * 2 * Math.PI * radiusMm) / 360
+            : 0;
+        const harbourFabLen = isHarbour
+            ? Math.round(harbourArcLen - 120 + 70 + 25 + 20 + (gutterType === 'K Type' ? 0 : 40))
+            : 0;
+        const midBarGap = isHarbour
+            ? (radiusMm >= 15634
+                ? Math.round((harbourFabLen - 2000) / Math.max(1, midBarCount - 5))
+                : Math.round((harbourFabLen - 1300) / Math.max(1, midBarCount - 3)))
+            : Math.round((effRafterForBars - (isNoFrontFrame ? 20 : 60) - 220) / (midBarCount + 1));
+        const harbourSideGapsCount = isHarbour ? Math.max(0, (midBarCount - (radiusMm > 11730 ? 7 : 5)) / 2) : 0;
+        const harbourCenterPattern = isHarbour
+            ? (radiusMm > 11730 ? '350MM · 300MM · 200MM · 200MM · 300MM · 350MM' : '300MM · 200MM · 200MM · 300MM')
+            : '';
+
+        // LED Lines & Positions (HARBOUR uses odd-bar Maxi table; other OZTECH series use AF11:AG24 / AL11:AN25)
+        const harbourMaxiInfo = isHarbour ? lookupOztechHarbourMaxiLines(midBarCount) : null;
+        const maxiLines = isHarbour
+            ? harbourMaxiInfo.lines
+            : (midBarCount >= 23
+                ? 8
+                : (midBarCount >= 19 ? 7 : Math.max(1, Math.ceil(midBarCount / 3))));
+        const maxiPosArr = [];
+        if (!isHarbour) {
+            for (let k = 0; k < maxiLines; k++) maxiPosArr.push(1 + k * 3);
+        }
+        const uniLines = Math.max(1, Math.trunc((midBarCount + 1.1) / 2));
+        const uniPosArr = [];
+        for (let k = 0; k < uniLines; k++) uniPosArr.push(1 + k * 2);
+
+        const ledLines = isMaxiMid ? maxiLines : (isUniMid ? uniLines : 0);
+        const ledPosText = isMaxiMid
+            ? (isHarbour ? harbourMaxiInfo.posText : maxiPosArr.join(', '))
+            : (isUniMid ? uniPosArr.join(', ') : (hasGutterLed ? 'Gutter Only' : '-'));
+        const ledDistanceWarn = hasMidLed && (overhangYesNo === 'YES' || widthMm <= 2000);
+
+        // Module Clear Widths (V30, X30, Z30) & Puller/Middle Bar Lengths (P92, P93, P94)
+        const sysWidth = overhangYesNo === 'YES' ? Math.max(600, widthMm - overhangLeftMm - overhangRightMm) : widthMm;
+        const moduleEven = moduleCount === 1 ? 'YES' : (String(ov.otModuleEven ?? 'YES').toUpperCase() === 'NO' ? 'NO' : 'YES');
+        const harbourRafterW = (isHarbour && harbourRafterType === 'ARISTO') ? 100 : 80;
+        const totalRafterDeduct = (moduleCount + 1) * harbourRafterW;
+
+        let mod1Clear = 0, mod2Clear = 0, mod3Clear = 0;
+        let barLeft = 0, barMid = 0, barRight = 0;
+        let w1Disp = widthMm, w2Disp = 0, w3Disp = 0;
+        let moduleSumMismatch = false;
+
+        if (moduleCount === 1) {
+            mod1Clear = sysWidth - totalRafterDeduct;
+            barLeft = mod1Clear + 30 + overhangLeftMm + overhangRightMm;
+            w1Disp = widthMm;
+        } else if (moduleCount === 2) {
+            const defHalf = Math.round(widthMm / 2);
+            const leftModIn = Math.max(600, Math.round(Number(ov.otLeftModuleMm ?? defHalf) || defHalf));
+            const rightModIn = Math.max(600, Math.round(Number(ov.otRightModuleMm ?? (widthMm - leftModIn)) || (widthMm - leftModIn)));
+            if (moduleEven === 'NO') {
+                mod1Clear = ((leftModIn - overhangLeftMm) * 2 - totalRafterDeduct) / 2;
+                mod2Clear = ((rightModIn - overhangRightMm) * 2 - totalRafterDeduct) / 2;
+                w1Disp = leftModIn;
+                w2Disp = rightModIn;
+                moduleSumMismatch = (leftModIn + rightModIn) !== widthMm;
+            } else {
+                mod1Clear = (sysWidth - totalRafterDeduct) / 2;
+                mod2Clear = (sysWidth - totalRafterDeduct) / 2;
+                w1Disp = Math.round(mod1Clear + (totalRafterDeduct / 2) + overhangLeftMm);
+                w2Disp = widthMm - w1Disp;
+            }
+            barLeft = mod1Clear + 30 + overhangLeftMm;
+            barRight = mod2Clear + 30 + overhangRightMm;
+        } else {
+            const defThird = Math.round(widthMm / 3);
+            const leftModIn = Math.max(600, Math.round(Number(ov.otLeftModuleMm ?? defThird) || defThird));
+            const midModIn = Math.max(600, Math.round(Number(ov.otMidModuleMm ?? defThird) || defThird));
+            const rightModIn = Math.max(600, Math.round(Number(ov.otRightModuleMm ?? (widthMm - leftModIn - midModIn)) || (widthMm - leftModIn - midModIn)));
+            if (moduleEven === 'NO') {
+                mod1Clear = leftModIn - (harbourRafterW * 1.5) - overhangLeftMm;
+                mod2Clear = midModIn - harbourRafterW;
+                mod3Clear = rightModIn - (harbourRafterW * 1.5) - overhangRightMm;
+                w1Disp = leftModIn;
+                w2Disp = midModIn;
+                w3Disp = rightModIn;
+                moduleSumMismatch = (leftModIn + midModIn + rightModIn) !== widthMm;
+            } else {
+                mod1Clear = (sysWidth - totalRafterDeduct) / 3;
+                mod2Clear = (sysWidth - totalRafterDeduct) / 3;
+                mod3Clear = (sysWidth - totalRafterDeduct) / 3;
+                w1Disp = Math.round(mod1Clear + (harbourRafterW * 1.5) + overhangLeftMm);
+                w3Disp = Math.round(mod3Clear + (harbourRafterW * 1.5) + overhangRightMm);
+                w2Disp = widthMm - w1Disp - w3Disp;
+            }
+            barLeft = mod1Clear + 30 + overhangLeftMm;
+            barMid = mod2Clear + 30;
+            barRight = mod3Clear + 30 + overhangRightMm;
+        }
+
+        const barLeftInt = Math.round(barLeft);
+        const barMidInt = Math.round(barMid);
+        const barRightInt = Math.round(barRight);
+
+        // Fabric Cut & Welding Dimensions (E55, E59, E63, E67, E71)
+        const weightBarBase = (barLeft + barMid + barRight) + 52 + 52 + (moduleCount - 1) * 50;
+        const fabricWidthRaw = (weightBarBase * 0.9989) - 1;
+        const fabricWidth = Math.round(fabricWidthRaw);
+        const weightBarLen = isHarbour ? Math.round(weightBarBase) : Math.round(fabricWidthRaw - 6);
+
+        let fabGapMid = midBarGap;
+        let fabGapTop = isHarbour ? (midBarGap + 110) : (midBarGap + 150);
+        let fabGapBottom = isHarbour ? (midBarGap + 110) : (midBarGap + 70);
+        let fabricLength = isHalo
+            ? haloFabLen
+            : (isHarbour
+                ? harbourFabLen
+                : (midBarGap * (midBarCount - 1) + (midBarGap * 2 + 220) + 60 + 10));
+        if (isSpecialBracket) {
+            const w68 = w63 + 81;
+            const w70 = midBarCount + 1;
+            const w71 = (w68 - 190) / Math.max(1, w70);
+            fabGapBottom = Math.round(w71 * 1.1 + 50);
+            fabGapMid = Number(((w68 - (fabGapBottom + 50 + 90)) / Math.max(1, w70 - 1)).toFixed(1));
+            fabGapTop = Math.floor(fabGapMid + 70);
+            fabricLength = w68;
+        }
+
+        // Front Column Profile (K80/K81, P80/P81, Q80/Q81) — CASTING: -20mm, FLAT: -18mm; HARBOUR uses 2× posts; MUSE deducts extra 160mm
+        const postBaseDeduct = postBaseType === 'FLAT' ? 18 : 20;
+        const frontPostLenRaw = (isMuse
+            ? (frontHeightMm - postBaseDeduct - 160)
+            : (frontHeightMm - postBaseDeduct)) - postSizeReduce;
+        const frontPostLen = isNoFrontFrame ? 0 : Math.max(0, Math.round(frontPostLenRaw));
+        const frontPostQty = isNoFrontFrame
+            ? 0
+            : Math.max(0, (isHarbour ? ((moduleCount + 1) * 2) : (moduleCount + 1)) - postQtyReduce);
+
+        // Front Gutter (P79, P80) — HARBOUR uses 2 gutters (front + rear); MUSE uses 80mm cap per column
+        const rawGutter1 = (widthMm + 150 < 10000)
+            ? (widthMm + 150)
+            : (moduleCount === 2
+                ? (mod1Clear + 75 + 40 + 80 + overhangLeftMm)
+                : (mod1Clear + mod2Clear + 75 + 40 + 160 + overhangLeftMm));
+        let gutter1Raw = 0;
+        let gutter2Raw = 0;
+        if (!isNoFrontFrame && !isMuse) {
+            if (moduleCount === 3) {
+                gutter1Raw = isLBracket ? rawGutter1 : (rawGutter1 - 40);
+                const v80 = rawGutter1 <= widthMm ? ((widthMm + 150) - rawGutter1) : 0;
+                gutter2Raw = isLBracket ? v80 : (v80 > 0 ? (v80 - 40) : 0);
+            } else {
+                gutter1Raw = isLBracket ? rawGutter1 : (rawGutter1 - 80);
+                gutter2Raw = gutter1Raw <= widthMm ? ((widthMm + 150) - gutter1Raw) : 0;
+            }
+        }
+        const gutter1Len = isNoFrontFrame ? 0 : (isMuse ? 80 : Math.round(gutter1Raw));
+        const gutter1Qty = isNoFrontFrame ? 0 : (isMuse ? frontPostQty : (isHarbour ? 2 : 1));
+        const gutter2Len = (isNoFrontFrame || isMuse) ? 0 : Math.round(gutter2Raw);
+        const gutter2Qty = (!isNoFrontFrame && !isMuse && gutter1Raw <= widthMm && gutter2Len > 0) ? (isHarbour ? 2 : 1) : 0;
+
+        // Cantilever Rods & Brackets (Proj > 4500mm doubles rods & bottom brackets)
+        const cantileverBarQty = isCantilever ? (projMm > 4500 ? (rafterQty * 2) : rafterQty) : 0;
+        const cantileverTopBrkQty = isCantilever ? rafterQty : 0;
+        const cantileverBotBrkQty = isCantilever ? cantileverBarQty : 0;
+
+        // Motorbox & Top Cover Support Bars
+        const supLen1 = Math.round(mod1Clear - 15);
+        const supLen2 = moduleCount >= 2 ? Math.round(mod2Clear - 15) : 0;
+        const supLen3 = moduleCount === 3 ? Math.round(mod3Clear - 15) : 0;
+        const topSupBase = (isCantilever || isHarbour)
+            ? (projMm >= 8000 ? 2 : 1)
+            : (projMm >= 8000 ? 3 : (projMm >= 7500 ? 2 : 1));
+
+        const supportBars = [];
+        if (moduleCount === 1) {
+            supportBars.push({ name: 'MOTORBOX SUPPORT BAR', len: supLen1, qty: isDualMotor ? 2 : 1, coating: '' });
+            supportBars.push({ name: 'TOP COVER SUPPORT BAR', len: supLen1, qty: topSupBase, coating: coatFrame(topSupBase) });
+        } else if (moduleCount === 2) {
+            const leftIsMotor = opSide === 'LEFT' || isDualMotor;
+            const rightIsMotor = opSide === 'RIGHT' || isDualMotor;
+            supportBars.push({
+                name: leftIsMotor ? 'MOTORBOX + TOP COVER SUPPORT BAR (LEFT)' : 'TOP COVER SUPPORT BAR (LEFT)',
+                len: supLen1,
+                qty: leftIsMotor ? `${topSupBase}+1` : (topSupBase + 1),
+                numQty: topSupBase + 1,
+                coating: coatFrame(topSupBase + 1)
+            });
+            supportBars.push({
+                name: rightIsMotor ? 'MOTORBOX + TOP COVER SUPPORT BAR (RIGHT)' : 'TOP COVER SUPPORT BAR (RIGHT)',
+                len: supLen2,
+                qty: rightIsMotor ? `${topSupBase}+1` : (topSupBase + 1),
+                numQty: topSupBase + 1,
+                coating: coatFrame(topSupBase + 1)
+            });
+        } else {
+            // Triple: single motor in Middle; dual motor in Left & Right
+            supportBars.push({
+                name: isDualMotor ? 'MOTORBOX + TOP COVER SUPPORT BAR (LEFT)' : 'TOP COVER SUPPORT BAR (LEFT)',
+                len: supLen1,
+                qty: isDualMotor ? `${topSupBase}+1` : (topSupBase + 1),
+                numQty: topSupBase + 1,
+                coating: coatFrame(topSupBase + 1)
+            });
+            supportBars.push({
+                name: !isDualMotor ? 'MOTORBOX + TOP COVER SUPPORT BAR (MIDDLE)' : 'TOP COVER SUPPORT BAR (MIDDLE)',
+                len: supLen2,
+                qty: !isDualMotor ? `${topSupBase}+1` : (topSupBase + 1),
+                numQty: topSupBase + 1,
+                coating: coatFrame(topSupBase + 1)
+            });
+            supportBars.push({
+                name: isDualMotor ? 'MOTORBOX + TOP COVER SUPPORT BAR (RIGHT)' : 'TOP COVER SUPPORT BAR (RIGHT)',
+                len: supLen3,
+                qty: isDualMotor ? `${topSupBase}+1` : (topSupBase + 1),
+                numQty: topSupBase + 1,
+                coating: coatFrame(topSupBase + 1)
+            });
+        }
+
+        // Transmission Bars
+        const transmissionBars = [];
+        if (moduleCount === 1) {
+            if (isDualMotor) {
+                const trSide = Math.max(0, Math.round((mod1Clear - 1900 - 230) / 2));
+                transmissionBars.push({ name: 'TRANSMISSION BAR-1', len: trSide, qty: 1 });
+                transmissionBars.push({ name: 'TRANSMISSION BAR-2', len: 230, qty: 1 });
+                transmissionBars.push({ name: 'TRANSMISSION BAR-3', len: trSide, qty: 1 });
+            } else {
+                const trHalf = Math.max(0, Math.round((mod1Clear - 950) / 2));
+                transmissionBars.push({ name: 'TRANSMISSION BAR-1', len: trHalf, qty: 1 });
+                transmissionBars.push({ name: 'TRANSMISSION BAR-2', len: trHalf, qty: 1 });
+            }
+        } else if (moduleCount === 2) {
+            const tr1Len = isDualMotor
+                ? Math.round((mod1Clear - 950) / 2)
+                : (opSide === 'RIGHT' ? Math.round(mod1Clear - 50) : Math.round((mod1Clear - 950) / 2));
+            const tr1Qty = isDualMotor ? 2 : (opSide === 'RIGHT' ? 1 : 2);
+            const tr2Len = isDualMotor
+                ? Math.round((mod2Clear - 950) / 2)
+                : (opSide === 'RIGHT' ? Math.round((mod2Clear - 950) / 2) : Math.round(mod2Clear - 50));
+            const tr2Qty = isDualMotor ? 2 : (opSide === 'RIGHT' ? 2 : 1);
+            transmissionBars.push({ name: 'TRANSMISSION BAR-1 (LEFT)', len: Math.max(0, tr1Len), qty: tr1Qty });
+            transmissionBars.push({ name: 'TRANSMISSION BAR-2 (RIGHT)', len: Math.max(0, tr2Len), qty: tr2Qty });
+        } else {
+            const tr1Len = isDualMotor ? Math.round((mod1Clear - 950) / 2) : Math.round(mod1Clear - 50);
+            const tr2Len = !isDualMotor ? Math.round((mod2Clear - 950) / 2) : Math.round(mod2Clear - 50);
+            const tr3Len = isDualMotor ? Math.round((mod3Clear - 950) / 2) : Math.round(mod3Clear - 50);
+            transmissionBars.push({ name: 'TRANSMISSION BAR-1 (LEFT)', len: Math.max(0, tr1Len), qty: isDualMotor ? 2 : 1 });
+            transmissionBars.push({ name: 'TRANSMISSION BAR-2 (MID)', len: Math.max(0, tr2Len), qty: !isDualMotor ? 2 : 1 });
+            transmissionBars.push({ name: 'TRANSMISSION BAR-3 (RIGHT)', len: Math.max(0, tr3Len), qty: isDualMotor ? 2 : 1 });
+        }
+
+        // Belt, Top Cover, Side Rafters, Coupling & Freestanding Back Steel Structure
+        const beltName = isHalo
+            ? (projMm > 5000 ? 'HALO BELT E' : 'HALO BELT A')
+            : (isHarbour
+                ? (projMm > 5000 ? 'RADIAN BELT E' : 'RADIAN BELT A')
+                : ((isIzi || isMuse)
+                    ? (projMm > 7000 ? 'WIDE NOVO BELT' : 'NARROW NOVO BELT')
+                    : ((isAristoModel || effProjMm > 7000) ? 'WIDE TERA BELT' : 'NARROW TERA BELT')));
+        const beltSize = (isHarbour || isHalo)
+            ? Math.round(2 * (fabricLength + 60) + 500 + 10)
+            : Math.round(2 * rafterLenRaw + 360 + 10);
+        const topCoverSize = isHarbour
+            ? ((midBarCount * 50) + 320 + 50)
+            : ((midBarCount * 49) + 370 + 80 + (isFreestanding ? 100 : 0));
+        const topCoverQty = isHalo ? Math.ceil(widthMm / 700) : Math.ceil(widthMm / 800);
+        const topCoverScrewsQty = topCoverQty * 8;
+        const sideRafterLen = sideRafterQty > 0
+            ? Math.round(isHarbour ? (projMm - 17 - 240) : (effProjMm - 17 - 120))
+            : 0;
+        const sideRafterSupLen = sideRafterSupportQty > 0
+            ? Math.round(isHarbour ? (frontHeightMm - 142 - 18) : (frontHeightMm - 140 - 17 + 7.5))
+            : 0;
+        const sideRafterConnQty = isHalo ? (sideRafterQty * 2) : (sideRafterQty * 2 + sideRafterSupportQty * 2);
+        const couplingLen = couplingProfile === 'YES' ? Math.round(rafterLenRaw - topCoverSize + 50) : 0;
+        const couplingQty = couplingProfile === 'YES' ? 1 : 0;
+
+        // Freestanding Steel Back Posts & Back Beams (100x100 Steel Pipe)
+        const backPostLen = isFreestanding ? Math.max(0, Math.round(backHeightMm - 120)) : 0;
+        const backPostQty = isFreestanding ? (moduleCount + 1) : 0;
+        const backBeams = [];
+        if (isFreestanding) {
+            if (moduleCount === 1) {
+                backBeams.push({ name: 'BACK BEAM (Steel pipe 100X100)', len: Math.round(widthMm + 150), qty: 1, coating: coatFrame(1) });
+            } else if (moduleCount === 2) {
+                const totalSpan = widthMm + 150;
+                if (totalSpan > 8000) {
+                    const halfSpan = Math.round(totalSpan / 2);
+                    backBeams.push({ name: 'BACK BEAM (LEFT, Steel pipe 100X100)', len: halfSpan, qty: 1, coating: coatFrame(1) });
+                    backBeams.push({ name: 'BACK BEAM (RIGHT, Steel pipe 100X100)', len: halfSpan, qty: 1, coating: coatFrame(1) });
+                } else {
+                    backBeams.push({ name: 'BACK BEAM (LEFT, Steel pipe 100X100)', len: Math.round(totalSpan), qty: 1, coating: coatFrame(1) });
+                    backBeams.push({ name: 'BACK BEAM (RIGHT, Steel pipe 100X100)', len: 0, qty: 0, coating: '' });
+                }
+            } else {
+                const testLen = ((widthMm - 80) / 3) * 2 + 40 + 75;
+                if (testLen > 8000) {
+                    const sideBeam = Math.round((widthMm - 80) / 3 + 40);
+                    const midBeam = Math.round((widthMm - 80) / 3);
+                    backBeams.push({ name: 'BACK BEAM (LEFT, Steel pipe 100X100)', len: sideBeam, qty: 1, coating: coatFrame(1) });
+                    backBeams.push({ name: 'BACK BEAM (MIDDLE, Steel pipe 100X100)', len: midBeam, qty: 1, coating: coatFrame(1) });
+                    backBeams.push({ name: 'BACK BEAM (RIGHT, Steel pipe 100X100)', len: sideBeam, qty: 1, coating: coatFrame(1) });
+                } else {
+                    const leftBeam = Math.round(testLen);
+                    const rightBeam = Math.round((widthMm + 150) - testLen);
+                    backBeams.push({ name: 'BACK BEAM (LEFT, Steel pipe 100X100)', len: leftBeam, qty: 1, coating: coatFrame(1) });
+                    backBeams.push({ name: 'BACK BEAM (MIDDLE, Steel pipe 100X100)', len: 0, qty: 0, coating: '' });
+                    backBeams.push({ name: 'BACK BEAM (RIGHT, Steel pipe 100X100)', len: rightBeam, qty: 1, coating: coatFrame(1) });
+                }
+            }
+        }
+        const effectiveConnectorBracketLabel = isHalo
+            ? (projMm >= 7000 ? 'Reinforced L Bracket' : (isLBracket ? 'L Bracket' : 'U Bracket'))
+            : ((projMm >= 7500 && (isLBracket || /^u\s*bracket/i.test(bracketType)))
+                ? 'Reinforced U Bracket'
+                : bracketType);
+
+        // LED Covers, Wattage & Light Drivers
+        const maxiInfo = lookupOztechTeraMaxiEndCover(widthMm);
+        const maxiMidWatt = isMaxiMid ? Math.round(((maxiInfo.widthCeilHalfM * 1000 - maxiInfo.deductTotalMm) / 1000) * 9.6 * ledLines) : 0;
+        const gutterLedWatt = hasGutterLed ? Math.round(((maxiInfo.widthCeilHalfM * 1000 - maxiInfo.deductTotalMm) / 1000) * 9.6 * 1) : 0;
+        const midLedDriverSpec = isMaxiMid
+            ? lookupOztechTeraMaxiDriver(maxiMidWatt)
+            : (isUniMid ? lookupOztechTeraUniDriver(moduleCount, ledLines, uniLedMode) : '');
+        const gutterLedDriverSpec = hasGutterLed ? lookupOztechTeraMaxiDriver(gutterLedWatt) : '';
+        const midLedDriverWarn480 = isMaxiMid && maxiMidWatt >= 320;
+        const lightBoxQty = (hasMidLed ? 1 : 0) + (hasGutterLed ? 1 : 0);
+
+        const nonLedMidBarQty = hasMidLed ? Math.max(0, midBarCount - ledLines) : midBarCount;
+        const ledEndCoverLen = isMaxiMid
+            ? maxiInfo.endCoverMm
+            : (isUniMid ? ((widthMm / moduleCount) >= 4000 ? 1000 : 500) : 0);
+        const ledEndCoverQty = isMaxiMid
+            ? (2 * moduleCount * ledLines)
+            : (isUniMid ? (2 * ledLines) : 0);
+
+        // Uni LED middle distance covers & Maxi/Uni module covers
+        let uniMidCoverText = '';
+        let uniMidCoverQty = 0;
+        let uniMidJointText = '';
+        let uniMidJointQty = '';
+        if (isUniMid) {
+            if (moduleCount === 1) {
+                uniMidCoverText = String(Math.max(0, Math.round(barLeft - (ledEndCoverLen * 2 + 264 * 2))));
+                uniMidCoverQty = ledLines;
+            } else if (moduleCount === 2) {
+                const d1 = Math.max(0, Math.floor((((widthMm - 130) - (ledEndCoverLen * 2 + 264)) / 3) - 264));
+                const d2 = Math.max(0, Math.floor((d1 - 50) / 2));
+                uniMidCoverText = `${d1} / ${d2}`;
+                uniMidCoverQty = 2 * ledLines;
+            } else {
+                const dist = Math.max(0, Math.floor((((widthMm - 130) - (ledEndCoverLen * 2 + 264)) / 5) - 264));
+                const mA = Math.max(0, Math.floor(barRight - (ledEndCoverLen + dist + 264 * 2)));
+                const mB = Math.max(0, Math.floor((dist - Math.ceil(barRight - (ledEndCoverLen + dist + 264 * 2))) - 50));
+                uniMidCoverText = String(dist);
+                uniMidCoverQty = 3 * ledLines;
+                uniMidJointText = `${mA} / ${mB}`;
+                uniMidJointQty = `${ledLines * 2} SET`;
+            }
+        }
+
+        const ledModuleCoverLeft = isMaxiMid ? Math.max(0, Math.floor(barLeft - maxiInfo.endCoverMm * 2 + 30)) : (isUniMid ? 264 : 0);
+        const ledModuleCoverMid = moduleCount === 3 ? (isMaxiMid ? Math.max(0, Math.floor(barMid - maxiInfo.endCoverMm * 2 + 30)) : (isUniMid ? 264 : 0)) : 0;
+        const ledModuleCoverRight = moduleCount >= 2 ? (isMaxiMid ? Math.max(0, Math.floor(barRight - maxiInfo.endCoverMm * 2 + 30)) : (isUniMid ? 264 : 0)) : 0;
+        const ledModuleCoverBayQty = isMaxiMid ? ledLines : (isUniMid ? (2 * ledLines) : 0);
+        const uniReflectorQty = isUniMid ? (ledModuleCoverBayQty * moduleCount) : 0;
+
+        // =========================================================================
+        // BUILD STRUCTURED PROFILES LIST (Page 2 — Left & Right columns)
+        // =========================================================================
+        const profilesAll = [];
+        profilesAll.push({
+            name: isHalo
+                ? `CONVEYOR RAFTER BAR ${haloRafterType} (CURVED R=${radiusMm})`
+                : (isHarbour
+                    ? `CONVEYOR RAFTER BAR ${harbourRafterType} (ARCHED R=${radiusMm})`
+                    : (isMuse
+                        ? 'CONVEYOR RAFTER BAR MUSE 80 X 125'
+                        : (isIzi
+                            ? 'CONVEYOR RAFTER BAR iZi'
+                            : (isAristoRafter ? 'CONVEYOR RAFTER BAR ARISTO 80 X 155' : 'CONVEYOR RAFTER BAR TERA 80 X 125')))),
+            sub: isHalo
+                ? `Height ${rafterHeightMm}mm · Drop ${rafterDropMm}mm · Rec BH ${recommendedBackHeight}mm`
+                : (isHarbour ? `Height ${rafterHeightMm}mm · Drop ${rafterDropMm}mm` : (isIzi ? `${iziProjectionType}${iziProjDeduct ? ` (${iziProjDeduct}mm)` : ''}` : '')),
+            len: rafterLen,
+            qty: rafterQty,
+            coating: coatFrame(rafterQty)
+        });
+        if (!isNoFrontFrame) {
+            const haloGutterDim = moduleCount === 1 ? '160 X 145' : '160 X 160';
+            profilesAll.push({
+                name: isHalo
+                    ? `FRONT RAFTER BAR 1 (GUTTER) ${haloGutterDim}`
+                    : ((isMuse || isHarbour) ? 'FRONT RAFTER BAR 1 (GUTTER) 160 X 160' : 'FRONT RAFTER BAR 1 (GUTTER)'),
+                sub: isMuse ? 'MUSE Front Gutter Cap (80mm/Post)' : (isHarbour ? `Front + Rear Dual Gutter (${gutterType} · ${bracketType})` : `${gutterType} · ${effectiveConnectorBracketLabel}`),
+                len: gutter1Len,
+                qty: gutter1Qty,
+                coating: coatFrame(gutter1Qty)
+            });
+            if (gutter2Qty > 0) {
+                profilesAll.push({
+                    name: isHalo
+                        ? `FRONT RAFTER BAR 2 (GUTTER) ${haloGutterDim}`
+                        : (isHarbour ? 'FRONT RAFTER BAR 2 (GUTTER) 160 X 160' : 'FRONT RAFTER BAR 2 (GUTTER)'),
+                    sub: isHarbour ? 'Split Dual Gutter (>10m)' : 'Split Gutter (>10m)',
+                    len: gutter2Len,
+                    qty: gutter2Qty,
+                    coating: coatFrame(gutter2Qty)
+                });
+            }
+            profilesAll.push({
+                name: `${postBaseType} FRONT COLUMN PROFILE`,
+                sub: postSizeReduce > 0 || postQtyReduce > 0 ? `Len -${postSizeReduce}mm · Qty -${postQtyReduce}` : (isMuse ? 'MUSE Column (-160mm Cap)' : (isHarbour ? 'Front & Rear Columns (2× Rafters)' : '')),
+                len: frontPostLen,
+                qty: frontPostQty,
+                coating: coatFrame(frontPostQty)
+            });
+        }
+        supportBars.forEach(sb => {
+            profilesAll.push({
+                name: sb.name,
+                len: sb.len,
+                qty: sb.qty,
+                numQty: sb.numQty ?? sb.qty,
+                coating: sb.coating
+            });
+        });
+        transmissionBars.forEach(tb => {
+            profilesAll.push({
+                name: tb.name,
+                len: tb.len,
+                qty: tb.qty,
+                coating: ''
+            });
+        });
+        profilesAll.push({
+            name: 'WEIGHT BAR',
+            len: weightBarLen,
+            qty: 1,
+            coating: coatFabricSup(1)
+        });
+        if (!isNoFrontFrame && (!isMuse || hasGutterLed)) {
+            profilesAll.push({
+                name: 'GUTTER LED COVER',
+                len: hasGutterLed ? (isMuse ? widthMm : gutter1Len) : 0,
+                qty: hasGutterLed ? 1 : 0,
+                coating: ''
+            });
+        }
+
+        // Middle Support Bars (Standard / Non-LED)
+        if (moduleCount === 1) {
+            profilesAll.push({ name: 'MIDDLE SUPPORT BAR', len: barLeftInt, qty: nonLedMidBarQty, coating: coatFabricSup(nonLedMidBarQty) });
+        } else if (moduleCount === 2) {
+            profilesAll.push({ name: 'MIDDLE SUPPORT BAR (LEFT)', len: barLeftInt, qty: nonLedMidBarQty, coating: coatFabricSup(nonLedMidBarQty) });
+            profilesAll.push({ name: 'MIDDLE SUPPORT BAR (RIGHT)', len: barRightInt, qty: nonLedMidBarQty, coating: coatFabricSup(nonLedMidBarQty) });
+        } else {
+            profilesAll.push({ name: 'MIDDLE SUPPORT BAR (LEFT)', len: barLeftInt, qty: nonLedMidBarQty, coating: coatFabricSup(nonLedMidBarQty) });
+            profilesAll.push({ name: 'MIDDLE SUPPORT BAR (MID)', len: barMidInt, qty: nonLedMidBarQty, coating: coatFabricSup(nonLedMidBarQty) });
+            profilesAll.push({ name: 'MIDDLE SUPPORT BAR (RIGHT)', len: barRightInt, qty: nonLedMidBarQty, coating: coatFabricSup(nonLedMidBarQty) });
+        }
+
+        // Puller Bars (with Stock Cutting Recommendation)
+        if (moduleCount === 1) {
+            profilesAll.push({ name: 'PULLER BAR', sub: `Cut Stock: ${getOztechPullerStockHint(barLeftInt)}`, len: barLeftInt, qty: 2, coating: coatFabricSup(2) });
+        } else if (moduleCount === 2) {
+            profilesAll.push({ name: 'PULLER BAR (LEFT)', sub: `Cut Stock: ${getOztechPullerStockHint(barLeftInt)}`, len: barLeftInt, qty: 2, coating: coatFabricSup(2) });
+            profilesAll.push({ name: 'PULLER BAR (RIGHT)', sub: `Cut Stock: ${getOztechPullerStockHint(barRightInt)}`, len: barRightInt, qty: 2, coating: coatFabricSup(2) });
+        } else {
+            profilesAll.push({ name: 'PULLER BAR (LEFT)', sub: `Cut Stock: ${getOztechPullerStockHint(barLeftInt)}`, len: barLeftInt, qty: 2, coating: coatFabricSup(2) });
+            profilesAll.push({ name: 'PULLER BAR (MID)', sub: `Cut Stock: ${getOztechPullerStockHint(barMidInt)}`, len: barMidInt, qty: 2, coating: coatFabricSup(2) });
+            profilesAll.push({ name: 'PULLER BAR (RIGHT)', sub: `Cut Stock: ${getOztechPullerStockHint(barRightInt)}`, len: barRightInt, qty: 2, coating: coatFabricSup(2) });
+        }
+
+        // LED Middle Support Bars & Covers
+        if (hasMidLed) {
+            if (moduleCount === 1) {
+                profilesAll.push({ name: 'MIDDLE SUPPORT BAR FOR NEW LED', len: barLeftInt, qty: ledLines, coating: coatFabricSup(ledLines) });
+            } else if (moduleCount === 2) {
+                profilesAll.push({ name: 'MIDDLE SUPPORT BAR FOR NEW LED (LEFT)', len: barLeftInt, qty: ledLines, coating: coatFabricSup(ledLines) });
+                profilesAll.push({ name: 'MIDDLE SUPPORT BAR FOR NEW LED (RIGHT)', len: barRightInt, qty: ledLines, coating: coatFabricSup(ledLines) });
+            } else {
+                profilesAll.push({ name: 'MIDDLE SUPPORT BAR FOR NEW LED (LEFT)', len: barLeftInt, qty: ledLines, coating: coatFabricSup(ledLines) });
+                profilesAll.push({ name: 'MIDDLE SUPPORT BAR FOR NEW LED (MID)', len: barMidInt, qty: ledLines, coating: coatFabricSup(ledLines) });
+                profilesAll.push({ name: 'MIDDLE SUPPORT BAR FOR NEW LED (RIGHT)', len: barRightInt, qty: ledLines, coating: coatFabricSup(ledLines) });
+            }
+            profilesAll.push({
+                name: 'MIDDLE SUPPORT BAR COVER FOR NEW LED (END)',
+                len: ledEndCoverLen,
+                qty: ledEndCoverQty,
+                coating: coatFabricSup(ledEndCoverQty)
+            });
+            if (isUniMid) {
+                profilesAll.push({
+                    name: moduleCount === 3 ? 'MIDDLE SUPPORT BAR COVER FOR NEW LED (DISTANCE)' : 'MIDDLE SUPPORT BAR COVER FOR NEW LED (MID)',
+                    len: uniMidCoverText,
+                    qty: uniMidCoverQty,
+                    coating: coatFabricSup(uniMidCoverQty)
+                });
+                if (moduleCount === 3) {
+                    profilesAll.push({
+                        name: 'MIDDLE SUPPORT BAR COVER FOR NEW LED (-MID JOINT)',
+                        len: uniMidJointText,
+                        qty: uniMidJointQty,
+                        coating: coatFabricSup(1)
+                    });
+                }
+            }
+        }
+
+        // Side Rafters, Cantilever Bars, Freestanding Back Posts & Back Beams, Harbour Back Cover, Coupling, Extra Top Support
+        if (isCantilever) {
+            profilesAll.push({
+                name: 'CANTILEVER BAR (CUSTOM ORDER)',
+                sub: projMm > 4500 ? 'Double Tension Rod (Proj > 4500mm)' : 'Tension Rod (Custom Order)',
+                len: cantileverRodSize,
+                qty: cantileverBarQty,
+                coating: coatFrame(cantileverBarQty)
+            });
+        } else if (!isIzi) {
+            profilesAll.push({
+                name: isHalo ? 'SIDE RAFTER BAR 100 X 100' : (isHarbour ? 'SIDE RAFTER BAR 80 X 100 (POST PROFILE)' : 'SIDE RAFTER BAR'),
+                len: sideRafterLen,
+                qty: sideRafterQty,
+                coating: coatFrame(sideRafterQty)
+            });
+            profilesAll.push({
+                name: isHalo ? 'SIDE RAFTER BAR 100 X 100 (SUPPORT)' : (isHarbour ? 'SIDE RAFTER SUPPORT BAR 80 X 100 (POST PROFILE)' : 'SIDE RAFTER BAR (SUPPORT)'),
+                len: sideRafterSupLen,
+                qty: sideRafterSupportQty,
+                coating: coatFrame(sideRafterSupportQty)
+            });
+        }
+        if (isHarbour) {
+            profilesAll.push({ name: `BACK COVER ${harbourRafterType}`, len: widthMm, qty: 1, coating: coatFrame(1) });
+        }
+        if (isFreestanding) {
+            profilesAll.push({
+                name: 'BACK POST (Steel pipe 100X100)',
+                sub: 'Freestanding Steel Column (BH - 120)',
+                len: backPostLen,
+                qty: backPostQty,
+                coating: coatFrame(backPostQty)
+            });
+            backBeams.forEach(bb => {
+                profilesAll.push({
+                    name: bb.name,
+                    sub: bb.qty > 0 ? 'Freestanding Steel Beam' : '',
+                    len: bb.len,
+                    qty: bb.qty,
+                    coating: bb.coating
+                });
+            });
+        }
+        if (couplingQty > 0) {
+            profilesAll.push({ name: 'COUPLING PROFILE', len: couplingLen, qty: couplingQty, coating: coatFrame(couplingQty) });
+        }
+        if (extraTopSupportLines > 0) {
+            const extraSupCoatSingle = isCantilever ? coatFabricSup(extraTopSupportLines) : coatFrame(extraTopSupportLines);
+            const extraSupCoatMulti = (isCantilever || isMuse) ? coatFabricSup(extraTopSupportLines) : coatFrame(extraTopSupportLines);
+            if (moduleCount === 1) {
+                profilesAll.push({ name: 'EXTRA TOP COVER SUPPORT BAR', len: (isHarbour || isHalo) ? supLen1 : (supLen1 + 8), qty: extraTopSupportLines, coating: extraSupCoatSingle });
+            } else if (moduleCount === 2) {
+                const doubleExtraAdd = isMuse ? 8 : 0;
+                profilesAll.push({ name: 'EXTRA TOP COVER SUPPORT BAR (LEFT)', len: supLen1 + doubleExtraAdd, qty: extraTopSupportLines, coating: extraSupCoatMulti });
+                profilesAll.push({ name: 'EXTRA TOP COVER SUPPORT BAR (RIGHT)', len: supLen2 + doubleExtraAdd, qty: extraTopSupportLines, coating: extraSupCoatMulti });
+            } else {
+                const tripleExtraAdd = isCantilever ? 8 : 0;
+                profilesAll.push({ name: 'EXTRA TOP COVER SUPPORT BAR (LEFT)', len: supLen1 + tripleExtraAdd, qty: extraTopSupportLines, coating: extraSupCoatMulti });
+                profilesAll.push({ name: 'EXTRA TOP COVER SUPPORT BAR (MID)', len: supLen2 + tripleExtraAdd, qty: extraTopSupportLines, coating: extraSupCoatMulti });
+                profilesAll.push({ name: 'EXTRA TOP COVER SUPPORT BAR (RIGHT)', len: supLen3 + tripleExtraAdd, qty: extraTopSupportLines, coating: extraSupCoatMulti });
+            }
+        }
+
+        const profHalf = Math.ceil(profilesAll.length / 2);
+        const profileLeft = profilesAll.slice(0, profHalf);
+        const profileRight = profilesAll.slice(profHalf);
+
+        // =========================================================================
+        // BUILD STRUCTURED ACCESSORIES / HARDWARE BOM (Page 3 — Exact Kit Numbers)
+        // =========================================================================
+        const hangBracketQty = Math.max(0, (moduleCount + 1) - doubleHangBracketQty);
+        const iziInstallBrkQty = isIzi ? (iziProjectionType === 'WALL BRACKET' ? (moduleCount + 1) : 0) : (moduleCount + 1);
+        const sliderSmallQty = (isIzi || backFlapRemove === 'NO')
+            ? ((moduleCount + 1) * (midBarCount + 2) - moduleCount - 1)
+            : ((moduleCount + 1) * (midBarCount + 2) - moduleCount - 1 - (moduleCount + 1));
+        const sliderBigQty = moduleCount + 1;
+        const sliderLockQty = (isIzi || backFlapRemove === 'NO') ? (moduleCount + 1) : 0;
+        const endCapMidLedQty = hasMidLed ? (ledLines * 2) : 0;
+        const endCapMidStdQty = hasMidLed ? (nonLedMidBarQty * 2) : (2 * midBarCount);
+        const frontRafterConnQty = isLBracket ? (2 * hangBracketQty) : (moduleCount + 1);
+        const jointMidLedQty = (moduleCount > 1 && hasMidLed) ? (ledLines * (moduleCount - 1)) : 0;
+        const jointMidStdQty = moduleCount > 1 ? Math.max(0, (midBarCount * (moduleCount - 1)) - jointMidLedQty) : 0;
+        const stopperQty = (!isIzi && backFlapRemove === 'YES') ? (moduleCount === 1 ? 2 : 3) : 0;
+        const louverBracketQty = (isMuse && moduleCount === 3 && extraTopSupportLines > 0) ? (extraTopSupportLines * 6) : 0;
+
+        const accessoriesAll = [
+            { kit: '1',    name: 'SLIDER SMALL', size: '', qty: sliderSmallQty, coating: '' },
+            { kit: '1',    name: 'SLIDER BIG', size: '', qty: sliderBigQty, coating: '' },
+            { kit: '2',    name: 'SLIDER LOCKING KIT', size: '', qty: sliderLockQty, coating: '' },
+            { kit: '3',    name: 'SLIDER FIXING PLATE', size: '', qty: moduleCount + 1, coating: '' },
+            { kit: '4-1',  name: 'END CAP KIT OF MIDDLE SUPPORT BAR (NEW LED)', size: '', qty: endCapMidLedQty, coating: '' },
+            { kit: '4',    name: 'END CAP KIT OF MIDDLE SUPPORT BAR WITH COVER', size: '', qty: endCapMidStdQty, coating: '' },
+            { kit: '5',    name: 'END CAP KIT OF PULLER BAR', size: '', qty: 4, coating: '' },
+            { kit: '6',    name: 'BELT FIXING KIT', size: '', qty: moduleCount + 1, coating: '' },
+            { kit: '7',    name: beltName, size: `${beltSize} MM`, qty: moduleCount + 1, coating: '' },
+            { kit: '12',   name: 'SQUARE PIN 165 mm', size: '165 MM', qty: 2, coating: '' },
+            { kit: '27',   name: 'SQUARE PIN 245 mm', size: '245 MM', qty: Math.max(0, moduleCount - 1), coating: '' },
+            ...(isHarbour ? [
+                { kit: '16',   name: `GUIDE FRONT CAP KIT ${harbourRafterType}`, size: '', qty: moduleCount + 1, coating: coatFrame(moduleCount + 1) },
+                { kit: '15',   name: 'GUIDE REAR CAP KIT TERA', size: '', qty: moduleCount + 1, coating: coatFrame(moduleCount + 1) },
+                { kit: '17',   name: 'FRONT RAFTER END CAP (L-R)', size: '', qty: '2 PAIRS', numQty: 2, coating: coatFrame(2) },
+                { kit: '18',   name: 'FRONT RAFTER CONNECTOR TERA', size: '', qty: moduleCount + 1, coating: coatFrame(moduleCount + 1) },
+                { kit: '18M',  name: 'FRONT RAFTER CONNECTOR FOR MOTOR TERA', size: '', qty: moduleCount + 1, coating: coatFrame(moduleCount + 1) },
+                { kit: '19',   name: 'POST - GUTTER BRACKET (DEPENDS ON GUTTER SHAPE)', size: '', qty: frontPostQty, coating: coatFrame(frontPostQty) },
+                { kit: '20B',  name: `${postBaseType} FLOOR INSTALLATION BASE`, size: '', qty: frontPostQty, coating: coatFrame(frontPostQty) },
+                { kit: '21',   name: 'TOP COV & MBOX SUPPORT CONNECTOR TERA', size: '', qty: 6 * moduleCount, coating: coatFrame(6 * moduleCount) }
+            ] : (isMuse ? [
+                { kit: '13',   name: 'INSTALLATION BRACKET MUSE 120X133.5', size: '', qty: moduleCount + 1, coating: coatFrame(moduleCount + 1) },
+                { kit: '14',   name: 'HANG BRACKET KIT MUSE', size: '', qty: hangBracketQty, coating: coatFrame(hangBracketQty) },
+                { kit: '14D',  name: 'DOUBLE HANG BRACKET KIT MUSE', size: '', qty: doubleHangBracketQty, coating: coatFrame(doubleHangBracketQty) },
+                { kit: '16',   name: 'GUIDE FRONT CAP KIT MUSE', size: '', qty: hangBracketQty, coating: coatFrame(hangBracketQty) },
+                { kit: '15',   name: 'GUIDE REAR CAP KIT MUSE', size: '', qty: hangBracketQty, coating: coatFrame(hangBracketQty) },
+                { kit: '19',   name: `${postBaseType} COLUMN CONNECTOR`, size: '', qty: frontPostQty, coating: coatFrame(frontPostQty) },
+                { kit: '20B',  name: `${postBaseType} FLOOR INSTALLATION BASE`, size: '', qty: frontPostQty, coating: coatFrame(frontPostQty) },
+                { kit: '21',   name: 'TOP COV & MBOX SUPPORT CONNECTOR MUSE', size: '', qty: 4 * moduleCount, coating: coatFrame(4 * moduleCount) }
+            ] : (isIzi ? [
+                { kit: '13',   name: 'INSTALLATION BRACKET iZi 120X133.5', size: iziProjectionType === 'WALL BRACKET' ? 'WALL BRK' : 'NOT USED', qty: iziInstallBrkQty, coating: coatFrame(iziInstallBrkQty) },
+                { kit: '14',   name: 'HANG BRACKET KIT iZi', size: iziProjectionType === 'WALL BRACKET' ? 'WALL BRK' : 'NOT USED', qty: iziInstallBrkQty, coating: coatFrame(iziInstallBrkQty) },
+                { kit: '16',   name: 'GUIDE FRONT CAP KIT iZi', size: '', qty: moduleCount + 1, coating: coatFrame(moduleCount + 1) },
+                { kit: '15',   name: 'GUIDE REAR CAP KIT iZi', size: '', qty: moduleCount + 1, coating: coatFrame(moduleCount + 1) },
+                { kit: '21',   name: 'TOP COV & MBOX SUPPORT CONNECTOR iZi', size: '', qty: 4 * moduleCount, coating: coatFrame(4 * moduleCount) },
+                { kit: '-',    name: 'HANG SUPPORT KIT', size: '', qty: hangKitQty, coating: coatFrame(hangKitQty) }
+            ] : [
+                { kit: '13',   name: isCantilever ? 'INSTALLATION BRACKET TERA 120X133.5' : 'INSTALLATION BRACKET TERA', size: '', qty: moduleCount + 1, coating: coatFrame(moduleCount + 1) },
+                { kit: '14',   name: 'HANG BRACKET KIT TERA (KEYWAY, BOLTS SET)', size: '', qty: hangBracketQty, coating: coatFrame(hangBracketQty) },
+                { kit: '14D',  name: 'DOUBLE HANG BRACKET KIT TERA', size: '', qty: doubleHangBracketQty, coating: coatFrame(doubleHangBracketQty) },
+                { kit: '16',   name: 'GUIDE FRONT CAP KIT TERA', size: '', qty: hangBracketQty, coating: coatFrame(hangBracketQty) },
+                { kit: '15',   name: 'GUIDE REAR CAP KIT TERA', size: '', qty: hangBracketQty, coating: coatFrame(hangBracketQty) },
+                ...(!isCantilever ? [
+                    { kit: '17',   name: 'FRONT RAFTER END CAP (L-R)', size: '', qty: 1, coating: coatFrame(1) },
+                    { kit: '18',   name: `FRONT RAFTER CONNECTOR TERA (${effectiveConnectorBracketLabel})`, size: '', qty: frontRafterConnQty, coating: coatFrame(frontRafterConnQty) },
+                    { kit: '19',   name: `${postBaseType} COLUMN CONNECTOR`, size: '', qty: frontPostQty, coating: coatFrame(frontPostQty) },
+                    { kit: '20B',  name: `${postBaseType} FLOOR INSTALLATION BASE`, size: '', qty: frontPostQty, coating: coatFrame(frontPostQty) }
+                ] : []),
+                { kit: '21',   name: 'TOP COV & MBOX SUPPORT CONNECTOR TERA', size: '', qty: (isFreestanding ? 6 : 4) * moduleCount, coating: coatFrame((isFreestanding ? 6 : 4) * moduleCount) }
+            ]))),
+            ...(!isNoFrontFrame && !isMuse ? [
+                { kit: '22',   name: 'GUTTER RING', size: '', qty: 2, coating: '' }
+            ] : []),
+            { kit: '23-1', name: 'JOINT KIT MIDDLE SUPPORT BAR (NEW LED)', size: '', qty: jointMidLedQty, coating: '' },
+            { kit: '23',   name: 'JOINT KIT MIDDLE SUPPORT BAR', size: '', qty: jointMidStdQty, coating: '' },
+            { kit: '24',   name: 'JOINT KIT PULLER BAR', size: '', qty: 2 * (moduleCount - 1), coating: '' },
+            ...(!isNoFrontFrame && !isMuse ? [
+                { kit: '26',   name: 'JOINT PLATE KIT OF FRONT RAFTER BAR', size: '', qty: gutter2Qty, coating: '' }
+            ] : []),
+            ...(isCantilever ? [
+                { kit: 'CT',   name: 'CANTILEVER BRACKET TOP (CUSTOM ORDER)', size: '', qty: cantileverTopBrkQty, coating: coatFrame(cantileverTopBrkQty) },
+                { kit: 'CB',   name: 'CANTILEVER BRACKET BOTTOM (CUSTOM ORDER)', size: '', qty: cantileverBotBrkQty, coating: coatFrame(cantileverBotBrkQty) }
+            ] : []),
+            ...(isFreestanding ? [{ kit: 'FS', name: 'BACK POST BASE AND BEAM BRACKET SET', size: '100×100 STEEL', qty: `${backPostQty} SET`, numQty: backPostQty, coating: coatFrame(backPostQty) }] : []),
+            { kit: '28',   name: 'MOTORBOX', size: `${motorBrand} ${motorSize}NM`, qty: isDualMotor ? 2 : 1, coating: '' },
+            { kit: '37',   name: 'TOP COVER', size: `${topCoverSize} MM`, qty: topCoverQty, coating: coatFrame(topCoverQty) },
+            { kit: '38',   name: 'SCREW WITH GASKET FOR TOP COVER', size: '', qty: topCoverScrewsQty, coating: '' },
+            ...(!isNoFrontFrame ? [
+                { kit: '44',   name: isHalo ? 'SIDE RAFTER CONNECTOR FOR COLUMN' : (isHarbour ? `SIDE RAFTER BRACKET / SUPPORT BRACKET (${harbourSideRafterBase})` : 'SIDE RAFTER CONNECTOR'), size: '', qty: sideRafterConnQty, coating: coatFrame(sideRafterConnQty) },
+                ...(isHalo && sideRafterQty > 0 ? [
+                    {
+                        kit: 'SB',
+                        name: harbourSideRafterBase === "'U' SIDE RAFTER BRACKET"
+                            ? "SIDE RAFTER SUPPORT BASE ('U' SIDE RAFTER BRACKET)"
+                            : 'SIDE RAFTER SUPPORT TOP BRACKET (SIDE RAFTER BRACKET)',
+                        size: '',
+                        qty: sideRafterQty * 2,
+                        coating: coatFrame(sideRafterQty * 2)
+                    }
+                ] : []),
+                ...(!isHarbour ? [{ kit: '-', name: 'STOPPER BRACKET', size: '', qty: stopperQty, coating: coatFrame(stopperQty) }] : [])
+            ] : (isCantilever ? [
+                { kit: '-',    name: 'STOPPER BRACKET', size: '', qty: stopperQty, coating: coatFrame(stopperQty) }
+            ] : [])),
+            ...(louverBracketQty > 0 ? [
+                { kit: '-',    name: 'LOUVER BRACKET', size: 'TRIPLE EXTRA SUP', qty: louverBracketQty, coating: coatFabricSup(louverBracketQty) }
+            ] : [])
+        ];
+
+        // LED Covers, Reflectors & Drivers in Page 3 Accessories
+        const ledCoverTypeLabel = isMaxiMid ? '(WHOLE STRIP TYPE)' : '(UNI LED TYPE)';
+        if (hasMidLed) {
+            if (moduleCount === 1) {
+                accessoriesAll.push({ kit: 'LED', name: `LED MODULE COVER ${ledCoverTypeLabel}`, size: `${ledModuleCoverLeft} MM`, qty: ledModuleCoverBayQty, coating: '' });
+            } else if (moduleCount === 2) {
+                accessoriesAll.push({ kit: 'LED', name: `LED MODULE COVER - LEFT ${ledCoverTypeLabel}`, size: `${ledModuleCoverLeft} MM`, qty: ledModuleCoverBayQty, coating: '' });
+                accessoriesAll.push({ kit: 'LED', name: `LED MODULE COVER - RIGHT ${ledCoverTypeLabel}`, size: `${ledModuleCoverRight} MM`, qty: ledModuleCoverBayQty, coating: '' });
+            } else {
+                accessoriesAll.push({ kit: 'LED', name: `LED MODULE COVER - LEFT ${ledCoverTypeLabel}`, size: `${ledModuleCoverLeft} MM`, qty: ledModuleCoverBayQty, coating: '' });
+                accessoriesAll.push({ kit: 'LED', name: `LED MODULE COVER - MID ${ledCoverTypeLabel}`, size: `${ledModuleCoverMid} MM`, qty: ledModuleCoverBayQty, coating: '' });
+                accessoriesAll.push({ kit: 'LED', name: `LED MODULE COVER - RIGHT ${ledCoverTypeLabel}`, size: `${ledModuleCoverRight} MM`, qty: ledModuleCoverBayQty, coating: '' });
+            }
+            if (isUniMid) {
+                accessoriesAll.push({ kit: 'LED', name: 'NEW LED REFLECTOR FOR UNI LED', size: '', qty: uniReflectorQty, coating: '' });
+            }
+        }
+        accessoriesAll.push({ kit: 'LED', name: 'LIGHT BOX', size: '', qty: lightBoxQty, coating: '' });
+        accessoriesAll.push({
+            kit: 'LED',
+            name: `${dimmerMode} LIGHT DRIVER FOR MIDDLE LED`,
+            size: hasMidLed ? `${midLedDriverSpec}${isMaxiMid ? ` (${maxiMidWatt}W)` : ` (${uniLedMode})`}` : '-',
+            qty: hasMidLed ? 1 : 0,
+            coating: ''
+        });
+        if (!isNoFrontFrame && (!isMuse || hasGutterLed)) {
+            accessoriesAll.push({
+                kit: 'LED',
+                name: `${dimmerMode} LIGHT DRIVER FOR GUTTER LED`,
+                size: hasGutterLed ? `${gutterLedDriverSpec} (${gutterLedWatt}W)` : '-',
+                qty: hasGutterLed ? 1 : 0,
+                coating: ''
+            });
+        }
+
+        const accHalf = Math.ceil(accessoriesAll.length / 2);
+        const partLeft = accessoriesAll.slice(0, accHalf);
+        const partRight = accessoriesAll.slice(accHalf);
+
+        // =========================================================================
+        // BUILD POWDER COATING ORDER LIST (Page 4)
+        // =========================================================================
+        const pcItems = [];
+        if (pcYes) {
+            profilesAll.forEach(p => {
+                if (p.coating === 'YES') {
+                    const qn = typeof p.numQty === 'number' ? p.numQty : (typeof p.qty === 'number' ? p.qty : parseInt(p.qty, 10) || 1);
+                    if (qn > 0) {
+                        pcItems.push({
+                            item: p.name,
+                            len: p.len ? (typeof p.len === 'number' ? `${p.len}MM` : String(p.len)) : '',
+                            qty: typeof p.qty === 'string' && p.qty.includes('+') ? p.qty : qn
+                        });
+                    }
+                }
+            });
+            accessoriesAll.forEach(a => {
+                const aNum = typeof a.numQty === 'number' ? a.numQty : Number(a.qty);
+                if (a.coating === 'YES' && aNum > 0) {
+                    pcItems.push({
+                        item: a.name,
+                        len: a.size || '',
+                        qty: typeof a.qty === 'string' && /SET/i.test(a.qty) ? a.qty : aNum
+                    });
+                }
+            });
+        }
+
+        const systemTitle = isHalo
+            ? `OZTECH HALO${isHaloPlus ? ' PLUS' : ''} ${moduleLabel} MODULE`
+            : (isHarbour
+                ? `OZTECH HARBOUR${isHarbourPlus ? ' PLUS' : ''} ${moduleLabel} MODULE`
+                : (isMuse
+                    ? `OZTECH MUSE ${moduleLabel} MODULE`
+                    : (isIzi
+                        ? `OZTECH iZi ${moduleLabel} MODULE`
+                        : (isCantilever
+                            ? `OZTECH ${isAristoModel ? 'ARISTO' : 'TERA'} ${moduleLabel} MODULE CANTILEVER`
+                            : (isFreestanding
+                                ? `OZTECH ${isAristoSystem ? 'ARISTO' : 'TERA'} FREESTANDING ${moduleLabel} MODULE`
+                                : `OZTECH ${isAristoSystem ? 'ARISTO' : 'TERA'} ${moduleLabel} MODULE`)))));
+
+        return {
+            moduleLabel,
+            moduleCount,
+            isHalo,
+            isHaloPlus,
+            haloRafterType,
+            haloProfileWarn,
+            recommendedBackHeight,
+            isHarbour,
+            isHarbourPlus,
+            harbourRafterType,
+            harbourAristoWarn,
+            radiusMm,
+            rafterHeightMm,
+            rafterDropMm,
+            topHeightMm,
+            harbourSideGapsCount,
+            harbourCenterPattern,
+            harbourSideRafterBase,
+            isMuse,
+            museProjWarn,
+            louverBracketQty,
+            isIzi,
+            iziProjectionType,
+            iziProjDeduct,
+            iziInstallBrkQty,
+            hangKitQty,
+            isFreestanding,
+            isCantilever,
+            structureType,
+            effProjMm,
+            systemTitle,
+            isAristoModel,
+            isAristoRafter,
+            isAristoSystem,
+            aristoMustWarn,
+            cantileverReinfWarn,
+            cantileverRodSize,
+            cantileverBarQty,
+            cantileverTopBrkQty,
+            cantileverBotBrkQty,
+            systemSeries: isHalo ? (isHaloPlus ? 'HALO+' : 'HALO') : (isHarbour ? (isHarbourPlus ? 'HARBOUR+' : 'HARBOUR') : (isMuse ? 'MUSE' : (isIzi ? 'iZi' : (isAristoSystem ? 'ARISTO' : 'TERA')))),
+            backPostLen,
+            backPostQty,
+            backBeams,
+            effectiveConnectorBracketLabel,
+            widthMm,
+            projMm,
+            backHeightMm,
+            frontHeightMm,
+            sideRafterQty,
+            sideRafterSupportQty,
+            ledType,
+            hasMidLed,
+            isMaxiMid,
+            isUniMid,
+            hasGutterLed,
+            hasAnyLed,
+            dimmerMode,
+            uniLedMode,
+            ledLines,
+            ledPosText,
+            ledDistanceWarn,
+            maxiMidWatt,
+            gutterLedWatt,
+            midLedDriverSpec,
+            gutterLedDriverSpec,
+            midLedDriverWarn480,
+            gutterType,
+            bracketType,
+            isSpecialBracket,
+            isLBracket,
+            addMiddleBar,
+            extraTopSupportLines,
+            backFlapRemove,
+            overhangYesNo,
+            overhangLeftMm,
+            overhangRightMm,
+            sysWidth,
+            moduleEven,
+            w1Disp,
+            w2Disp,
+            w3Disp,
+            moduleSumMismatch,
+            mod1Clear: Math.round(mod1Clear),
+            mod2Clear: Math.round(mod2Clear),
+            mod3Clear: Math.round(mod3Clear),
+            barLeft: barLeftInt,
+            barMid: barMidInt,
+            barRight: barRightInt,
+            postSizeReduce,
+            postQtyReduce,
+            doubleHangBracketQty,
+            couplingProfile,
+            postBaseType,
+            pcScope,
+            opSide,
+            motorBrand,
+            motorSize,
+            autoMotorSize,
+            isDualMotor,
+            angleDeg,
+            cosVal: Number(cosVal.toFixed(3)),
+            tanVal: Number(tanVal.toFixed(3)),
+            inclPct,
+            recommendedAngle,
+            checkAngleWarn,
+            rafterLen,
+            rafterQty,
+            midBarCount,
+            midBarGap,
+            fabricWidth,
+            fabricLength,
+            fabGapMid,
+            fabGapTop,
+            fabGapBottom,
+            weightBarLen,
+            gutter1Len,
+            gutter1Qty,
+            gutter2Len,
+            gutter2Qty,
+            frontPostLen,
+            frontPostQty,
+            beltName,
+            beltSize,
+            topCoverSize,
+            topCoverQty,
+            topCoverScrewsQty,
+            transmissionBars,
+            profileLeft,
+            profileRight,
+            partLeft,
+            partRight,
+            pcItems
+        };
+    }
+
     function deriveWorkDirectionData(job, order = null, itemObj = null) {
         const resolvedOrder = resolveLinkedOrder(job, order);
         const ord = resolvedOrder || order || job || {};
@@ -1544,6 +2916,11 @@
         const rawModel = String(spec.product_model || job?.product_model || ord.product_model || prodCode).trim();
         const isLouvreFlex = /louvre\s*flex/i.test(rawModel) || (prodCode.toLowerCase() === 'louvre' && /flex/i.test(rawModel));
         const isGrandLouvre = !isLouvreFlex && (/grand\s*louvre/i.test(rawModel) || (prodCode.toLowerCase() === 'louvre' && /grand/i.test(rawModel)));
+        const isOztechHalo = prodCode.toUpperCase() === 'OZTECH' && /halo/i.test(rawModel) && !/(cantilever|free[\s-]*stand|plaza)/i.test(rawModel);
+        const isOztechHarbour = !isOztechHalo && prodCode.toUpperCase() === 'OZTECH' && /harbour/i.test(rawModel);
+        const isOztechMuse = !isOztechHalo && !isOztechHarbour && prodCode.toUpperCase() === 'OZTECH' && /muse/i.test(rawModel);
+        const isOztechIzi = !isOztechHalo && !isOztechHarbour && !isOztechMuse && prodCode.toUpperCase() === 'OZTECH' && /izi/i.test(rawModel) && !/slope/i.test(rawModel);
+        const isOztechTera = prodCode.toUpperCase() === 'OZTECH' && (/(tera|aristo)/i.test(rawModel) || isOztechIzi || isOztechMuse || isOztechHarbour || isOztechHalo);
         const isKompakt = /kompakt/i.test(rawModel);
         const isMillennium = /millennium/i.test(rawModel);
         const isTitanOpen = /titan/i.test(rawModel) && /\bopen\b/i.test(rawModel);
@@ -2038,6 +3415,30 @@
         if (isGrandLouvre && grandLouvre) {
             titleBanner = `GRAND LOUVRE SINGLE MODULE`;
         }
+        // OZTECH TERA / ARISTO Full Engineering Calculation (Single / Double / Triple Module)
+        const oztechTera = isOztechTera
+            ? computeOztechTeraSpec({
+                widthMm,
+                projMm,
+                rawModel,
+                orderModule: spec.oztech_module || job?.oztech_module || ord.oztech_module || '',
+                backHeightMm: spec.back_height_mm || job?.back_height_mm || ord.back_height_mm || 0,
+                frontHeightMm: spec.front_height_mm || job?.front_height_mm || ord.front_height_mm || spec.height_mm || job?.height_mm || ord.height_mm || 0,
+                overhangLeftMm: spec.overhang_left_mm ?? job?.overhang_left_mm ?? ord.overhang_left_mm ?? 0,
+                overhangRightMm: spec.overhang_right_mm ?? job?.overhang_right_mm ?? ord.overhang_right_mm ?? 0,
+                excludedPostQty: spec.excluded_post_qty ?? job?.excluded_post_qty ?? ord.excluded_post_qty ?? 0,
+                ledRaw,
+                sensorsRaw: sensorsStr,
+                rawFrameColor,
+                pcApplied,
+                opSide,
+                motorBrand,
+                ov
+            })
+            : null;
+        if (isOztechTera && oztechTera) {
+            titleBanner = oztechTera.systemTitle;
+        }
         const extraSensorText = stripPriceInfo(
             ov.lfExtraSensor !== undefined
                 ? ov.lfExtraSensor
@@ -2049,24 +3450,36 @@
                 : (sensorsStr ? sensorsStr.split(',').filter(x => /remote/i.test(x)).join(', ') : '')
         );
 
+        const issueDateRaw = ord.order_date || job?.created_at;
+        const defaultDueDateStr = addDaysDdMmYyyy(issueDateRaw, 21);
+        const dueDateStr = (ov.dueDate !== undefined && String(ov.dueDate).trim() !== '')
+            ? String(ov.dueDate).trim()
+            : defaultDueDateStr;
+
         return {
             jobNo: job?.job_no || '26GSA0001',
             revisionCount,
             revisions: rawRevisions,
             customerName: job?.customer_name || ord.customer_name || '-',
             orderRef: customerPoRef || '-',
-            dateStr: formatDdMmYyyy(ord.order_date || job?.created_at),
-            dueDateStr: formatDdMmYyyy(job?.due_date),
+            dateStr: formatDdMmYyyy(issueDateRaw),
+            dueDateStr,
             titleBanner,
             pcOrderTitle: isLouvreFlex && louvreFlex
                 ? `LOUVRE FLEX ${louvreFlex.moduleName} MODULE`
-                : (isGrandLouvre && grandLouvre ? 'GRAND LOUVRE SINGLE MODULE' : pcOrderTitle),
+                : (isGrandLouvre && grandLouvre
+                    ? 'GRAND LOUVRE SINGLE MODULE'
+                    : (isOztechTera && oztechTera
+                        ? oztechTera.systemTitle
+                        : pcOrderTitle)),
             rawModel,
             prodCode,
             isLouvreFlex,
             louvreFlex,
             isGrandLouvre,
             grandLouvre,
+            isOztechTera,
+            oztechTera,
             lfExtraSensor: extraSensorText,
             lfRemoteController: remoteControllerText,
             isKit,
@@ -2184,6 +3597,66 @@
                 .gswd-readonly-txt { display: block; width: 100%; text-align: center; font-family: inherit; font-weight: 800; font-size: 12.5px; color: #000; padding: 1px 2px; line-height: 1.2; word-break: break-word; }
                 .gswd-edit-left { text-align: left !important; padding-left: 6px; }
                 .gswd-remarks-area { width: 100%; min-height: 86px; border: none; background: transparent; resize: vertical; font-family: inherit; font-size: 13px; font-weight: 700; color: #000; outline: none; padding: 4px 6px; }
+
+                /* === OZTECH High-Readability Factory Production Sheet (.ozwd-*) === */
+                .ozwd-sheet { border: 1.5px solid #0f172a; border-radius: 6px; padding: 10px 12px; background: #ffffff; margin-bottom: 18px; page-break-after: always; font-family: 'Pretendard', 'Segoe UI', Arial, sans-serif; color: #0f172a; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+                .ozwd-sheet:last-child { margin-bottom: 0; page-break-after: auto; }
+                .ozwd-mono { font-family: 'JetBrains Mono', 'Consolas', 'Courier New', monospace; font-variant-numeric: tabular-nums; }
+                .ozwd-banner { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: #0f172a !important; color: #ffffff !important; padding: 7px 12px; border-radius: 5px; }
+                .ozwd-banner-title { font-size: 16.5px; font-weight: 900; letter-spacing: 0.3px; line-height: 1.15; }
+                .ozwd-banner-sub { font-size: 10px; font-weight: 700; color: #94a3b8; letter-spacing: 0.5px; text-transform: uppercase; margin-top: 2px; }
+                .ozwd-banner-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+                .ozwd-pill { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 4px; font-size: 10.5px; font-weight: 900; letter-spacing: 0.3px; }
+                .ozwd-pill-sky { background: #e0f2fe !important; color: #075985 !important; }
+                .ozwd-pill-teal { background: #ccfbf1 !important; color: #115e59 !important; }
+                .ozwd-pill-indigo { background: #e0e7ff !important; color: #3730a3 !important; }
+                .ozwd-pill-amber { background: #fef3c7 !important; color: #92400e !important; border: 1px solid #f59e0b; }
+                .ozwd-pill-edit { background: #fef9c3 !important; color: #0f172a !important; border: 1px solid #eab308; padding: 1px 6px; }
+                .ozwd-meta-strip { display: grid; grid-template-columns: 2.35fr 1.25fr 0.95fr 1.05fr 1.65fr 1.25fr; border: 1.2px solid #cbd5e1; border-radius: 5px; margin-top: 6px; overflow: hidden; background: #f8fafc; }
+                .ozwd-meta-cell { padding: 4px 8px; border-right: 1px solid #cbd5e1; display: flex; flex-direction: column; justify-content: center; min-width: 0; }
+                .ozwd-meta-cell:last-child { border-right: none; align-items: center; background: #ffffff; padding: 2px 6px; }
+                .ozwd-meta-lbl { font-size: 8.8px; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 0.4px; line-height: 1.1; margin-bottom: 2px; }
+                .ozwd-meta-val { font-size: 12.5px; font-weight: 900; color: #0f172a; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+                .ozwd-alert-bar { margin-top: 6px; padding: 5px 10px; border: 1.5px solid #dc2626; border-left: 5px solid #dc2626; border-radius: 4px; background: #fef2f2 !important; color: #991b1b; font-weight: 900; font-size: 11px; display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+                .ozwd-kpi-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; margin-top: 6px; }
+                .ozwd-kpi { border: 1.2px solid #cbd5e1; border-top-width: 3.5px; border-radius: 5px; padding: 5px 7px; background: #ffffff; min-width: 0; }
+                .ozwd-kpi-lbl { font-size: 8.5px; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 0.35px; }
+                .ozwd-kpi-val { font-size: 13.5px; font-weight: 900; color: #0f172a; line-height: 1.2; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+                .ozwd-kpi-sub { font-size: 9.5px; font-weight: 700; color: #475569; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+                .ozwd-cards-grid { display: grid; grid-template-columns: 1.45fr 1.05fr 0.85fr; gap: 7px; margin-top: 7px; }
+                .ozwd-card { border: 1.2px solid #94a3b8; border-radius: 5px; overflow: hidden; background: #ffffff; display: flex; flex-direction: column; }
+                .ozwd-card-hdr { background: #e2e8f0 !important; color: #0f172a; padding: 4px 8px; font-size: 9.8px; font-weight: 900; letter-spacing: 0.45px; text-transform: uppercase; border-bottom: 1.2px solid #94a3b8; display: flex; justify-content: space-between; align-items: center; }
+                .ozwd-card-body { padding: 4px 7px; display: flex; flex-direction: column; gap: 3px; flex: 1; }
+                .ozwd-kv { display: flex; justify-content: space-between; align-items: center; gap: 6px; min-height: 22px; border-bottom: 1px dashed #e2e8f0; padding-bottom: 2px; }
+                .ozwd-kv:last-child { border-bottom: none; padding-bottom: 0; }
+                .ozwd-kv-k { font-size: 9.8px; font-weight: 800; color: #475569; white-space: nowrap; flex-shrink: 0; }
+                .ozwd-kv-v { font-size: 11.2px; font-weight: 900; color: #0f172a; text-align: right; min-width: 0; flex: 1; display: flex; justify-content: flex-end; align-items: center; gap: 3px; }
+                .ozwd-inp, .ozwd-sel { font-family: 'Pretendard', 'Segoe UI', Arial, sans-serif; font-weight: 900; font-size: 11px; color: #0f172a; background: #fef9c3 !important; border: 1px solid #d97706; border-radius: 3px; padding: 1px 4px; text-align: center; outline: none; max-width: 100%; height: 21px; }
+                .ozwd-inp:focus, .ozwd-sel:focus { border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37,99,235,0.2); background: #ffffff !important; }
+                .ozwd-sel { cursor: pointer; padding: 0 3px; }
+                .ozwd-ro { display: inline-block; padding: 1px 5px; border-radius: 3px; background: #fef9c3 !important; border: 1px solid #e5c100; font-weight: 900; font-size: 11px; color: #0f172a; line-height: 1.25; }
+                .ozwd-ro-plain { font-weight: 900; font-size: 11.5px; color: #0f172a; }
+                .ozwd-badge-ok { background: #dcfce7 !important; color: #166534 !important; border: 1px solid #86efac; padding: 1px 6px; border-radius: 3px; font-weight: 900; font-size: 11px; }
+                .ozwd-badge-err { background: #fee2e2 !important; color: #b91c1c !important; border: 1px solid #fca5a5; padding: 1px 6px; border-radius: 3px; font-weight: 900; font-size: 11px; }
+                .ozwd-badge-info { background: #eff6ff !important; color: #1e40af !important; border: 1px solid #bfdbfe; padding: 1px 6px; border-radius: 3px; font-weight: 900; font-size: 11px; }
+                .ozwd-mod-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 6px; padding: 5px 10px; background: #f8fafc; border: 1.2px solid #94a3b8; border-radius: 5px; font-size: 11px; font-weight: 800; }
+                .ozwd-bottom-grid { display: grid; grid-template-columns: 62% 36.8%; justify-content: space-between; align-items: stretch; margin-top: 7px; }
+                .ozwd-tbl { width: 100%; border-collapse: collapse; table-layout: fixed; }
+                .ozwd-tbl th { background: #1e293b !important; color: #ffffff !important; border: 1px solid #0f172a; padding: 5px 5px; font-size: 9.5px; font-weight: 800; letter-spacing: 0.35px; text-transform: uppercase; text-align: center; }
+                .ozwd-tbl td { border: 1px solid #cbd5e1; border-bottom-color: #94a3b8; padding: 4px 6px; text-align: center; vertical-align: middle; font-size: 11px; line-height: 1.2; word-break: break-word; }
+                .ozwd-tbl tr:nth-child(even) td { background: #f8fafc !important; }
+                .ozwd-tbl td.ozwd-col-sep, .ozwd-tbl th.ozwd-col-sep { border-left: 2.2px solid #0f172a !important; }
+                .ozwd-tbl td.ozwd-len-cell { font-family: 'JetBrains Mono', 'Consolas', monospace; font-size: 12.5px; font-weight: 900; color: #0f172a; text-align: right; padding-right: 8px; }
+                .ozwd-qty-pill { display: inline-block; min-width: 24px; padding: 1px 6px; border-radius: 4px; background: #0f172a !important; color: #ffffff !important; font-family: 'JetBrains Mono', 'Consolas', monospace; font-size: 11.5px; font-weight: 900; }
+                .ozwd-kit-pill { display: inline-block; min-width: 28px; padding: 1px 4px; border-radius: 3px; background: #e2e8f0 !important; color: #0f172a !important; font-family: 'JetBrains Mono', 'Consolas', monospace; font-size: 10px; font-weight: 900; border: 1px solid #94a3b8; }
+                .ozwd-pc-yes { display: inline-block; background: #dbeafe !important; color: #1e40af !important; border: 1px solid #60a5fa; padding: 1px 5px; border-radius: 3px; font-weight: 900; font-size: 9.2px; }
+                .ozwd-chk-box { display: inline-block; width: 13px; height: 13px; border: 1.5px solid #475569; border-radius: 2px; background: #ffffff; vertical-align: middle; }
+                .ozwd-muted { color: #94a3b8 !important; background: #f8fafc !important; font-weight: 600 !important; }
+                .ozwd-callout-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; margin: 7px 0; }
+                .ozwd-callout { border: 1.2px solid #cbd5e1; border-left: 4px solid #1d4ed8; border-radius: 4px; padding: 5px 8px; background: #f8fafc !important; }
+                .ozwd-callout-lbl { font-size: 8.8px; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 0.35px; }
+                .ozwd-callout-val { font-size: 12px; font-weight: 900; color: #0f172a; margin-top: 2px; }
+                .ozwd-callout-sub { font-size: 9.5px; font-weight: 700; color: #475569; margin-top: 1px; }
             </style>
         `;
     }
@@ -5055,6 +6528,968 @@
         `;
     }
 
+    // =========================================================================
+    // OZTECH TERA / ARISTO / iZi / MUSE / HARBOUR / HALO — 4-PAGE WORK DIRECTION
+    // =========================================================================
+    function renderOztechTeraPlanSvg(d) {
+        const ot = d.oztechTera;
+        const svgW = 640;
+        const svgH = 224;
+        const padL = 74;
+        const padT = 30;
+        const boxW = 492;
+        const boxH = 126;
+        const modCnt = ot.moduleCount;
+
+        // Bay width proportions
+        const wList = modCnt === 1
+            ? [ot.w1Disp]
+            : (modCnt === 2 ? [ot.w1Disp, ot.w2Disp] : [ot.w1Disp, ot.w2Disp, ot.w3Disp]);
+        const sumW = Math.max(1, wList.reduce((s, v) => s + (Number(v) || 0), 0));
+        const bayXs = [padL];
+        wList.forEach(w => {
+            bayXs.push(bayXs[bayXs.length - 1] + (boxW * ((Number(w) || 0) / sumW)));
+        });
+
+        // Rafter vertical lines (moduleCount + 1)
+        let raftersSvg = '';
+        bayXs.forEach((rx, idx) => {
+            raftersSvg += `<line x1="${rx.toFixed(1)}" y1="${padT}" x2="${rx.toFixed(1)}" y2="${padT + boxH}" stroke="#0f172a" stroke-width="${idx === 0 || idx === bayXs.length - 1 ? 3 : 2.4}"/>`;
+            if (ot.isCantilever) {
+                raftersSvg += `<rect x="${(rx - 5).toFixed(1)}" y="${padT - 5}" width="10" height="10" fill="#6d28d9" stroke="#fff" stroke-width="1.2"/>`;
+                const rodEndY = padT + boxH * 0.62;
+                raftersSvg += `<line x1="${rx.toFixed(1)}" y1="${padT + 5}" x2="${rx.toFixed(1)}" y2="${rodEndY.toFixed(1)}" stroke="#7c3aed" stroke-width="3.2" stroke-dasharray="5 2"/>`;
+                raftersSvg += `<circle cx="${rx.toFixed(1)}" cy="${rodEndY.toFixed(1)}" r="4.5" fill="#7c3aed" stroke="#fff" stroke-width="1"/>`;
+                if (ot.projMm > 4500) {
+                    const rodEndY2 = padT + boxH * 0.84;
+                    raftersSvg += `<circle cx="${rx.toFixed(1)}" cy="${rodEndY2.toFixed(1)}" r="4" fill="#a855f7" stroke="#fff" stroke-width="1"/>`;
+                }
+            } else if (ot.isIzi) {
+                if (ot.iziProjectionType === 'WALL BRACKET') {
+                    raftersSvg += `<rect x="${(rx - 5).toFixed(1)}" y="${padT - 5}" width="10" height="10" fill="#0369a1" stroke="#fff" stroke-width="1.2"/>`;
+                }
+                raftersSvg += `<circle cx="${rx.toFixed(1)}" cy="${(padT + boxH).toFixed(1)}" r="3.5" fill="#0284c7" stroke="#fff" stroke-width="1"/>`;
+            } else {
+                raftersSvg += `<rect x="${(rx - 5.5).toFixed(1)}" y="${padT + boxH - 5.5}" width="11" height="11" fill="#0f172a" stroke="#fff" stroke-width="1.2"/>`;
+            }
+            if (ot.isFreestanding || ot.isHarbour) {
+                raftersSvg += `<rect x="${(rx - 5.5).toFixed(1)}" y="${padT - 5.5}" width="11" height="11" fill="${ot.isHarbour ? '#0f172a' : '#0f766e'}" stroke="#fff" stroke-width="1.2"/>`;
+            }
+        });
+        const fsBackBeamSvg = ot.isHarbour
+            ? `<line x1="${padL - 4}" y1="${padT}" x2="${padL + boxW + 4}" y2="${padT}" stroke="${ot.hasGutterLed ? '#f59e0b' : '#0f172a'}" stroke-width="4"/>`
+            : (ot.isFreestanding
+                ? `<line x1="${padL - 4}" y1="${padT}" x2="${padL + boxW + 4}" y2="${padT}" stroke="#0f766e" stroke-width="4.5"/>`
+                : (ot.isCantilever
+                    ? `<line x1="${padL - 4}" y1="${padT}" x2="${padL + boxW + 4}" y2="${padT}" stroke="#6d28d9" stroke-width="4"/>`
+                    : (ot.isIzi && ot.iziProjectionType === 'WALL BRACKET'
+                        ? `<line x1="${padL - 4}" y1="${padT}" x2="${padL + boxW + 4}" y2="${padT}" stroke="#0369a1" stroke-width="4"/>`
+                        : '')));
+
+        // Middle support bars (horizontal dashed lines + bold amber LED highlight + bar index numbers on right)
+        const ledPosSet = new Set(
+            String(ot.ledPosText || '')
+                .split(',')
+                .map(s => parseInt(s.trim(), 10))
+                .filter(n => !isNaN(n))
+        );
+        const visualBars = Math.min(ot.midBarCount, 18);
+        let midBarsSvg = '';
+        for (let i = 1; i <= visualBars; i++) {
+            const y = padT + (boxH * i) / (visualBars + 1);
+            const isLedBar = ot.hasMidLed && ledPosSet.has(i);
+            midBarsSvg += `<line x1="${padL + 3}" y1="${y.toFixed(1)}" x2="${padL + boxW - 3}" y2="${y.toFixed(1)}" stroke="${isLedBar ? '#d97706' : '#94a3b8'}" stroke-width="${isLedBar ? 2.4 : 1}" stroke-dasharray="${isLedBar ? 'none' : '5 3'}"/>`;
+            if (isLedBar) {
+                midBarsSvg += `<circle cx="${padL + boxW + 10}" cy="${y.toFixed(1)}" r="3.2" fill="#f59e0b"/><text x="${padL + boxW + 17}" y="${(y + 3).toFixed(1)}" font-size="7.5" font-weight="800" fill="#b45309">#${i}</text>`;
+            }
+        }
+
+        // Bay width labels cleanly centered inside each bay
+        const clearList = modCnt === 1 ? [ot.mod1Clear] : (modCnt === 2 ? [ot.mod1Clear, ot.mod2Clear] : [ot.mod1Clear, ot.mod2Clear, ot.mod3Clear]);
+        const barList = modCnt === 1 ? [ot.barLeft] : (modCnt === 2 ? [ot.barLeft, ot.barRight] : [ot.barLeft, ot.barMid, ot.barRight]);
+        let bayLabelsSvg = '';
+        for (let b = 0; b < modCnt; b++) {
+            const x1 = bayXs[b];
+            const x2 = bayXs[b + 1];
+            const cx = (x1 + x2) / 2;
+            const cy = padT + boxH / 2 - 17;
+            const bayTag = modCnt === 1 ? 'SINGLE BAY' : (b === 0 ? 'W1 (LEFT)' : (modCnt === 3 && b === 1 ? 'W2 (MID)' : `W${b + 1} (RIGHT)`));
+            bayLabelsSvg += `
+                <rect x="${(cx - 64).toFixed(1)}" y="${cy.toFixed(1)}" width="128" height="34" rx="4" fill="#ffffff" fill-opacity="0.95" stroke="#1e293b" stroke-width="1"/>
+                <text x="${cx.toFixed(1)}" y="${(cy + 13).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="900" fill="#0f172a">${bayTag}: ${wList[b]}MM</text>
+                <text x="${cx.toFixed(1)}" y="${(cy + 26).toFixed(1)}" text-anchor="middle" font-size="8.5" font-weight="800" fill="#1d4ed8">CLR ${clearList[b]} · BAR ${barList[b]}</text>
+            `;
+        }
+
+        // Front gutter edge
+        const gutterLedSvg = ot.isCantilever
+            ? `<line x1="${padL}" y1="${padT + boxH}" x2="${padL + boxW}" y2="${padT + boxH}" stroke="#6d28d9" stroke-width="2" stroke-dasharray="6 4"/>`
+            : (ot.isIzi
+                ? `<line x1="${padL}" y1="${padT + boxH}" x2="${padL + boxW}" y2="${padT + boxH}" stroke="#0284c7" stroke-width="2" stroke-dasharray="6 4"/>`
+                : (ot.hasGutterLed
+                    ? `<line x1="${padL}" y1="${padT + boxH}" x2="${padL + boxW}" y2="${padT + boxH}" stroke="#f59e0b" stroke-width="4.5"/>`
+                    : `<line x1="${padL}" y1="${padT + boxH}" x2="${padL + boxW}" y2="${padT + boxH}" stroke="#0f172a" stroke-width="3.5"/>`));
+
+        // Motor badge position (top-edge motorbox side)
+        const motorX = ot.isDualMotor
+            ? padL + boxW / 2 - 48
+            : (modCnt === 3 ? (padL + boxW / 2 - 48) : (ot.opSide === 'RIGHT' ? (padL + boxW - 102) : (padL + 6)));
+
+        const bottomLine1 = ot.isHarbour
+            ? `TOP 60 · PULLER ${ot.fabGapTop} · ${ot.harbourSideGapsCount}×${ot.fabGapMid} · [${esc(ot.harbourCenterPattern)}] · ${ot.harbourSideGapsCount}×${ot.fabGapMid} · BOT ${ot.fabGapBottom}+20`
+            : `FABRIC WELDING: TOP FLAP 50 · TOP GAP ${ot.fabGapTop} · (${Math.max(0, ot.midBarCount - 1)}) MID GAPS ${ot.fabGapMid} · BOT GAP ${ot.fabGapBottom} · BOT 20`;
+
+        const bottomLine2 = ot.isHalo
+            ? `CURVED R=${ot.radiusMm}MM · RAFTER H ${ot.rafterHeightMm}MM · DROP ${ot.rafterDropMm}MM · REC BH ${ot.recommendedBackHeight}MM · POST: ${ot.frontPostQty}×${ot.frontPostLen}MM · GUTTER: ${ot.gutter1Len}${ot.gutter2Qty ? ` + ${ot.gutter2Len}` : ''}MM`
+            : (ot.isHarbour
+                ? `ARCH R=${ot.radiusMm}MM · RAFTER H ${ot.rafterHeightMm}MM · DROP ${ot.rafterDropMm}MM · TOP H ${ot.topHeightMm}MM · DUAL GUTTER ${ot.gutter1Len}×${ot.gutter1Qty} · POSTS ${ot.frontPostQty}×${ot.frontPostLen}MM`
+                : (ot.isIzi
+                    ? `MOUNT: ${esc(ot.iziProjectionType)} (${ot.iziProjDeduct}MM) · EFF PROJ ${ot.effProjMm}MM · INSTALL BRK ×${ot.iziInstallBrkQty} · HANG KIT ×${ot.hangKitQty}`
+                    : (ot.isCantilever
+                        ? `CANTILEVER ROD ${ot.cantileverRodSize}MM × ${ot.cantileverBarQty} · TOP BRK ×${ot.cantileverTopBrkQty} · BOT BRK ×${ot.cantileverBotBrkQty} (NO FRONT POSTS)`
+                        : `POST: ${ot.frontPostQty}×${ot.frontPostLen}MM · ${ot.isMuse ? `GUTTER CAP ${ot.gutter1Len}×${ot.gutter1Qty}` : `GUTTER ${ot.gutter1Len}${ot.gutter2Qty ? ` + ${ot.gutter2Len}` : ''}MM`}${ot.isFreestanding ? ` · BACK POST ${ot.backPostQty}×${ot.backPostLen}MM` : ''} · BELT ${esc(ot.beltName)} ${ot.beltSize}MM`)));
+
+        return `
+            <svg viewBox="0 0 ${svgW} ${svgH}" width="100%" style="display:block; max-height:218px; background:#ffffff;">
+                <!-- Top Overall Width Dimension -->
+                <line x1="${padL}" y1="13" x2="${padL + boxW}" y2="13" stroke="#0f172a" stroke-width="1.2"/>
+                <line x1="${padL}" y1="8" x2="${padL}" y2="19" stroke="#0f172a" stroke-width="1.2"/>
+                <line x1="${padL + boxW}" y1="8" x2="${padL + boxW}" y2="19" stroke="#0f172a" stroke-width="1.2"/>
+                <rect x="${padL + boxW / 2 - 125}" y="3" width="250" height="18" rx="3" fill="#ffffff"/>
+                <text x="${padL + boxW / 2}" y="15.5" text-anchor="middle" font-size="11" font-weight="900" fill="#0f172a">
+                    WIDTH W = ${ot.widthMm} MM${ot.overhangYesNo === 'YES' ? ` (O.H L:${ot.overhangLeftMm} / R:${ot.overhangRightMm})` : ''}
+                </text>
+
+                <!-- Left Projection & Rafter Dimension -->
+                <line x1="24" y1="${padT}" x2="24" y2="${padT + boxH}" stroke="#0f172a" stroke-width="1.2"/>
+                <line x1="19" y1="${padT}" x2="29" y2="${padT}" stroke="#0f172a" stroke-width="1.2"/>
+                <line x1="19" y1="${padT + boxH}" x2="29" y2="${padT + boxH}" stroke="#0f172a" stroke-width="1.2"/>
+                <text x="16" y="${padT + boxH / 2}" text-anchor="middle" font-size="9.5" font-weight="900" fill="#0f172a" transform="rotate(-90 16 ${padT + boxH / 2})">
+                    P ${ot.projMm} · RAFTER ${ot.rafterLen}MM
+                </text>
+
+                <!-- Back / Front Orientation Tags -->
+                <text x="${padL + boxW + 6}" y="${padT + 9}" font-size="8" font-weight="800" fill="#64748b">REAR</text>
+                <text x="${padL + boxW + 6}" y="${padT + boxH - 2}" font-size="8" font-weight="800" fill="#64748b">FRONT</text>
+
+                <!-- Main Plan Box -->
+                <rect x="${padL}" y="${padT}" width="${boxW}" height="${boxH}" fill="#f8fafc" stroke="#0f172a" stroke-width="1.6"/>
+                ${midBarsSvg}
+                ${fsBackBeamSvg}
+                ${raftersSvg}
+                ${gutterLedSvg}
+                ${bayLabelsSvg}
+
+                <!-- Motor Box Badge -->
+                <rect x="${motorX}" y="${padT + 5}" width="96" height="18" rx="3" fill="#fef3c7" stroke="#b45309" stroke-width="1.2"/>
+                <text x="${motorX + 48}" y="${padT + 17}" text-anchor="middle" font-size="8.5" font-weight="900" fill="#78350f">
+                    ⚡ ${esc(ot.motorBrand)} ${esc(ot.motorSize)}NM
+                </text>
+
+                <!-- Dedicated Welding & Structure Footer Strip (No overlap over plan) -->
+                <rect x="${padL}" y="${padT + boxH + 10}" width="${boxW}" height="22" rx="3" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/>
+                <text x="${padL + boxW / 2}" y="${padT + boxH + 24.5}" text-anchor="middle" font-size="${ot.isHarbour ? '8.4' : '9.2'}" font-weight="900" fill="#1e3a8a">
+                    ${bottomLine1}
+                </text>
+                <text x="${padL}" y="${padT + boxH + 46}" font-size="8.8" font-weight="800" fill="#334155">
+                    ${bottomLine2}
+                </text>
+                <text x="${padL}" y="${padT + boxH + 60}" font-size="8.5" font-weight="700" fill="${ot.hasAnyLed ? '#b45309' : '#64748b'}">
+                    ${ot.hasMidLed ? `★ LED (${esc(ot.ledType)}): ${ot.ledLines} LINES @ BARS [${esc(ot.ledPosText)}] · DRIVER: ${esc(ot.midLedDriverSpec)}` : (ot.hasGutterLed ? `★ GUTTER LED ONLY · DRIVER: ${esc(ot.gutterLedDriverSpec)}` : 'NO LED LIGHTING')}  ·  TOP COVER: ${ot.topCoverSize}MM × ${ot.topCoverQty}
+                </text>
+            </svg>
+        `;
+    }
+
+    function renderOztechTeraPage1Html(d, canEdit = false) {
+        const ot = d.oztechTera;
+        const barcodeSvg = renderCode39BarcodeSvg(d.jobNo, 30);
+        const fmtN = (n) => Number(n || 0).toLocaleString();
+        const renderField = (field, val, extraCls = '', extraStyle = '', placeholder = '') => {
+            if (!canEdit) {
+                return `<span class="ozwd-ro ozwd-mono ${extraCls}" style="${extraStyle}">${esc(val)}</span>`;
+            }
+            return `<input type="text" class="ozwd-inp ozwd-mono ${extraCls}" style="${extraStyle}" data-wd-field="${field}" ${placeholder ? `placeholder="${esc(placeholder)}"` : ''} value="${esc(val)}">`;
+        };
+        const renderSelect = (field, curVal, options, extraStyle = '') => {
+            if (!canEdit) {
+                return `<span class="ozwd-ro" style="${extraStyle}">${esc(curVal)}</span>`;
+            }
+            return `<select class="ozwd-sel" style="${extraStyle}" data-wd-field="${field}">
+                ${options.map(opt => `<option value="${esc(opt)}" ${String(curVal).toUpperCase() === String(opt).toUpperCase() ? 'selected' : ''}>${esc(opt)}</option>`).join('')}
+            </select>`;
+        };
+
+        const alertPills = [];
+        if (ot.checkAngleWarn) {
+            alertPills.push(ot.isHalo
+                ? `⚠ CHECK ANGLE — BACK H (${ot.backHeightMm}MM) < REC. BACK H (${ot.recommendedBackHeight}MM)`
+                : '⚠ CHECK ANGLE — ACTUAL SLOPE < RECOMMENDED');
+        }
+        if (ot.haloProfileWarn) alertPills.push('⚠ PLEASE CHECK THE PROFILE BEFORE CONTINUING (RADIUS > 15634MM)');
+        if (ot.harbourAristoWarn) alertPills.push('⚠ ARISTO HARBOUR PROFILE REQUIRED (PROJ ≥ 7500MM)');
+        if (ot.museProjWarn) alertPills.push('⚠ MUSE PROJECTION CHECK (MAX 5000MM)');
+        if (ot.cantileverReinfWarn) alertPills.push('⚠ REINFORCEMENT CAP MUST BE INSTALLED (PROJ ≥ 7500MM)');
+        if (ot.aristoMustWarn) alertPills.push('⚠ ARISTO RAFTERS MUST BE USED (PROJ ≥ 7500MM)');
+        if (ot.isIzi && ot.backFlapRemove === 'YES') alertPills.push('⚠ NO WEIGHT BACK FLAT FABRIC (BACK FLAP REMOVED: RAFTER +90MM)');
+        if (ot.ledDistanceWarn) alertPills.push('⚠ CHECK LED DISTANCE (OVERHANG / WIDTH ≤ 2000MM)');
+        if (ot.moduleSumMismatch) alertPills.push('⚠ MODULE WIDTH SUM ≠ TOTAL WIDTH');
+        if (ot.midLedDriverWarn480) alertPills.push('⚠ ≥480W MAXI LED DRIVER: MAKE BOTH LED WIRES IN FABRIC');
+
+        const rafterLabelShort = ot.isHalo
+            ? `HALO ${ot.haloRafterType} (R=${ot.radiusMm})`
+            : (ot.isHarbour
+                ? `HARBOUR ${ot.harbourRafterType} (R=${ot.radiusMm})`
+                : (ot.isMuse ? 'MUSE 80×125' : (ot.isIzi ? 'iZi' : (ot.isAristoRafter ? 'ARISTO 80×155' : 'TERA 80×125'))));
+
+        const structBadgeHtml = ot.isHalo
+            ? `<span class="ozwd-pill ozwd-pill-sky">CURVED (${esc(ot.haloRafterType)})</span>`
+            : (ot.isHarbour
+                ? `<span class="ozwd-pill ozwd-pill-teal">ARCHED (${esc(ot.harbourRafterType)})</span>`
+                : (ot.isMuse
+                    ? `<span class="ozwd-pill ozwd-pill-indigo">MUSE 80×125</span>`
+                    : (ot.isIzi
+                        ? `<span class="ozwd-pill ozwd-pill-edit">${renderSelect('otIziProjType', ot.iziProjectionType, ['WALL BRACKET', 'GENERAL'], 'height:20px; font-size:10px; border:none;')}</span>`
+                        : `<span class="ozwd-pill ozwd-pill-edit">${renderSelect('otStructureType', ot.structureType, ['STANDARD', 'FREESTANDING', 'CANTILEVER'], 'height:20px; font-size:10px; border:none;')}</span>`)));
+
+        return `
+            <div class="ozwd-sheet" data-gswd-page="1">
+                <!-- TOP DARK BANNER -->
+                <div class="ozwd-banner">
+                    <div>
+                        <div class="ozwd-banner-title">${esc(ot.systemTitle)} — WORK DIRECTION</div>
+                        <div class="ozwd-banner-sub">GS WORLD PRODUCTION SPECIFICATION · PAGE 1 OF 4 (OVERVIEW &amp; FABRIC)</div>
+                    </div>
+                    <div class="ozwd-banner-right">
+                        ${structBadgeHtml}
+                        <span class="ozwd-pill ozwd-pill-edit">${renderSelect('otModule', ot.moduleLabel, ['SINGLE', 'DOUBLE', 'TRIPLE'], 'height:20px; font-size:10.5px; border:none;')}</span>
+                    </div>
+                </div>
+
+                <!-- JOB METADATA & BARCODE STRIP -->
+                <div class="ozwd-meta-strip">
+                    <div class="ozwd-meta-cell">
+                        <div class="ozwd-meta-lbl">CUSTOMER</div>
+                        <div class="ozwd-meta-val" style="font-size:14.5px;">${esc(d.customerName)}</div>
+                    </div>
+                    <div class="ozwd-meta-cell">
+                        <div class="ozwd-meta-lbl">ORDER / PO REF</div>
+                        <div class="ozwd-meta-val">${esc(d.orderRef)}</div>
+                    </div>
+                    <div class="ozwd-meta-cell">
+                        <div class="ozwd-meta-lbl">ISSUE DATE</div>
+                        <div class="ozwd-meta-val ozwd-mono">${esc(d.dateStr)}</div>
+                    </div>
+                    <div class="ozwd-meta-cell">
+                        <div class="ozwd-meta-lbl">DUE DATE (+3 WKS)</div>
+                        <div class="ozwd-meta-val ozwd-mono" style="color:#b91c1c;">${renderField('dueDate', d.dueDateStr, '', 'width:94px; color:#b91c1c; font-size:11.5px;')}</div>
+                    </div>
+                    <div class="ozwd-meta-cell" style="background:#ffffff;">
+                        <div class="ozwd-meta-lbl">WORK DIRECTION NO</div>
+                        <div class="ozwd-meta-val ozwd-mono" style="font-size:14.5px; color:#0f172a;">
+                            ${esc(d.jobNo)}${d.revisionCount > 0 ? ` <span class="ozwd-pill ozwd-pill-amber" style="padding:1px 5px; font-size:9.5px; vertical-align:middle;">REV ${d.revisionCount}</span>` : ''}
+                        </div>
+                    </div>
+                    <div class="ozwd-meta-cell">${barcodeSvg}</div>
+                </div>
+
+                ${alertPills.length > 0 ? `
+                    <div class="ozwd-alert-bar">
+                        ${alertPills.map(a => `<span>${esc(a)}</span>`).join('')}
+                    </div>
+                ` : ''}
+
+                <!-- 7-CARD KPI HERO STRIP (EDITABLE WIDTH, PROJECTION, FRONT H, BACK H + ANGLE, MOTOR & LED, COLOUR) -->
+                <div class="ozwd-kpi-grid">
+                    <div class="ozwd-kpi" style="border-top-color:#16a34a; background:#f0fdf4;">
+                        <div class="ozwd-kpi-lbl">TOTAL WIDTH</div>
+                        <div class="ozwd-kpi-val ozwd-mono" style="color:#166534; display:flex; align-items:center; gap:3px;">${renderField('otWidth', String(ot.widthMm), '', 'width:74px; font-size:13px; color:#166534; height:22px;')} <span style="font-size:9.5px;">MM</span></div>
+                        <div class="ozwd-kpi-sub">${ot.moduleLabel} · ${ot.overhangYesNo === 'YES' ? `O.H ${ot.overhangLeftMm}/${ot.overhangRightMm}` : 'NO O.H'}</div>
+                    </div>
+                    <div class="ozwd-kpi" style="border-top-color:#16a34a; background:#f0fdf4;">
+                        <div class="ozwd-kpi-lbl">PROJECTION</div>
+                        <div class="ozwd-kpi-val ozwd-mono" style="color:#166534; display:flex; align-items:center; gap:3px;">${renderField('otProj', String(ot.projMm), '', 'width:74px; font-size:13px; color:#166534; height:22px;')} <span style="font-size:9.5px;">MM</span></div>
+                        <div class="ozwd-kpi-sub">${ot.isHarbour ? `ARCH R=${ot.radiusMm}` : (ot.isHalo ? `CURVE R=${ot.radiusMm}` : `EFF ${fmtN(ot.effProjMm)}MM`)}</div>
+                    </div>
+                    <div class="ozwd-kpi" style="border-top-color:#2563eb; background:#eff6ff;">
+                        <div class="ozwd-kpi-lbl">${ot.isHarbour ? 'POST HEIGHT' : 'FRONT HEIGHT'}</div>
+                        <div class="ozwd-kpi-val ozwd-mono" style="color:#1e40af; display:flex; align-items:center; gap:3px;">${renderField('otFrontHeight', String(ot.frontHeightMm), '', 'width:74px; font-size:13px; color:#1e40af; height:22px;')} <span style="font-size:9.5px;">MM</span></div>
+                        <div class="ozwd-kpi-sub">${(ot.isCantilever || ot.isIzi) ? 'NO FRONT POSTS' : `POST ${fmtN(ot.frontPostLen)}×${ot.frontPostQty}`}</div>
+                    </div>
+                    <div class="ozwd-kpi" style="border-top-color:#4f46e5; background:#eef2ff;">
+                        <div class="ozwd-kpi-lbl">${ot.isHarbour ? 'TOP HEIGHT' : 'BACK HEIGHT'}</div>
+                        <div class="ozwd-kpi-val ozwd-mono" style="color:#3730a3; display:flex; align-items:center; gap:3px;">${ot.isHarbour ? `${fmtN(ot.topHeightMm)}` : renderField('otBackHeight', String(ot.backHeightMm), '', 'width:74px; font-size:13px; color:#3730a3; height:22px;')} <span style="font-size:9.5px;">MM</span></div>
+                        <div class="ozwd-kpi-sub">${ot.isHarbour ? `DROP ${ot.rafterDropMm}MM` : (ot.isHalo ? `REC ${fmtN(ot.recommendedBackHeight)}MM` : `DROP ${Math.max(0, ot.backHeightMm - ot.frontHeightMm)}MM`)}</div>
+                    </div>
+                    <div class="ozwd-kpi" style="border-top-color:${ot.checkAngleWarn ? '#dc2626' : '#0284c7'}; background:${ot.checkAngleWarn ? '#fef2f2' : '#f0f9ff'};">
+                        <div class="ozwd-kpi-lbl">${ot.isHarbour ? 'ARCH / ANGLE' : 'SLOPE ANGLE'}</div>
+                        <div class="ozwd-kpi-val ozwd-mono" style="color:${ot.checkAngleWarn ? '#b91c1c' : '#0369a1'};">${ot.isHarbour ? `R=${fmtN(ot.radiusMm)}` : `${ot.angleDeg}°`}</div>
+                        <div class="ozwd-kpi-sub">${ot.isHarbour ? `RAFTER H ${ot.rafterHeightMm}MM` : (ot.isHalo ? `H ${ot.rafterHeightMm} · DROP ${ot.rafterDropMm}` : (ot.isIzi ? `INCL ${ot.inclPct}%` : `REC ${ot.recommendedAngle}° · ${ot.inclPct}%`))}</div>
+                    </div>
+                    <div class="ozwd-kpi" style="border-top-color:#d97706; background:#fffbeb;">
+                        <div class="ozwd-kpi-lbl">MOTOR &amp; LED</div>
+                        <div class="ozwd-kpi-val ozwd-mono" style="color:#92400e;">${esc(ot.motorBrand)} ${esc(ot.motorSize)}NM</div>
+                        <div class="ozwd-kpi-sub">${esc(ot.opSide)} · ${esc(ot.ledType)}${ot.hasMidLed ? ` (${ot.ledLines}L)` : ''}</div>
+                    </div>
+                    <div class="ozwd-kpi" style="border-top-color:#334155; background:#f8fafc;">
+                        <div class="ozwd-kpi-lbl">COLOUR &amp; DISPATCH</div>
+                        <div class="ozwd-kpi-val" style="font-size:12.5px;">${esc(d.pcColor)}</div>
+                        <div class="ozwd-kpi-sub">PC ${esc(d.pcApplied)} (${esc(ot.pcScope)}) · ${esc(d.dispatchType)}</div>
+                    </div>
+                </div>
+
+                <!-- 3 GROUPED SPECIFICATION CARDS -->
+                <div class="ozwd-cards-grid">
+                    <!-- CARD 1: FRAME, HARDWARE & POWDER COAT -->
+                    <div class="ozwd-card">
+                        <div class="ozwd-card-hdr">
+                            <span>1. FRAME &amp; HARDWARE</span>
+                            <span style="color:#475569;">${ot.isCantilever ? 'NO POST' : (ot.isIzi ? 'INSERT' : 'POSTS')}</span>
+                        </div>
+                        <div class="ozwd-card-body">
+                            <div class="ozwd-kv">
+                                <span class="ozwd-kv-k">MID BARS / GAP</span>
+                                <span class="ozwd-kv-v"><span class="ozwd-badge-info ozwd-mono">${ot.midBarCount} BARS · ${ot.midBarGap}MM</span></span>
+                            </div>
+                            ${(ot.isHarbour || ot.isHalo) ? `
+                                <div class="ozwd-kv">
+                                    <span class="ozwd-kv-k">CURVE RADIUS</span>
+                                    <span class="ozwd-kv-v">${renderSelect('otRadius', String(ot.radiusMm), ['10058', '15634', '35193'], 'width:96px;')}</span>
+                                </div>
+                            ` : ''}
+                            ${ot.isIzi ? `
+                                <div class="ozwd-kv">
+                                    <span class="ozwd-kv-k">MOUNT TYPE</span>
+                                    <span class="ozwd-kv-v"><span class="ozwd-badge-info">${esc(ot.iziProjectionType)}</span></span>
+                                </div>
+                                <div class="ozwd-kv">
+                                    <span class="ozwd-kv-k">HANG KIT QTY</span>
+                                    <span class="ozwd-kv-v">${renderField('otHangKitQty', String(ot.hangKitQty), '', 'width:62px;')}</span>
+                                </div>
+                                <div class="ozwd-kv">
+                                    <span class="ozwd-kv-k">INSTALL BRK</span>
+                                    <span class="ozwd-kv-v ozwd-mono">×${ot.iziInstallBrkQty}</span>
+                                </div>
+                            ` : (ot.isCantilever ? `
+                                <div class="ozwd-kv">
+                                    <span class="ozwd-kv-k">CANTILEVER ROD</span>
+                                    <span class="ozwd-kv-v">${renderSelect('otCantileverRodSize', String(ot.cantileverRodSize), ['2000', '3000', '4000'], 'width:76px;')} <span style="font-size:9px; color:#64748b;">MM</span></span>
+                                </div>
+                                <div class="ozwd-kv">
+                                    <span class="ozwd-kv-k">RODS / TOP / BOT</span>
+                                    <span class="ozwd-kv-v ozwd-mono" style="color:#5b21b6;">${ot.cantileverBarQty} / ${ot.cantileverTopBrkQty} / ${ot.cantileverBotBrkQty}</span>
+                                </div>
+                            ` : `
+                                ${!ot.isMuse ? `
+                                    <div class="ozwd-kv">
+                                        <span class="ozwd-kv-k">GUTTER TYPE</span>
+                                        <span class="ozwd-kv-v">${renderSelect('otGutterType', ot.gutterType, ['LED GUTTER', 'K Type'], 'width:128px; font-size:10px;')}</span>
+                                    </div>
+                                    <div class="ozwd-kv">
+                                        <span class="ozwd-kv-k">BRACKET TYPE</span>
+                                        <span class="ozwd-kv-v">${renderSelect('otBracketType', ot.bracketType, (ot.isHarbour || ot.isHalo) ? ['U Bracket', 'L Bracket'] : ['U Bracket', 'Special Bracket', 'Large U Bracket', 'L Bracket'], 'width:128px; font-size:10px;')}</span>
+                                    </div>
+                                ` : `
+                                    <div class="ozwd-kv">
+                                        <span class="ozwd-kv-k">GUTTER CAP 160×160</span>
+                                        <span class="ozwd-kv-v ozwd-mono" style="color:#3730a3;">${ot.gutter1Len}MM × ${ot.gutter1Qty}</span>
+                                    </div>
+                                `}
+                                <div class="ozwd-kv">
+                                    <span class="ozwd-kv-k">SIDE RFT Q / SUP</span>
+                                    <span class="ozwd-kv-v">
+                                        ${renderField('otSideRafterQty', String(ot.sideRafterQty), '', 'width:40px;')}
+                                        <span style="color:#94a3b8;">/</span>
+                                        ${renderField('otSideRafterSupportQty', String(ot.sideRafterSupportQty), '', 'width:40px;')}
+                                    </span>
+                                </div>
+                                ${(ot.isHarbour || ot.isHalo) ? `
+                                    <div class="ozwd-kv">
+                                        <span class="ozwd-kv-k">SIDE RFT BASE</span>
+                                        <span class="ozwd-kv-v">${renderSelect('otSideRafterBase', ot.harbourSideRafterBase, ['SIDE RAFTER BRACKET', "'U' SIDE RAFTER BRACKET"], 'width:144px; font-size:9px;')}</span>
+                                    </div>
+                                ` : ''}
+                                <div class="ozwd-kv">
+                                    <span class="ozwd-kv-k">POST BASE / -LEN / -Q</span>
+                                    <span class="ozwd-kv-v">
+                                        ${renderSelect('otPostBaseType', ot.postBaseType, ['CASTING', 'FLAT'], 'width:70px; font-size:9.5px;')}
+                                        ${renderField('otPostSizeReduce', String(ot.postSizeReduce), '', 'width:44px; font-size:10px;')}
+                                        ${renderField('otPostQtyReduce', String(ot.postQtyReduce), '', 'width:30px; font-size:10px;')}
+                                    </span>
+                                </div>
+                            `)}
+                            <div class="ozwd-kv">
+                                <span class="ozwd-kv-k">DBL HANG / COUPLING</span>
+                                <span class="ozwd-kv-v">
+                                    ${renderField('otDoubleHangQty', String(ot.doubleHangBracketQty), '', 'width:42px;')}
+                                    ${renderSelect('otCouplingProfile', ot.couplingProfile, ['NO', 'YES'], 'width:52px; font-size:10px;')}
+                                </span>
+                            </div>
+                            <div class="ozwd-kv">
+                                <span class="ozwd-kv-k">${ot.isHarbour ? 'BACK FLAP / EXT SUP' : 'ADD MID / EXT SUP / FLAP'}</span>
+                                <span class="ozwd-kv-v">
+                                    ${!ot.isHarbour ? renderSelect('otAddMiddleBar', ot.addMiddleBar, ['NO', 'YES'], 'width:46px; font-size:9.8px;') : ''}
+                                    ${!ot.isIzi ? renderSelect('otExtraTopSup', String(ot.extraTopSupportLines), ['0', '1', '2'], 'width:38px; font-size:10px;') : ''}
+                                    ${renderSelect('otBackFlapRemove', ot.backFlapRemove, ['NO', 'YES'], 'width:46px; font-size:9.8px;')}
+                                </span>
+                            </div>
+                            <div class="ozwd-kv">
+                                <span class="ozwd-kv-k">POWDER COAT</span>
+                                <span class="ozwd-kv-v">
+                                    ${renderSelect('pcApplied', d.pcApplied, ['YES', 'NO'], 'width:48px; font-size:10px;')}
+                                    ${renderSelect('otPcScope', ot.pcScope, ['FULL', 'FRAME', 'FABRIC SUPPORT'], 'width:98px; font-size:9.5px;')}
+                                </span>
+                            </div>
+                            <div class="ozwd-kv">
+                                <span class="ozwd-kv-k">PC COLOUR</span>
+                                <span class="ozwd-kv-v">${renderField('pcColor', d.pcColor, '', 'width:150px; font-size:10.5px;')}</span>
+                            </div>
+                            <div class="ozwd-kv">
+                                <span class="ozwd-kv-k">PC LOCATION</span>
+                                <span class="ozwd-kv-v">${renderField('pcLocation', d.pcLocation, '', 'width:138px; font-size:10.5px;')}</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- CARD 2: MOTOR, OVERHANG & LED -->
+                    <div class="ozwd-card">
+                        <div class="ozwd-card-hdr">
+                            <span>2. MOTOR, O.H &amp; LED</span>
+                            <span style="color:#b45309;">${ot.hasAnyLed ? 'LED ON' : 'NO LED'}</span>
+                        </div>
+                        <div class="ozwd-card-body">
+                            <div class="ozwd-kv">
+                                <span class="ozwd-kv-k">MOTOR BRAND / NM</span>
+                                <span class="ozwd-kv-v">
+                                    ${renderSelect('otMotorBrand', ot.motorBrand, ['SOMFY', 'BECKER', 'ACE', 'OTHER'], 'width:76px; font-size:10px;')}
+                                    ${renderField('motorSize', ot.motorSize, '', 'width:54px;')}
+                                </span>
+                            </div>
+                            <div class="ozwd-kv">
+                                <span class="ozwd-kv-k">OPERATION SIDE</span>
+                                <span class="ozwd-kv-v">${renderSelect('otOpSide', ot.opSide, ['LEFT', 'RIGHT'], 'width:76px;')}</span>
+                            </div>
+                            <div class="ozwd-kv">
+                                <span class="ozwd-kv-k">OVERHANG (L / R)</span>
+                                <span class="ozwd-kv-v">
+                                    ${renderSelect('otOverhang', ot.overhangYesNo, ['NO', 'YES'], 'width:48px; font-size:9.8px;')}
+                                    ${renderField('otOverhangLeft', String(ot.overhangLeftMm), '', 'width:44px; font-size:10px;')}
+                                    <span style="color:#94a3b8;">/</span>
+                                    ${renderField('otOverhangRight', String(ot.overhangRightMm), '', 'width:44px; font-size:10px;')}
+                                </span>
+                            </div>
+                            <div class="ozwd-kv">
+                                <span class="ozwd-kv-k">LED TYPE</span>
+                                <span class="ozwd-kv-v">${renderSelect('otLedType', ot.ledType, (ot.isIzi || ot.isCantilever) ? ['None', 'Uni LED', 'Maxi LED'] : ['None', 'Uni LED', 'Maxi LED', 'Gutter LED Only', 'Uni + Gutter', 'Maxi + Gutter'], 'width:128px; font-size:10px;')}</span>
+                            </div>
+                            <div class="ozwd-kv">
+                                <span class="ozwd-kv-k">LED CTRL${ot.isUniMid ? ' / UNI' : ''}</span>
+                                <span class="ozwd-kv-v">
+                                    ${renderSelect('otDimmerMode', ot.dimmerMode, ['ON-OFF', 'DIMMER'], 'width:74px; font-size:9.8px;')}
+                                    ${ot.isUniMid ? renderSelect('otUniLedMode', ot.uniLedMode, ['Normal', 'Extra'], 'width:62px; font-size:9.8px;') : ''}
+                                </span>
+                            </div>
+                            <div class="ozwd-kv">
+                                <span class="ozwd-kv-k">LED DRIVER</span>
+                                <span class="ozwd-kv-v ozwd-mono" style="font-size:10.5px; color:#b45309;">${esc(ot.midLedDriverSpec || ot.gutterLedDriverSpec || 'NONE')}</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- CARD 3: FABRIC & DISPATCH -->
+                    <div class="ozwd-card">
+                        <div class="ozwd-card-hdr">
+                            <span>3. FABRIC &amp; DISPATCH</span>
+                            <span style="color:#166534;">${esc(d.dispatchType.toUpperCase())}</span>
+                        </div>
+                        <div class="ozwd-card-body">
+                            <div class="ozwd-kv">
+                                <span class="ozwd-kv-k">FABRIC SPEC</span>
+                                <span class="ozwd-kv-v"><span class="ozwd-badge-ok" style="font-size:10px; max-width:136px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(d.cleanFabricName)}</span></span>
+                            </div>
+                            <div class="ozwd-kv">
+                                <span class="ozwd-kv-k">DISPATCH</span>
+                                <span class="ozwd-kv-v">${renderSelect('dispatchType', d.dispatchType, ['Pick-up', 'Delivery'], 'width:96px; font-size:10.5px;')}</span>
+                            </div>
+                            <div class="ozwd-kv">
+                                <span class="ozwd-kv-k">DISPATCH NOTE</span>
+                                <span class="ozwd-kv-v">${renderField('dispatchNote', d.dispatchNote, '', 'width:118px; font-size:10px; color:#dc2626;', 'Packing note...')}</span>
+                            </div>
+                            <div class="ozwd-kv">
+                                <span class="ozwd-kv-k">SENSORS</span>
+                                <span class="ozwd-kv-v" style="font-size:9.8px; color:#475569; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc([d.lfExtraSensor, d.lfRemoteController].filter(Boolean).join(' · ') || '-')}</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                ${ot.moduleCount > 1 ? `
+                    <!-- UNEVEN MODULE WIDTH SPLIT BAR (DOUBLE / TRIPLE) -->
+                    <div class="ozwd-mod-strip">
+                        <span style="color:#475569; font-size:10px; text-transform:uppercase;">MODULE SPLIT:</span>
+                        <span>EVEN? ${renderSelect('otModuleEven', ot.moduleEven, ['YES', 'NO'], 'width:54px;')}</span>
+                        <span style="color:#cbd5e1;">|</span>
+                        <span>W1 (LEFT): ${ot.moduleEven === 'NO' ? renderField('otLeftModuleMm', String(ot.w1Disp), '', 'width:72px;') : `<strong class="ozwd-mono">${ot.w1Disp}MM</strong>`}</span>
+                        ${ot.moduleCount === 3 ? `
+                            <span>W2 (MID): ${ot.moduleEven === 'NO' ? renderField('otMidModuleMm', String(ot.w2Disp), '', 'width:72px;') : `<strong class="ozwd-mono">${ot.w2Disp}MM</strong>`}</span>
+                        ` : ''}
+                        <span>W${ot.moduleCount} (RIGHT): ${ot.moduleEven === 'NO' ? renderField('otRightModuleMm', String(ot.moduleCount === 3 ? ot.w3Disp : ot.w2Disp), '', 'width:72px;') : `<strong class="ozwd-mono">${ot.moduleCount === 3 ? ot.w3Disp : ot.w2Disp}MM</strong>`}</span>
+                    </div>
+                ` : ''}
+
+                <!-- BOTTOM VISUAL ROW: PLAN & FABRIC CUT DIAGRAM (Left) + WELDING & REMARKS (Right) -->
+                <div class="ozwd-bottom-grid">
+                    <div class="ozwd-card">
+                        <div class="ozwd-card-hdr">
+                            <span>PLAN VIEW, MODULE BAYS &amp; FABRIC CUTTING DIAGRAM</span>
+                            <span class="ozwd-mono" style="color:#1d4ed8;">W ${ot.widthMm} × P ${ot.projMm}</span>
+                        </div>
+                        <div style="padding:4px 6px; background:#ffffff; flex:1; display:flex; align-items:center;">
+                            ${renderOztechTeraPlanSvg(d)}
+                        </div>
+                    </div>
+                    <div style="display:flex; flex-direction:column; gap:7px;">
+                        <div class="ozwd-card">
+                            <div class="ozwd-card-hdr">
+                                <span>FABRIC WELDING &amp; LED SPEC</span>
+                                <span class="ozwd-mono" style="color:#3730a3;">${ot.midBarCount} BARS</span>
+                            </div>
+                            <div class="ozwd-card-body">
+                                <div class="ozwd-kv">
+                                    <span class="ozwd-kv-k">FABRIC WIDTH</span>
+                                    <span class="ozwd-kv-v"><span class="ozwd-badge-info ozwd-mono" style="font-size:12px;">${ot.fabricWidth} MM</span></span>
+                                </div>
+                                <div class="ozwd-kv">
+                                    <span class="ozwd-kv-k">FABRIC LENGTH</span>
+                                    <span class="ozwd-kv-v"><span class="ozwd-badge-info ozwd-mono" style="font-size:12px;">${ot.fabricLength} MM</span></span>
+                                </div>
+                                <div class="ozwd-kv">
+                                    <span class="ozwd-kv-k">${ot.isHarbour ? 'CREST / GAPS' : 'TOP / MID / BOT GAP'}</span>
+                                    <span class="ozwd-kv-v ozwd-mono" style="font-size:${ot.isHarbour ? '9.5px' : '11.5px'};">${ot.isHarbour ? `${ot.fabGapTop} / ${ot.fabGapMid} · [${esc(ot.harbourCenterPattern)}]` : `${ot.fabGapTop} / ${ot.fabGapMid} / ${ot.fabGapBottom} MM`}</span>
+                                </div>
+                                <div class="ozwd-kv">
+                                    <span class="ozwd-kv-k">LED POSITIONS</span>
+                                    <span class="ozwd-kv-v ozwd-mono" style="color:#b45309; font-size:10.5px;">${esc(ot.ledPosText)}</span>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="ozwd-card" style="flex:1; border-color:#d97706;">
+                            <div class="ozwd-card-hdr" style="background:#fef3c7 !important; border-bottom-color:#f59e0b;">
+                                <span>FACTORY / SITE REMARKS</span>
+                            </div>
+                            <div style="background:#fefce8; flex:1; padding:4px 7px; display:flex;">
+                                ${canEdit
+                                    ? `<textarea class="gswd-remarks-area" style="min-height:78px; font-size:11.5px; color:#0f172a;" data-wd-field="remarks" placeholder="Enter factory / installation remarks...">${esc(d.remarks)}</textarea>`
+                                    : `<div class="gswd-remarks-area" style="min-height:78px; white-space:pre-wrap; text-align:left; font-size:11.5px; color:#0f172a;">${esc(d.remarks)}</div>`
+                                }
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                ${(Array.isArray(d.revisions) && d.revisions.length > 0) ? `
+                    <div class="ozwd-card" style="margin-top:7px; border-color:#f59e0b;">
+                        <div class="ozwd-card-hdr" style="background:#fef3c7 !important; color:#92400e; border-bottom-color:#f59e0b;">
+                            <span>REVISION HISTORY (MODIFIED AFTER ISSUE)</span>
+                            <span>${d.revisions.length} REVISION${d.revisions.length > 1 ? 'S' : ''}</span>
+                        </div>
+                        <table class="ozwd-tbl">
+                            <tr>
+                                <th style="width:9%;">REV</th>
+                                <th style="width:18%;">DATE / TIME</th>
+                                <th style="width:15%;">MODIFIED BY</th>
+                                <th style="width:58%; text-align:left; padding-left:8px;">CHANGED DETAILS</th>
+                            </tr>
+                            ${d.revisions.map(rv => `
+                                <tr>
+                                    <td class="ozwd-mono" style="font-weight:900; color:#b45309;">REV ${esc(rv.rev_no)}</td>
+                                    <td class="ozwd-mono" style="font-size:10px;">${esc(rv.revised_at || '-')}</td>
+                                    <td style="font-weight:800;">${esc(rv.revised_by || '-')}</td>
+                                    <td style="text-align:left; font-size:10.5px; padding-left:8px;">${esc((rv.changes || []).join(' · ') || '-')}</td>
+                                </tr>
+                            `).join('')}
+                        </table>
+                    </div>
+                ` : ''}
+            </div>
+        `;
+    }
+
+    function renderOztechTeraPage2Html(d) {
+        const ot = d.oztechTera;
+        const left = ot.profileLeft || [];
+        const right = ot.profileRight || [];
+        const rowCount = Math.max(left.length, right.length);
+        const qtyMult = Math.max(1, Number(d.qty) || 1);
+        const fmtN = (n) => Number(n || 0).toLocaleString();
+
+        const renderCellGroup = (it, idxNum, isRightCol = false) => {
+            const sepCls = isRightCol ? 'ozwd-col-sep' : '';
+            if (!it) {
+                return `<td class="${sepCls}"></td><td></td><td></td><td></td><td></td><td></td>`;
+            }
+            const rawQty = it.qty;
+            const isZero = rawQty === 0 || rawQty === '0' || rawQty === '';
+            const dispQty = (typeof rawQty === 'number' && !isZero)
+                ? (qtyMult > 1 ? `${rawQty * qtyMult}` : String(rawQty))
+                : (qtyMult > 1 && rawQty && !isZero ? `${rawQty} ×${qtyMult}` : String(rawQty ?? '0'));
+            const dispLen = it.len !== '' && it.len !== null && it.len !== undefined && it.len !== 0
+                ? (typeof it.len === 'number' ? fmtLfMm(it.len) : String(it.len))
+                : (isZero ? '-' : '');
+            const coatBadge = (!isZero && it.coating === 'YES')
+                ? `<span class="ozwd-pc-yes">PC</span>`
+                : `<span style="color:#cbd5e1; font-weight:700; font-size:9.5px;">-</span>`;
+            const mutedCls = isZero ? 'ozwd-muted' : '';
+            return `
+                <td class="${sepCls} ozwd-mono ${mutedCls}" style="font-weight:800; font-size:10px; color:#64748b;">${idxNum}</td>
+                <td class="${mutedCls}" style="text-align:left; padding-left:6px; font-weight:800; font-size:10.5px;">
+                    ${esc(it.name)}${it.sub && !isZero ? `<div style="font-size:8.8px; font-weight:700; color:#2563eb; margin-top:1px;">${esc(it.sub)}</div>` : ''}
+                </td>
+                <td class="${isZero ? mutedCls : 'ozwd-len-cell'}">${esc(dispLen)}</td>
+                <td class="${mutedCls}">
+                    ${isZero ? `<span style="color:#cbd5e1; font-size:10px;">0</span>` : `<span class="ozwd-qty-pill">${esc(dispQty)}</span>`}
+                </td>
+                <td class="${mutedCls}">${coatBadge}</td>
+                <td class="${mutedCls}">${isZero ? '' : '<span class="ozwd-chk-box"></span>'}</td>
+            `;
+        };
+
+        let rowsHtml = '';
+        for (let i = 0; i < rowCount; i++) {
+            rowsHtml += `
+                <tr style="height:29px;">
+                    ${renderCellGroup(left[i], i + 1, false)}
+                    ${renderCellGroup(right[i], rowCount + i + 1, true)}
+                </tr>
+            `;
+        }
+
+        const rafterSeriesLbl = ot.isHalo
+            ? `HALO ${ot.haloRafterType} (R=${ot.radiusMm})`
+            : (ot.isHarbour
+                ? `HARBOUR ${ot.harbourRafterType} (R=${ot.radiusMm})`
+                : (ot.isMuse ? 'MUSE 80×125' : (ot.isIzi ? 'iZi' : (ot.isAristoRafter ? 'ARISTO 80×155' : 'TERA 80×125'))));
+
+        const tile2Title = ot.isIzi ? 'MOUNTING / PROJ' : (ot.isCantilever ? 'CANTILEVER RODS' : (ot.isHarbour ? 'DUAL GUTTER' : (ot.isMuse ? 'GUTTER CAP 160×160' : 'FRONT GUTTER')));
+        const tile2Val = ot.isIzi
+            ? `${esc(ot.iziProjectionType)} (${ot.iziProjDeduct}MM)`
+            : (ot.isCantilever
+                ? `${fmtN(ot.cantileverRodSize)}MM × ${ot.cantileverBarQty * qtyMult}`
+                : `${fmtN(ot.gutter1Len)}MM × ${ot.gutter1Qty * qtyMult}${ot.gutter2Qty ? ` + ${fmtN(ot.gutter2Len)}MM` : ''}`);
+        const tile2Sub = ot.isIzi
+            ? `INSTALL BRK ×${ot.iziInstallBrkQty * qtyMult} · HANG KIT ×${ot.hangKitQty * qtyMult}`
+            : (ot.isCantilever
+                ? `TOP BRK ×${ot.cantileverTopBrkQty * qtyMult} · BOT BRK ×${ot.cantileverBotBrkQty * qtyMult}`
+                : `${esc(ot.gutterType)} · ${esc(ot.effectiveConnectorBracketLabel)}`);
+
+        const tile3Title = ot.isFreestanding ? 'FRONT & BACK POSTS' : (ot.isHarbour ? 'COLUMNS (FRONT + REAR)' : 'FRONT COLUMNS');
+        const tile3Val = (ot.isIzi || ot.isCantilever)
+            ? 'NONE (OVERHEAD)'
+            : `${fmtN(ot.frontPostLen)}MM × ${ot.frontPostQty * qtyMult}`;
+        const tile3Sub = ot.isFreestanding
+            ? `BACK 100×100: ${fmtN(ot.backPostLen)}MM × ${ot.backPostQty * qtyMult}`
+            : (ot.isHarbour
+                ? `${esc(ot.postBaseType)} BASE · TOP H ${fmtN(ot.topHeightMm)}MM`
+                : ((ot.isIzi || ot.isCantilever) ? 'NO FRONT FRAME' : `${esc(ot.postBaseType)} BASE · BH ${ot.backHeightMm} / FH ${ot.frontHeightMm}`));
+
+        return `
+            <div class="ozwd-sheet" data-gswd-page="2">
+                <!-- TOP DARK BANNER -->
+                <div class="ozwd-banner">
+                    <div>
+                        <div class="ozwd-banner-title">${esc(ot.systemTitle)} — PROFILES CUTTING LIST</div>
+                        <div class="ozwd-banner-sub">CUSTOMER: ${esc(d.customerName)} · W ${ot.widthMm} × P ${ot.projMm} · ${qtyMult} SET${qtyMult > 1 ? 'S' : ''} · PAGE 2 OF 4</div>
+                    </div>
+                    <div class="ozwd-banner-right">
+                        <span class="ozwd-pill ozwd-pill-sky ozwd-mono">${esc(d.jobNo)}</span>
+                        <span class="ozwd-pill ozwd-pill-amber">${esc(d.pcColor)} · PC ${esc(d.pcApplied)} (${esc(ot.pcScope)})</span>
+                    </div>
+                </div>
+
+                <!-- 4-TILE HERO CUTTING SUMMARY -->
+                <div class="ozwd-callout-grid">
+                    <div class="ozwd-callout" style="border-left-color:#2563eb;">
+                        <div class="ozwd-callout-lbl">CONVEYOR RAFTER</div>
+                        <div class="ozwd-callout-val ozwd-mono">${fmtN(ot.rafterLen)}MM × ${ot.rafterQty * qtyMult}</div>
+                        <div class="ozwd-callout-sub">${esc(rafterSeriesLbl)}</div>
+                    </div>
+                    <div class="ozwd-callout" style="border-left-color:#0f766e;">
+                        <div class="ozwd-callout-lbl">${tile2Title}</div>
+                        <div class="ozwd-callout-val ozwd-mono">${tile2Val}</div>
+                        <div class="ozwd-callout-sub">${tile2Sub}</div>
+                    </div>
+                    <div class="ozwd-callout" style="border-left-color:#4f46e5;">
+                        <div class="ozwd-callout-lbl">${tile3Title}</div>
+                        <div class="ozwd-callout-val ozwd-mono">${tile3Val}</div>
+                        <div class="ozwd-callout-sub">${tile3Sub}</div>
+                    </div>
+                    <div class="ozwd-callout" style="border-left-color:#d97706;">
+                        <div class="ozwd-callout-lbl">WEIGHT BAR &amp; MID BARS</div>
+                        <div class="ozwd-callout-val ozwd-mono">WB ${fmtN(ot.weightBarLen)}MM · ${ot.midBarCount} BARS</div>
+                        <div class="ozwd-callout-sub">GAP ${ot.midBarGap}MM · LED: ${esc(ot.ledType)}${ot.hasMidLed ? ` (${ot.ledLines}L)` : ''}</div>
+                    </div>
+                </div>
+
+                <!-- 2-COLUMN CUTTING TABLE WITH CUT CHECKBOX -->
+                <table class="ozwd-tbl">
+                    <tr>
+                        <th style="width:3%;">NO</th>
+                        <th style="width:24%; text-align:left; padding-left:6px;">PROFILE DESCRIPTION</th>
+                        <th style="width:9.5%; text-align:right; padding-right:8px;">CUT (MM)</th>
+                        <th style="width:5.5%;">QTY</th>
+                        <th style="width:4.5%;">PC</th>
+                        <th style="width:3.5%;">CHK</th>
+                        <th class="ozwd-col-sep" style="width:3%;">NO</th>
+                        <th style="width:24%; text-align:left; padding-left:6px;">PROFILE DESCRIPTION</th>
+                        <th style="width:9.5%; text-align:right; padding-right:8px;">CUT (MM)</th>
+                        <th style="width:5.5%;">QTY</th>
+                        <th style="width:4.5%;">PC</th>
+                        <th style="width:3.5%;">CHK</th>
+                    </tr>
+                    ${rowsHtml}
+                </table>
+
+                ${ot.isFreestanding ? `
+                    <div style="margin-top:6px; padding:5px 10px; border:1.2px solid #0f766e; border-radius:4px; background:#f0fdfa; font-size:10.5px; font-weight:800; color:#115e59;">
+                        FREESTANDING STEEL FRAME (100×100): BACK POSTS ${fmtN(ot.backPostLen)}MM × ${ot.backPostQty * qtyMult} · BACK BEAMS ${(ot.backBeams || []).filter(b => b.qty > 0).map(b => `${fmtN(b.len)}MM`).join(' + ')}
+                    </div>
+                ` : ''}
+            </div>
+        `;
+    }
+
+    function renderOztechTeraPage3Html(d) {
+        const ot = d.oztechTera;
+        const left = ot.partLeft || [];
+        const right = ot.partRight || [];
+        const rowCount = Math.max(left.length, right.length);
+        const qtyMult = Math.max(1, Number(d.qty) || 1);
+        const fmtN = (n) => Number(n || 0).toLocaleString();
+
+        const renderPartGroup = (it, isRightCol = false) => {
+            const sepCls = isRightCol ? 'ozwd-col-sep' : '';
+            if (!it) return `<td class="${sepCls}"></td><td></td><td></td><td></td><td></td><td></td>`;
+            const rawQty = it.qty;
+            const isZero = rawQty === 0 || rawQty === '0' || rawQty === '';
+            const dispQty = (typeof rawQty === 'number' && !isZero)
+                ? (qtyMult > 1 ? `${rawQty * qtyMult}` : String(rawQty))
+                : String(rawQty ?? '0');
+            const coatBadge = (!isZero && it.coating === 'YES')
+                ? `<span class="ozwd-pc-yes">PC</span>`
+                : `<span style="color:#cbd5e1; font-weight:700; font-size:9.5px;">-</span>`;
+            const mutedCls = isZero ? 'ozwd-muted' : '';
+            return `
+                <td class="${sepCls} ${mutedCls}">
+                    ${isZero ? `<span style="font-size:9.5px; color:#cbd5e1;">${esc(it.kit || '-')}</span>` : `<span class="ozwd-kit-pill">${esc(it.kit || '-')}</span>`}
+                </td>
+                <td class="${mutedCls}" style="text-align:left; padding-left:6px; font-weight:800; font-size:10.2px;">${esc(it.name)}</td>
+                <td class="ozwd-mono ${mutedCls}" style="font-weight:800; font-size:9.8px; color:#1e40af;">${esc(it.size || '')}</td>
+                <td class="${mutedCls}">
+                    ${isZero ? `<span style="color:#cbd5e1; font-size:10px;">0</span>` : `<span class="ozwd-qty-pill">${esc(dispQty)}</span>`}
+                </td>
+                <td class="${mutedCls}">${coatBadge}</td>
+                <td class="${mutedCls}">${isZero ? '' : '<span class="ozwd-chk-box"></span>'}</td>
+            `;
+        };
+
+        let rowsHtml = '';
+        for (let i = 0; i < rowCount; i++) {
+            rowsHtml += `
+                <tr style="height:26px;">
+                    ${renderPartGroup(left[i], false)}
+                    ${renderPartGroup(right[i], true)}
+                </tr>
+            `;
+        }
+
+        return `
+            <div class="ozwd-sheet" data-gswd-page="3">
+                <!-- TOP DARK BANNER -->
+                <div class="ozwd-banner">
+                    <div>
+                        <div class="ozwd-banner-title">${esc(ot.systemTitle)} — ACCESSORIES, MOTOR &amp; LED BOM</div>
+                        <div class="ozwd-banner-sub">CUSTOMER: ${esc(d.customerName)} · ${esc(ot.effectiveConnectorBracketLabel)} · ${qtyMult} SET${qtyMult > 1 ? 'S' : ''} · PAGE 3 OF 4</div>
+                    </div>
+                    <div class="ozwd-banner-right">
+                        <span class="ozwd-pill ozwd-pill-sky ozwd-mono">${esc(d.jobNo)}</span>
+                        <span class="ozwd-pill ozwd-pill-amber ozwd-mono">⚡ ${esc(ot.motorBrand)} ${esc(ot.motorSize)}NM (${esc(ot.opSide)})</span>
+                    </div>
+                </div>
+
+                <!-- 4-TILE CRITICAL HARDWARE & ELECTRICAL CALLOUTS -->
+                <div class="ozwd-callout-grid">
+                    <div class="ozwd-callout" style="border-left-color:#d97706; background:#fffbeb !important;">
+                        <div class="ozwd-callout-lbl">MOTORBOX</div>
+                        <div class="ozwd-callout-val ozwd-mono">${esc(ot.motorBrand)} ${esc(ot.motorSize)}NM × ${ot.isDualMotor ? 2 * qtyMult : qtyMult}</div>
+                        <div class="ozwd-callout-sub">OP SIDE: ${esc(ot.opSide)} · ${ot.isDualMotor ? 'DUAL MOTOR' : 'SINGLE MOTOR'}</div>
+                    </div>
+                    <div class="ozwd-callout" style="border-left-color:#2563eb;">
+                        <div class="ozwd-callout-lbl">DRIVE BELT</div>
+                        <div class="ozwd-callout-val ozwd-mono">${fmtN(ot.beltSize)}MM × ${ot.rafterQty * qtyMult}</div>
+                        <div class="ozwd-callout-sub">${esc(ot.beltName)}</div>
+                    </div>
+                    <div class="ozwd-callout" style="border-left-color:#0f766e;">
+                        <div class="ozwd-callout-lbl">TOP COVER &amp; SCREWS</div>
+                        <div class="ozwd-callout-val ozwd-mono">${fmtN(ot.topCoverSize)}MM × ${ot.topCoverQty * qtyMult}</div>
+                        <div class="ozwd-callout-sub">GASKET SCREWS: ${ot.topCoverScrewsQty * qtyMult} EA</div>
+                    </div>
+                    <div class="ozwd-callout" style="border-left-color:${ot.midLedDriverWarn480 ? '#dc2626' : (ot.hasAnyLed ? '#f59e0b' : '#94a3b8')}; background:${ot.midLedDriverWarn480 ? '#fef2f2' : '#f8fafc'} !important;">
+                        <div class="ozwd-callout-lbl">LED DRIVER &amp; POSITIONS</div>
+                        <div class="ozwd-callout-val ozwd-mono" style="color:${ot.midLedDriverWarn480 ? '#b91c1c' : '#0f172a'};">${ot.hasMidLed ? esc(ot.midLedDriverSpec) : (ot.hasGutterLed ? esc(ot.gutterLedDriverSpec) : 'NO LED')}</div>
+                        <div class="ozwd-callout-sub">${ot.hasMidLed ? `BARS [${esc(ot.ledPosText)}] · ${esc(ot.dimmerMode)}` : (ot.hasGutterLed ? `GUTTER LED (${ot.gutterLedWatt}W)` : 'NO LIGHTING')}</div>
+                    </div>
+                </div>
+
+                ${ot.midLedDriverWarn480 ? `
+                    <div class="ozwd-alert-bar" style="margin-top:0; margin-bottom:7px;">
+                        <span>⚠ OVER 480W MAXI LED DRIVER: FABRIC WORKER MUST MAKE BOTH LED WIRES IN FABRIC</span>
+                    </div>
+                ` : ''}
+
+                <!-- 2-COLUMN KIT PACKING TABLE WITH CHECKBOX -->
+                <table class="ozwd-tbl">
+                    <tr>
+                        <th style="width:5%;">KIT</th>
+                        <th style="width:21.5%; text-align:left; padding-left:6px;">ACCESSORY / HARDWARE</th>
+                        <th style="width:10.5%;">SIZE / SPEC</th>
+                        <th style="width:5.5%;">QTY</th>
+                        <th style="width:4%;">PC</th>
+                        <th style="width:3.5%;">CHK</th>
+                        <th class="ozwd-col-sep" style="width:5%;">KIT</th>
+                        <th style="width:21.5%; text-align:left; padding-left:6px;">ACCESSORY / HARDWARE</th>
+                        <th style="width:10.5%;">SIZE / SPEC</th>
+                        <th style="width:5.5%;">QTY</th>
+                        <th style="width:4%;">PC</th>
+                        <th style="width:3.5%;">CHK</th>
+                    </tr>
+                    ${rowsHtml}
+                </table>
+
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-top:7px; padding:5px 10px; border:1.2px solid #94a3b8; border-radius:4px; background:#f8fafc; font-size:10.5px; font-weight:800; color:#334155;">
+                    <span>PACKED BY: ______________________</span>
+                    <span>DATE: ____ / ____ / 202__</span>
+                    <span><span class="ozwd-chk-box" style="margin-right:4px;"></span> ALL KITS, BELTS, MOTOR &amp; LED DRIVERS VERIFIED</span>
+                </div>
+            </div>
+        `;
+    }
+
+    function renderOztechTeraPage4Html(d) {
+        const ot = d.oztechTera;
+        const qtyMult = Math.max(1, Number(d.qty) || 1);
+        const rawPcItems = (ot && Array.isArray(ot.pcItems)) ? ot.pcItems : [];
+        const expanded = rawPcItems.map(it => {
+            const numQty = Number(it.qty);
+            const finalQty = (!isNaN(numQty) && numQty > 0)
+                ? String(numQty * qtyMult)
+                : (qtyMult > 1 ? `${it.qty} (×${qtyMult})` : String(it.qty || ''));
+            return { item: it.item, len: it.len || '', qty: finalQty };
+        });
+        const minRowsPerCol = Math.max(10, Math.ceil(expanded.length / 2));
+        const leftRows = [];
+        const rightRows = [];
+        for (let i = 0; i < minRowsPerCol; i++) {
+            const lItem = expanded[i];
+            leftRows.push({ no: i + 1, item: lItem ? lItem.item : '', len: lItem ? lItem.len : '', qty: lItem ? lItem.qty : '' });
+            const rItem = expanded[minRowsPerCol + i];
+            rightRows.push({ no: minRowsPerCol + i + 1, item: rItem ? rItem.item : '', len: rItem ? rItem.len : '', qty: rItem ? rItem.qty : '' });
+        }
+
+        return `
+            <div class="ozwd-sheet" data-gswd-page="4">
+                <!-- TOP DARK BANNER -->
+                <div class="ozwd-banner">
+                    <div style="display:flex; align-items:center; gap:10px;">
+                        <div style="width:32px; height:32px; border-radius:6px; background:#2563eb; color:#fff; font-weight:900; font-size:14px; display:flex; align-items:center; justify-content:center;">GS</div>
+                        <div>
+                            <div class="ozwd-banner-title">${esc(d.pcOrderTitle)} — POWDER COATING ORDER</div>
+                            <div class="ozwd-banner-sub">GS WORLD PTY LTD · OFFICIAL SUBCONTRACTOR COATING SHEET · PAGE 4 OF 4</div>
+                        </div>
+                    </div>
+                    <div class="ozwd-banner-right">
+                        <span class="ozwd-pill ozwd-pill-sky ozwd-mono">${esc(d.jobNo)}</span>
+                        <span class="ozwd-pill ozwd-pill-amber">SCOPE: ${esc(ot.pcScope)}</span>
+                    </div>
+                </div>
+
+                <!-- CLEAN COATING ORDER METADATA STRIP -->
+                <div class="ozwd-meta-strip" style="grid-template-columns: 1fr 1.6fr 1.2fr 1.6fr 0.9fr; margin-bottom:8px;">
+                    <div class="ozwd-meta-cell">
+                        <div class="ozwd-meta-lbl">DATE</div>
+                        <div class="ozwd-meta-val ozwd-mono">${esc(d.dateStr)}</div>
+                    </div>
+                    <div class="ozwd-meta-cell">
+                        <div class="ozwd-meta-lbl">TO (COATER / LOCATION)</div>
+                        <div class="ozwd-meta-val">${esc(d.pcLocation)}</div>
+                    </div>
+                    <div class="ozwd-meta-cell">
+                        <div class="ozwd-meta-lbl">JOB NUMBER</div>
+                        <div class="ozwd-meta-val ozwd-mono" style="color:#1d4ed8; font-size:14px;">${esc(d.jobNo)}</div>
+                    </div>
+                    <div class="ozwd-meta-cell" style="background:#fefce8;">
+                        <div class="ozwd-meta-lbl">POWDER COAT COLOUR</div>
+                        <div class="ozwd-meta-val" style="font-size:14px;">${esc(d.pcColor)}</div>
+                    </div>
+                    <div class="ozwd-meta-cell" style="align-items:center; background:#f8fafc;">
+                        <div class="ozwd-meta-lbl">TOTAL LINES</div>
+                        <div class="ozwd-meta-val ozwd-mono">${expanded.length} ITEMS</div>
+                    </div>
+                </div>
+
+                ${expanded.length === 0 ? `
+                    <div style="border:1.5px dashed #94a3b8; border-radius:6px; padding:28px; text-align:center; background:#f8fafc; font-weight:900; font-size:14px; color:#475569; margin-bottom:10px;">
+                        NO POWDER COATING ITEMS (POWDER COAT = ${esc(d.pcApplied)})
+                    </div>
+                ` : `
+                    <table class="ozwd-tbl">
+                        <tr>
+                            <th style="width:3.5%;">NO</th>
+                            <th style="width:25%; text-align:left; padding-left:6px;">ITEM DESCRIPTION</th>
+                            <th style="width:9%; text-align:right; padding-right:8px;">LENGTH</th>
+                            <th style="width:5.5%;">QTY</th>
+                            <th style="width:7%;">REMARK</th>
+                            <th class="ozwd-col-sep" style="width:3.5%;">NO</th>
+                            <th style="width:25%; text-align:left; padding-left:6px;">ITEM DESCRIPTION</th>
+                            <th style="width:9%; text-align:right; padding-right:8px;">LENGTH</th>
+                            <th style="width:5.5%;">QTY</th>
+                            <th style="width:7%;">REMARK</th>
+                        </tr>
+                        ${leftRows.map((lr, idx) => {
+                            const rr = rightRows[idx];
+                            const hasL = Boolean(lr.item);
+                            const hasR = Boolean(rr.item);
+                            return `
+                                <tr style="height:25px;">
+                                    <td class="ozwd-mono" style="color:#64748b; font-size:10px; font-weight:800;">${lr.no}</td>
+                                    <td style="text-align:left; padding-left:6px; font-weight:800; font-size:10.5px;">${esc(lr.item)}</td>
+                                    <td class="${hasL ? 'ozwd-len-cell' : ''}" style="font-size:11.5px;">${esc(lr.len)}</td>
+                                    <td>${hasL ? `<span class="ozwd-qty-pill">${esc(lr.qty)}</span>` : ''}</td>
+                                    <td></td>
+                                    <td class="ozwd-col-sep ozwd-mono" style="color:#64748b; font-size:10px; font-weight:800;">${rr.no}</td>
+                                    <td style="text-align:left; padding-left:6px; font-weight:800; font-size:10.5px;">${esc(rr.item)}</td>
+                                    <td class="${hasR ? 'ozwd-len-cell' : ''}" style="font-size:11.5px;">${esc(rr.len)}</td>
+                                    <td>${hasR ? `<span class="ozwd-qty-pill">${esc(rr.qty)}</span>` : ''}</td>
+                                    <td></td>
+                                </tr>
+                            `;
+                        }).join('')}
+                    </table>
+                `}
+
+                <div style="display:flex; justify-content:space-between; align-items:flex-end; flex-wrap:wrap; gap:14px; margin-top:12px; padding-top:10px; border-top:1.5px solid #cbd5e1;">
+                    <div style="text-align:left;">
+                        <div style="font-size:13.5px; font-weight:900; color:#0f172a;">GS World Pty Ltd</div>
+                        <div style="font-size:10.5px; color:#475569; margin-top:2px;">40 Harley Crescent Condell Park NSW 2200 · Phone: 9791-1533 · Fax: 9791-9433 · Email: admin@gsworld.com.au</div>
+                    </div>
+                    <div style="display:flex; gap:20px; font-weight:800; font-size:11.5px; color:#0f172a;">
+                        <div>SIGNATURE <span style="display:inline-block; width:165px; border-bottom:1.5px solid #0f172a; margin-left:6px;"></span></div>
+                        <div>PICK UP <span style="display:inline-block; width:165px; border-bottom:1.5px solid #0f172a; margin-left:6px;"></span></div>
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
     const WD_HANDOFF_STORAGE_KEY = 'gsworld_wd_handoff_map_v1';
 
     function writeWorkDirectionHandoff(job, order = null, itemObj = null) {
@@ -5217,6 +7652,16 @@
                 + renderGrandLouvrePage3Html(d)
                 + renderGrandLouvrePage4Html(d);
         }
+        if (d.isOztechTera && d.oztechTera) {
+            if (activeTab === '1') return renderOztechTeraPage1Html(d, canEdit);
+            if (activeTab === '2') return renderOztechTeraPage2Html(d);
+            if (activeTab === '3') return renderOztechTeraPage3Html(d);
+            if (activeTab === '4') return renderOztechTeraPage4Html(d);
+            return renderOztechTeraPage1Html(d, canEdit)
+                + renderOztechTeraPage2Html(d)
+                + renderOztechTeraPage3Html(d)
+                + renderOztechTeraPage4Html(d);
+        }
         if (activeTab === '1') return renderPage1Html(d, canEdit);
         if (activeTab === '2') return renderPage2Html(d);
         if (activeTab === '3') return renderPage3Html(d);
@@ -5239,29 +7684,45 @@
             'lfPostBaseType', 'lfAngleBar100x150', 'lfGutterLighting', 'lfDimmer',
             'lfW1', 'lfW2', 'lfW3',
             'glFrontHeight', 'glPostLenReduce', 'glPostQtyReduce',
-            'glPostBaseType', 'glGutterLighting', 'glDimmer', 'glMotorType', 'glMotorBrand'
+            'glPostBaseType', 'glGutterLighting', 'glDimmer', 'glMotorType', 'glMotorBrand',
+            'otWidth', 'otProj', 'otModule', 'otStructureType', 'otRadius', 'otSideRafterBase', 'otIziProjType', 'otHangKitQty', 'otCantileverRodSize', 'otBackHeight', 'otFrontHeight', 'otSideRafterQty', 'otSideRafterSupportQty',
+            'otLedType', 'otDimmerMode', 'otUniLedMode', 'otGutterType', 'otBracketType',
+            'otAddMiddleBar', 'otExtraTopSup', 'otBackFlapRemove',
+            'otOverhang', 'otOverhangLeft', 'otOverhangRight',
+            'otModuleEven', 'otLeftModuleMm', 'otMidModuleMm', 'otRightModuleMm',
+            'otPostSizeReduce', 'otPostQtyReduce', 'otDoubleHangQty', 'otCouplingProfile', 'otPostBaseType',
+            'otPcScope', 'otOpSide', 'otMotorBrand'
         ]);
 
         const renderView = () => {
             const canEdit = canCurrentUserEditWorkDirection();
             const d = deriveWorkDirectionData(job, order, itemObj);
-            const isFourPageLouvre = Boolean((d.isLouvreFlex && d.louvreFlex) || (d.isGrandLouvre && d.grandLouvre));
-            const tabs = isFourPageLouvre
+            const isOztechTeraPack = Boolean(d.isOztechTera && d.oztechTera);
+            const isFourPageLouvre = Boolean((d.isLouvreFlex && d.louvreFlex) || (d.isGrandLouvre && d.grandLouvre) || isOztechTeraPack);
+            const tabs = isOztechTeraPack
                 ? [
                     { key: 'all', label: 'All 4 Pages' },
-                    { key: '1', label: '1. Work Direction & Plan' },
+                    { key: '1', label: '1. Work Direction & Fabric' },
                     { key: '2', label: '2. Profiles (Cutting List)' },
-                    { key: '3', label: '3. Parts & Part Box' },
+                    { key: '3', label: '3. Accessories & LED / Motor' },
                     { key: '4', label: '4. Powder Coating Order' }
                 ]
-                : [
-                    { key: 'all', label: 'All 5 Pages' },
-                    { key: '1', label: '1. Work Direction' },
-                    { key: '2', label: '2. Bracket & Fabric Pos' },
-                    { key: '3', label: '3. Profile Info' },
-                    { key: '4', label: '4. Parts Info (BOM)' },
-                    { key: '5', label: '5. Powder Coating Order' }
-                ];
+                : (isFourPageLouvre
+                    ? [
+                        { key: 'all', label: 'All 4 Pages' },
+                        { key: '1', label: '1. Work Direction & Plan' },
+                        { key: '2', label: '2. Profiles (Cutting List)' },
+                        { key: '3', label: '3. Parts & Part Box' },
+                        { key: '4', label: '4. Powder Coating Order' }
+                    ]
+                    : [
+                        { key: 'all', label: 'All 5 Pages' },
+                        { key: '1', label: '1. Work Direction' },
+                        { key: '2', label: '2. Bracket & Fabric Pos' },
+                        { key: '3', label: '3. Profile Info' },
+                        { key: '4', label: '4. Parts Info (BOM)' },
+                        { key: '5', label: '5. Powder Coating Order' }
+                    ]);
 
             const pagesHtml = renderWorkDirectionPagesHtml(d, activeTab, canEdit);
 
@@ -5453,6 +7914,11 @@
         deriveWorkDirectionData,
         computeLouvreFlexSpec,
         computeGrandLouvreSpec,
+        computeOztechTeraSpec,
+        computeOztechIziSpec: (p = {}) => computeOztechTeraSpec({ ...p, isIzi: true }),
+        computeOztechMuseSpec: (p = {}) => computeOztechTeraSpec({ ...p, isMuse: true }),
+        computeOztechHarbourSpec: (p = {}) => computeOztechTeraSpec({ ...p, isHarbour: true }),
+        computeOztechHaloSpec: (p = {}) => computeOztechTeraSpec({ ...p, isHalo: true }),
         mountWorkDirectionIntoContainer,
         printFullWorkDirection,
         openWorkDirectionInNewTab,
