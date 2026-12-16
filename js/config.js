@@ -75,7 +75,7 @@ const ERP_EMPLOYEE_ACCOUNTS = [
         role: 'Admin',
         role_label: 'System Admin / Management',
         badge_color: '#2563eb',
-        allowed_views: ['dashboard', 'contacts', 'orders', 'workstatus', 'inventory', 'analysis', 'accounting', 'settings'],
+        allowed_views: ['dashboard', 'contacts', 'orders', 'workstatus', 'inventory', 'analysis', 'accounting', 'settings', 'schedule'],
         default_view: 'dashboard',
         description: 'Full access to all modules, pricing, discounts, work orders & accounting',
         description_ko: '전 모듈 열람/수정, 단가/할인 설정, 작업지시서 및 회계 승인 권한'
@@ -88,7 +88,7 @@ const ERP_EMPLOYEE_ACCOUNTS = [
         role: 'Factory Worker',
         role_label: 'Factory Worker (Production)',
         badge_color: '#d97706',
-        allowed_views: ['dashboard', 'workstatus', 'inventory', 'analysis'],
+        allowed_views: ['dashboard', 'workstatus', 'inventory', 'analysis', 'schedule'],
         default_view: 'dashboard',
         description: 'Dashboard low-stock/issue alerts, 6-stage production board, job sheets & inventory',
         description_ko: '대시보드 부족재고/이슈 알림, 6단계 공정 보드, 작업지시서 및 파트 재고 확인'
@@ -101,7 +101,7 @@ const ERP_EMPLOYEE_ACCOUNTS = [
         role: 'Accounting',
         role_label: 'Accounting Staff',
         badge_color: '#7c3aed',
-        allowed_views: ['dashboard', 'contacts', 'orders', 'accounting', 'analysis'],
+        allowed_views: ['dashboard', 'contacts', 'orders', 'accounting', 'analysis', 'schedule'],
         default_view: 'accounting',
         description: 'A/R balance, custom payments, sales reports & customer credit management',
         description_ko: '미수금(A/R Balance), 고객 결제(Custom Payment), 매출 리포트 및 거래처 신용 관리'
@@ -114,7 +114,7 @@ const ERP_EMPLOYEE_ACCOUNTS = [
         role: 'Sales/Office',
         role_label: 'Sales / Office Staff',
         badge_color: '#059669',
-        allowed_views: ['dashboard', 'contacts', 'orders', 'workstatus', 'inventory', 'analysis'],
+        allowed_views: ['dashboard', 'contacts', 'orders', 'workstatus', 'inventory', 'analysis', 'schedule'],
         default_view: 'orders',
         description: 'Customer cards, order entry, portal order approval, job sheet generation & dispatch tracking',
         description_ko: '고객 카드 관리, 오더/온라인 포탈 접수 승인, 작업지시서 발행 및 출고 일정 확인'
@@ -129,7 +129,7 @@ const ERP_EMPLOYEE_LEVELS = {
         label_ko: 'Level A — 최고 권한 등급 (전체 시스템 엑세스)',
         description: 'Full access to all system modules, pricing, settings, accounting & work directions',
         description_ko: '시스템의 모든 부분을 엑세스 할 수 있는 최고 권한 등급',
-        allowed_views: ['dashboard', 'contacts', 'orders', 'workstatus', 'inventory', 'analysis', 'accounting', 'settings'],
+        allowed_views: ['dashboard', 'contacts', 'orders', 'workstatus', 'inventory', 'analysis', 'accounting', 'settings', 'schedule'],
         default_view: 'dashboard',
         is_admin: true,
         bg: '#eff6ff',
@@ -141,7 +141,7 @@ const ERP_EMPLOYEE_LEVELS = {
         label_ko: 'Level B — 회사 회계 정보 열람 등급',
         description: 'Access to company accounting, A/R balance, payments, sales reports, contacts & orders',
         description_ko: '회사의 회계 정보(미수금, 결제, 매출 리포트) 및 관련 내역 열람 등급',
-        allowed_views: ['dashboard', 'contacts', 'orders', 'accounting', 'analysis'],
+        allowed_views: ['dashboard', 'contacts', 'orders', 'accounting', 'analysis', 'schedule'],
         default_view: 'accounting',
         is_admin: false,
         bg: '#f5f3ff',
@@ -153,7 +153,7 @@ const ERP_EMPLOYEE_LEVELS = {
         label_ko: 'Level C — 작업현황·재고현황·3D맵 권한',
         description: 'Access to Dashboard, Job Status, Inventory Status & 3D Map (Contacts, Orders, Analysis, Profile DB & Part DB restricted)',
         description_ko: '대시보드, 작업현황, Inventory Status, 3D MAP 열람 등급 (Contacts, Orders, Analysis, Profile DB, Part DB 제한)',
-        allowed_views: ['dashboard', 'workstatus', 'inventory'],
+        allowed_views: ['dashboard', 'workstatus', 'inventory', 'schedule'],
         restricted_inv_tabs: ['profiles', 'parts'],
         default_view: 'dashboard',
         is_admin: false,
@@ -166,7 +166,7 @@ const ERP_EMPLOYEE_LEVELS = {
         label_ko: 'Level D — 추후 기능 및 제한 설정',
         description: 'Reserved for future feature & permission restrictions (Level D)',
         description_ko: '추후 기능 및 세부 제한 설정 등급 (Level D)',
-        allowed_views: ['dashboard', 'contacts', 'orders', 'workstatus', 'analysis'],
+        allowed_views: ['dashboard', 'contacts', 'orders', 'workstatus', 'analysis', 'schedule'],
         default_view: 'dashboard',
         is_admin: false,
         bg: '#f0f9ff',
@@ -178,7 +178,7 @@ const ERP_EMPLOYEE_LEVELS = {
         label_ko: 'Level E — 추후 기능 및 제한 설정',
         description: 'Reserved for future feature & permission restrictions (Level E)',
         description_ko: '추후 기능 및 세부 제한 설정 등급 (Level E)',
-        allowed_views: ['dashboard', 'workstatus', 'inventory', 'analysis'],
+        allowed_views: ['dashboard', 'workstatus', 'inventory', 'analysis', 'schedule'],
         default_view: 'dashboard',
         is_admin: false,
         bg: '#fefce8',
@@ -190,7 +190,7 @@ const ERP_EMPLOYEE_LEVELS = {
         label_ko: 'Level F — 작업지시서 내용 확인 전용 등급',
         description: 'Restricted strictly to viewing Factory Work Directions (Work Status)',
         description_ko: '작업지시서(Work Direction)에 대한 내용만 확인 가능한 등급',
-        allowed_views: ['workstatus'],
+        allowed_views: ['workstatus', 'schedule'],
         default_view: 'workstatus',
         is_admin: false,
         bg: '#fffbeb',
@@ -200,16 +200,16 @@ const ERP_EMPLOYEE_LEVELS = {
 
 // Allowed modules per role / level
 const ERP_ROLE_PERMISSIONS = {
-    'Level A': ['dashboard', 'contacts', 'orders', 'workstatus', 'inventory', 'analysis', 'accounting', 'settings'],
-    'Level B': ['dashboard', 'contacts', 'orders', 'accounting', 'analysis'],
-    'Level C': ['dashboard', 'workstatus', 'inventory'],
-    'Level D': ['dashboard', 'contacts', 'orders', 'workstatus', 'analysis'],
-    'Level E': ['dashboard', 'workstatus', 'inventory', 'analysis'],
-    'Level F': ['workstatus'],
-    'Admin': ['dashboard', 'contacts', 'orders', 'workstatus', 'inventory', 'analysis', 'accounting', 'settings'],
-    'Factory Worker': ['workstatus'],
-    'Accounting': ['dashboard', 'contacts', 'orders', 'accounting', 'analysis'],
-    'Sales/Office': ['dashboard', 'contacts', 'orders', 'workstatus', 'inventory', 'analysis']
+    'Level A': ['dashboard', 'contacts', 'orders', 'workstatus', 'inventory', 'analysis', 'accounting', 'settings', 'schedule'],
+    'Level B': ['dashboard', 'contacts', 'orders', 'accounting', 'analysis', 'schedule'],
+    'Level C': ['dashboard', 'workstatus', 'inventory', 'schedule'],
+    'Level D': ['dashboard', 'contacts', 'orders', 'workstatus', 'analysis', 'schedule'],
+    'Level E': ['dashboard', 'workstatus', 'inventory', 'analysis', 'schedule'],
+    'Level F': ['workstatus', 'schedule'],
+    'Admin': ['dashboard', 'contacts', 'orders', 'workstatus', 'inventory', 'analysis', 'accounting', 'settings', 'schedule'],
+    'Factory Worker': ['workstatus', 'schedule'],
+    'Accounting': ['dashboard', 'contacts', 'orders', 'accounting', 'analysis', 'schedule'],
+    'Sales/Office': ['dashboard', 'contacts', 'orders', 'workstatus', 'inventory', 'analysis', 'schedule']
 };
 
 // Product Base Pricing & Specification Presets ($AUD)

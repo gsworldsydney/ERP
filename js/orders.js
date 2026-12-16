@@ -124,6 +124,23 @@ function hydrateCalcSpecStateFromOrderItem(item, parentOrder = null) {
         } else if (calcSpecState.widthMm > 9000) calcSpecState.oztechModule = 'triple';
         else if (calcSpecState.widthMm > 5000) calcSpecState.oztechModule = 'double';
         else calcSpecState.oztechModule = 'single';
+
+        const savedModCount = calcSpecState.oztechModule === 'triple' ? 3 : (calcSpecState.oztechModule === 'double' ? 2 : 1);
+        const savedSizeMode = String(spec.oztech_module_size_mode ?? ord.oztech_module_size_mode ?? 'EVEN').trim().toUpperCase();
+        const savedWidthsRaw = Array.isArray(spec.oztech_module_widths)
+            ? spec.oztech_module_widths
+            : (Array.isArray(ord.oztech_module_widths) ? ord.oztech_module_widths : []);
+        const savedWidthsClean = savedWidthsRaw.map(v => Math.round(Number(v) || 0)).filter(v => v > 0);
+        if (savedModCount >= 2 && savedSizeMode === 'UNEVEN' && savedWidthsClean.length === savedModCount) {
+            calcSpecState.oztechModuleSizeMode = 'UNEVEN';
+            calcSpecState.oztechModuleWidths = savedWidthsClean;
+        } else {
+            calcSpecState.oztechModuleSizeMode = 'EVEN';
+            calcSpecState.oztechModuleWidths = [];
+        }
+    } else {
+        calcSpecState.oztechModuleSizeMode = 'EVEN';
+        calcSpecState.oztechModuleWidths = [];
     }
 
     calcSpecState.oztechFrontHeightMm = spec.front_height_mm ? String(spec.front_height_mm) : '';
@@ -1327,6 +1344,138 @@ function getLouvreFlexModuleByWidth(widthMm) {
     return LOUVRE_FLEX_MODULES[2];
 }
 
+// Helper: OZTECH Module Count & Even/Uneven Width Split Helpers
+function getOztechModuleCount(modStr) {
+    const clean = String(modStr || '').trim().toLowerCase();
+    if (clean === 'triple' || clean === '3') return 3;
+    if (clean === 'double' || clean === '2') return 2;
+    return 1;
+}
+
+function buildEvenOztechModuleWidths(totalWidthMm, modCount) {
+    const cnt = Math.max(1, parseInt(modCount, 10) || 1);
+    const total = Math.max(0, Math.round(Number(totalWidthMm) || 0));
+    if (cnt === 1) return [total];
+    const base = Math.floor(total / cnt);
+    const rem = total - base * cnt;
+    const arr = [];
+    for (let i = 0; i < cnt; i++) {
+        arr.push(base + (i < rem ? 1 : 0));
+    }
+    return arr;
+}
+
+function getOztechRafterSystemWidth(s, readFromDom = true) {
+    const totalW = Math.max(0, Math.round(Number(s.widthMm) || 0));
+    let ohL = 0;
+    let ohR = 0;
+    if (s.category === 'OZTECH' && s.oztechOverhang) {
+        const domL = readFromDom ? document.getElementById('ordOzOverhangLeftMm') : null;
+        const domR = readFromDom ? document.getElementById('ordOzOverhangRightMm') : null;
+        ohL = Math.max(0, parseInt(domL ? domL.value : s.oztechOverhangLeftMm, 10) || 0);
+        ohR = Math.max(0, parseInt(domR ? domR.value : s.oztechOverhangRightMm, 10) || 0);
+    }
+    const rafterWidth = Math.max(0, totalW - ohL - ohR);
+    return { totalW, ohL, ohR, rafterWidth };
+}
+
+function getActiveOztechModuleWidths(s, readFromDom = true) {
+    const modCount = getOztechModuleCount(s.oztechModule);
+    const { rafterWidth } = getOztechRafterSystemWidth(s, readFromDom);
+    if (modCount < 2) return [rafterWidth];
+    if (s.oztechModuleSizeMode !== 'UNEVEN') {
+        return buildEvenOztechModuleWidths(rafterWidth, modCount);
+    }
+    const vals = [];
+    for (let i = 0; i < modCount; i++) {
+        const domEl = readFromDom ? document.getElementById(`ordOzModWidth${i + 1}`) : null;
+        if (domEl) {
+            const parsed = parseInt(domEl.value, 10);
+            vals.push(isNaN(parsed) ? 0 : Math.max(0, parsed));
+        } else {
+            const stVal = Array.isArray(s.oztechModuleWidths) ? parseInt(s.oztechModuleWidths[i], 10) : NaN;
+            vals.push(isNaN(stVal) ? 0 : Math.max(0, stVal));
+        }
+    }
+    return vals;
+}
+
+function updateOztechModuleSizeLiveUi() {
+    const s = calcSpecState;
+    if (s.category !== 'OZTECH') return;
+    const modCount = getOztechModuleCount(s.oztechModule);
+    if (modCount < 2) return;
+    const { totalW, ohL, ohR, rafterWidth } = getOztechRafterSystemWidth(s, true);
+    const hasOh = (ohL > 0 || ohR > 0);
+    const targetDescEn = hasOh
+        ? `Rafter Width: ${rafterWidth.toLocaleString()} mm (${totalW.toLocaleString()} − O.H L:${ohL} / R:${ohR})`
+        : `Total Width: ${rafterWidth.toLocaleString()} mm`;
+    const targetDescKo = hasOh
+        ? `라프터 너비: ${rafterWidth.toLocaleString()} mm (${totalW.toLocaleString()} − O.H 좌:${ohL} / 우:${ohR})`
+        : `총 너비: ${rafterWidth.toLocaleString()} mm`;
+
+    const targetLblEl = document.getElementById('ordOzModuleTargetLabel');
+    if (targetLblEl) {
+        targetLblEl.textContent = tOrders(targetDescEn, targetDescKo);
+    }
+
+    const evenPreviewEl = document.getElementById('ordOzEvenPreviewText');
+    if (evenPreviewEl) {
+        const evenArr = buildEvenOztechModuleWidths(rafterWidth, modCount);
+        evenPreviewEl.textContent = `${evenArr.map(v => v.toLocaleString()).join(' + ')} mm = ${rafterWidth.toLocaleString()} mm${hasOh ? ` (O.H L:${ohL}/R:${ohR})` : ''}`;
+    }
+
+    const statusEl = document.getElementById('ordOzModuleSumStatus');
+    if (statusEl && s.oztechModuleSizeMode === 'UNEVEN') {
+        const widths = getActiveOztechModuleWidths(s, true);
+        const sumW = widths.reduce((acc, v) => acc + v, 0);
+        const hasZero = widths.some(v => v <= 0);
+        const diff = sumW - rafterWidth;
+        const isMatch = !hasZero && diff === 0 && rafterWidth > 0;
+
+        if (isMatch) {
+            statusEl.innerHTML = `
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; padding:6px 10px; border-radius:6px; background:#ecfdf5; border:1px solid #a7f3d0; color:#047857; font-size:12px; font-weight:700;">
+                    <span>✓ ${tOrders(`Module Sum: ${sumW.toLocaleString()} mm = ${targetDescEn} (Matched)`, `모듈 합계: ${sumW.toLocaleString()} mm = ${targetDescKo} (일치)`)}</span>
+                </div>
+            `;
+        } else {
+            const diffStr = diff > 0 ? `+${diff.toLocaleString()} mm` : `${diff.toLocaleString()} mm`;
+            const msg = hasZero
+                ? tOrders(
+                    `Every module width must be greater than 0 mm. (Sum: ${sumW.toLocaleString()} mm / ${targetDescEn})`,
+                    `각 모듈 너비는 0mm보다 커야 합니다. (현재 합계: ${sumW.toLocaleString()} mm / ${targetDescKo})`
+                )
+                : tOrders(
+                    `Module Sum (${sumW.toLocaleString()} mm) ≠ ${targetDescEn} · Diff: ${diffStr}`,
+                    `모듈 합계(${sumW.toLocaleString()} mm)가 ${targetDescKo}와 일치하지 않습니다 · 차이: ${diffStr}`
+                );
+            statusEl.innerHTML = `
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; padding:6px 10px; border-radius:6px; background:#fef2f2; border:1px solid #fecaca; color:#dc2626; font-size:12px; font-weight:700;">
+                    <span>⚠️ ${msg}</span>
+                    <button type="button" id="btnOzModAutoBalance" style="padding:3px 9px; border-radius:5px; border:1px solid #f87171; background:#ffffff; color:#b91c1c; font-size:11px; font-weight:800; cursor:pointer; white-space:nowrap;">
+                        ${tOrders(`Auto-fill Module ${modCount}`, `모듈 ${modCount} 자동 맞춤`)}
+                    </button>
+                </div>
+            `;
+            const autoBtn = document.getElementById('btnOzModAutoBalance');
+            if (autoBtn) {
+                autoBtn.addEventListener('click', () => {
+                    const cur = getActiveOztechModuleWidths(s, true);
+                    const sumPrev = cur.slice(0, modCount - 1).reduce((a, b) => a + b, 0);
+                    const lastVal = Math.max(0, rafterWidth - sumPrev);
+                    cur[modCount - 1] = lastVal;
+                    s.oztechModuleWidths = cur;
+                    const lastInp = document.getElementById(`ordOzModWidth${modCount}`);
+                    if (lastInp) lastInp.value = String(lastVal);
+                    updateOztechModuleSizeLiveUi();
+                    recalculateNewOrderForm('spec');
+                });
+            }
+        }
+    }
+}
+
 // Holds multiple product line items added to a single Sales# before saving
 let currentSalesOrderItems = [];
 
@@ -1342,6 +1491,8 @@ let calcSpecState = {
     oztechGroup: 'IZI',
     oztechModel: 'oztech_izi_wall_bracket',
     oztechModule: 'single',
+    oztechModuleSizeMode: 'EVEN',
+    oztechModuleWidths: [],
     oztechOverhang: false,
     oztechOverhangLeftMm: 0,
     oztechOverhangRightMm: 0,
@@ -2166,6 +2317,7 @@ function renderOrderListTabHtml(orders) {
                                             ${it.width_mm} × ${it.drop_mm} mm · <span style="color:#0f172a;">${it.qty || 1} EA</span>
                                             ${it.arm_length_summary ? `<div style="font-size:11px; color:#1d4ed8; font-weight:700; margin-top:2px;">${escapeOrdersHtml(it.arm_length_summary)}</div>` : ''}
                                             ${it.overhang_summary ? `<div style="font-size:11px; color:#0369a1; font-weight:700; margin-top:2px;">${escapeOrdersHtml(it.overhang_summary)}</div>` : ''}
+                                    ${it.oztech_module_widths_summary ? `<div style="font-size:11px; color:#4f46e5; font-weight:700; margin-top:2px;">Module: ${escapeOrdersHtml(it.oztech_module_widths_summary)}</div>` : ''}
                                             ${it.height_summary ? `<div style="font-size:11px; color:#1d4ed8; font-weight:700; margin-top:2px;">${escapeOrdersHtml(it.height_summary)}</div>` : ''}
                                     ${Number(it.excluded_post_qty) > 0 ? `<div style="font-size:11px; color:#059669; font-weight:700; margin-top:2px;">Excluded Posts: -${Number(it.excluded_post_qty)} EA</div>` : ''}
                                         </td>
@@ -3348,6 +3500,66 @@ function renderCalcSpecControls() {
                         </div>
                     `}
 
+                    <!-- Row 1.5 (OZTECH 2-Module / 3-Module Only): MODULE SIZE (EVEN / UNEVEN) + Divider before FABRIC -->
+                    ${(s.category === 'OZTECH' && (s.oztechModule === 'double' || s.oztechModule === 'triple')) ? (() => {
+                        const modCount = getOztechModuleCount(s.oztechModule);
+                        const isUneven = s.oztechModuleSizeMode === 'UNEVEN';
+                        const { totalW, ohL, ohR, rafterWidth } = getOztechRafterSystemWidth(s, false);
+                        const hasOh = (ohL > 0 || ohR > 0);
+                        const evenSplit = buildEvenOztechModuleWidths(rafterWidth, modCount);
+                        if (isUneven && (!Array.isArray(s.oztechModuleWidths) || s.oztechModuleWidths.length !== modCount)) {
+                            s.oztechModuleWidths = [...evenSplit];
+                        }
+                        const modLabels = modCount === 3
+                            ? [
+                                tOrders('Module 1 — Left (mm)', '모듈 1 — 좌측 (mm)'),
+                                tOrders('Module 2 — Middle (mm)', '모듈 2 — 중앙 (mm)'),
+                                tOrders('Module 3 — Right (mm)', '모듈 3 — 우측 (mm)')
+                            ]
+                            : [
+                                tOrders('Module 1 — Left (mm)', '모듈 1 — 좌측 (mm)'),
+                                tOrders('Module 2 — Right (mm)', '모듈 2 — 우측 (mm)')
+                            ];
+                        const unevenInputsHtml = isUneven ? `
+                            <div style="display:grid; grid-template-columns: repeat(${modCount}, minmax(130px, 1fr)); gap:12px; margin-top:10px;">
+                                ${modLabels.map((lbl, i) => `
+                                    <div>
+                                        <label for="ordOzModWidth${i + 1}" style="display:block; font-size:11px; font-weight:800; color:#1e40af; margin-bottom:4px;">${lbl}</label>
+                                        <input type="number" id="ordOzModWidth${i + 1}" class="ord-oz-mod-width-input" data-mod-idx="${i}" min="100" max="15000" step="10" value="${Number(s.oztechModuleWidths[i]) || 0}" style="width:100%; height:36px; box-sizing:border-box; padding:0 10px; border:1.5px solid #60a5fa; border-radius:6px; font-size:13px; font-weight:700; background:#eff6ff; color:#0f172a;">
+                                    </div>
+                                `).join('')}
+                            </div>
+                            <div id="ordOzModuleSumStatus" style="margin-top:8px;"></div>
+                        ` : '';
+                        return `
+                            <div id="ordOzModuleSizeBox" style="padding:10px 12px; border-radius:8px; background:#f8fafc; border:1px solid #e2e8f0;">
+                                <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+                                    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                                        <span style="font-size:11.5px; font-weight:800; color:#334155; letter-spacing:0.02em;">MODULE SIZE (${modCount} MODULES)</span>
+                                        <div style="display:inline-flex; gap:6px;">
+                                            <button type="button" class="ord-pill-btn calc-oz-modsize-btn ${!isUneven ? 'active' : ''}" data-modsize="EVEN" style="padding:5px 14px; font-size:12px;">EVEN</button>
+                                            <button type="button" class="ord-pill-btn calc-oz-modsize-btn ${isUneven ? 'active' : ''}" data-modsize="UNEVEN" style="padding:5px 14px; font-size:12px;">UNEVEN</button>
+                                        </div>
+                                    </div>
+                                    ${!isUneven ? `
+                                        <span style="font-size:12px; font-weight:700; color:#475569; background:#e2e8f0; padding:3px 9px; border-radius:999px;">
+                                            ${tOrders('Equal Split:', '균등 분할:')} <strong id="ordOzEvenPreviewText" style="color:#0f172a;">${evenSplit.map(v => v.toLocaleString()).join(' + ')} mm = ${rafterWidth.toLocaleString()} mm${hasOh ? ` (O.H L:${ohL}/R:${ohR})` : ''}</strong>
+                                        </span>
+                                    ` : `
+                                        <span id="ordOzModuleTargetLabel" style="font-size:11.5px; font-weight:700; color:#1d4ed8;">
+                                            ${hasOh
+                                                ? tOrders(`Rafter Width: ${rafterWidth.toLocaleString()} mm (${totalW.toLocaleString()} − O.H L:${ohL} / R:${ohR})`, `라프터 너비: ${rafterWidth.toLocaleString()} mm (${totalW.toLocaleString()} − O.H 좌:${ohL} / 우:${ohR})`)
+                                                : tOrders(`Total Width: ${rafterWidth.toLocaleString()} mm`, `총 너비: ${rafterWidth.toLocaleString()} mm`)
+                                            }
+                                        </span>
+                                    `}
+                                </div>
+                                ${unevenInputsHtml}
+                            </div>
+                            <hr style="border:none; border-top:1.5px solid #cbd5e1; margin:0;">
+                        `;
+                    })() : ''}
+
                     <!-- Row 2: Fabric / Blades -->
                     ${fabricRowHtml}
 
@@ -3673,10 +3885,53 @@ function bindCalcSpecControlEvents() {
             const maxW = mCfg.overhangMaxWidth || mCfg.maxWidth || 15000;
             if (s.widthMm < minW) s.widthMm = minW;
             if (s.widthMm > maxW) s.widthMm = mCfg.maxWidth || maxW;
+            const newCnt = getOztechModuleCount(s.oztechModule);
+            if (newCnt < 2) {
+                s.oztechModuleSizeMode = 'EVEN';
+                s.oztechModuleWidths = [];
+            } else if (s.oztechModuleSizeMode === 'UNEVEN') {
+                const { rafterWidth } = getOztechRafterSystemWidth(s, false);
+                s.oztechModuleWidths = buildEvenOztechModuleWidths(rafterWidth, newCnt);
+            }
             renderCalcSpecControls();
             recalculateNewOrderForm('spec');
         });
     });
+
+    document.querySelectorAll('.calc-oz-modsize-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const nextMode = btn.dataset.modsize === 'UNEVEN' ? 'UNEVEN' : 'EVEN';
+            if (s.oztechModuleSizeMode === nextMode) return;
+            s.oztechModuleSizeMode = nextMode;
+            const cnt = getOztechModuleCount(s.oztechModule);
+            if (nextMode === 'UNEVEN' && cnt >= 2) {
+                if (!Array.isArray(s.oztechModuleWidths) || s.oztechModuleWidths.length !== cnt) {
+                    const { rafterWidth } = getOztechRafterSystemWidth(s, true);
+                    s.oztechModuleWidths = buildEvenOztechModuleWidths(rafterWidth, cnt);
+                }
+            }
+            renderCalcSpecControls();
+            recalculateNewOrderForm('spec');
+        });
+    });
+
+    document.querySelectorAll('.ord-oz-mod-width-input').forEach(inp => {
+        const onModInput = () => {
+            const idx = parseInt(inp.dataset.modIdx, 10);
+            const cnt = getOztechModuleCount(s.oztechModule);
+            if (isNaN(idx) || idx < 0 || idx >= cnt) return;
+            if (!Array.isArray(s.oztechModuleWidths) || s.oztechModuleWidths.length !== cnt) {
+                s.oztechModuleWidths = buildEvenOztechModuleWidths(s.widthMm, cnt);
+            }
+            const parsed = parseInt(inp.value, 10);
+            s.oztechModuleWidths[idx] = isNaN(parsed) ? 0 : Math.max(0, parsed);
+            updateOztechModuleSizeLiveUi();
+            recalculateNewOrderForm('spec');
+        };
+        inp.addEventListener('input', onModInput);
+        inp.addEventListener('change', onModInput);
+    });
+    updateOztechModuleSizeLiveUi();
 
     document.querySelectorAll('.calc-oz-pctype-btn').forEach(btn => {
         btn.addEventListener('click', () => {
@@ -4131,6 +4386,42 @@ function computeSystemCalculatorPricing(manualDiscRate) {
         if (!priceMatrix) {
             return { valid: false, error: `${product.name} (${s.oztechModule.toUpperCase()}) price table is not available.` };
         }
+
+        // Validate OZTECH 2-Module / 3-Module UNEVEN module widths sum == Rafter System Width (Total Width - O.H L - O.H R)
+        const ozModCount = getOztechModuleCount(s.oztechModule);
+        if (ozModCount >= 2 && s.oztechModuleSizeMode === 'UNEVEN') {
+            const { ohL, ohR, rafterWidth } = getOztechRafterSystemWidth({ ...s, widthMm: rawWidth }, true);
+            const hasOh = (ohL > 0 || ohR > 0);
+            const modWidths = getActiveOztechModuleWidths({ ...s, widthMm: rawWidth }, true);
+            const sumModW = modWidths.reduce((acc, v) => acc + v, 0);
+            const hasInvalid = modWidths.length !== ozModCount || modWidths.some(v => v <= 0);
+            if (hasInvalid) {
+                return {
+                    valid: false,
+                    error: tOrders(
+                        `UNEVEN Module Size: Please enter a valid width (> 0 mm) for all ${ozModCount} modules.`,
+                        `UNEVEN 모듈 사이즈: ${ozModCount}개 모듈의 너비(0mm 초과)를 모두 입력해주세요.`
+                    )
+                };
+            }
+            if (sumModW !== rafterWidth) {
+                const diff = sumModW - rafterWidth;
+                const diffText = diff > 0 ? `+${diff}mm` : `${diff}mm`;
+                const targetEn = hasOh
+                    ? `Rafter Width (${rafterWidth}mm = ${Math.round(rawWidth)} − O.H ${ohL}/${ohR})`
+                    : `Total Width (${rafterWidth}mm)`;
+                const targetKo = hasOh
+                    ? `라프터 너비(${rafterWidth}mm = ${Math.round(rawWidth)} − O.H ${ohL}/${ohR})`
+                    : `총 너비(${rafterWidth}mm)`;
+                return {
+                    valid: false,
+                    error: tOrders(
+                        `UNEVEN Module Widths (${modWidths.join(' + ')} = ${sumModW}mm) must equal ${targetEn}. Diff: ${diffText}`,
+                        `UNEVEN 각 모듈 너비의 합(${modWidths.join(' + ')} = ${sumModW}mm)이 ${targetKo}와 일치해야 합니다. (차이: ${diffText})`
+                    )
+                };
+            }
+        }
     }
 
     const validProjs = product.projections || [];
@@ -4481,6 +4772,7 @@ function recalculateNewOrderForm(triggerSource = '') {
 
     const manualDisc = Math.min(100, Math.max(0, parseFloat(discInput.value) || 0));
     const qty = Math.max(1, parseInt(calcSpecState.qty, 10) || 1);
+    updateOztechModuleSizeLiveUi();
     const res = computeSystemCalculatorPricing(manualDisc);
 
     // Keep LouvreFlex STEP 3. MODULE pills live-synced as user types Width (mm)
@@ -4638,15 +4930,26 @@ function recalculateNewOrderForm(triggerSource = '') {
         }
     }
 
-    // Compute OZTECH Overhang (LEFT / RIGHT mm)
+    // Compute OZTECH Overhang (LEFT / RIGHT mm) & Module Size (EVEN / UNEVEN)
     let overhangLeftMm = 0;
     let overhangRightMm = 0;
     let overhangSummary = '';
-    if (calcSpecState.category === 'OZTECH' && calcSpecState.oztechOverhang) {
-        overhangLeftMm = Math.max(0, parseInt(calcSpecState.oztechOverhangLeftMm, 10) || 0);
-        overhangRightMm = Math.max(0, parseInt(calcSpecState.oztechOverhangRightMm, 10) || 0);
-        if (overhangLeftMm > 0 || overhangRightMm > 0) {
-            overhangSummary = `Overhang: L ${overhangLeftMm}mm / R ${overhangRightMm}mm`;
+    let ozModSizeMode = 'EVEN';
+    let ozModWidths = [];
+    let ozModWidthsSummary = '';
+    if (calcSpecState.category === 'OZTECH') {
+        if (calcSpecState.oztechOverhang) {
+            overhangLeftMm = Math.max(0, parseInt(calcSpecState.oztechOverhangLeftMm, 10) || 0);
+            overhangRightMm = Math.max(0, parseInt(calcSpecState.oztechOverhangRightMm, 10) || 0);
+            if (overhangLeftMm > 0 || overhangRightMm > 0) {
+                overhangSummary = `Overhang: L ${overhangLeftMm}mm / R ${overhangRightMm}mm`;
+            }
+        }
+        const ozCnt = getOztechModuleCount(calcSpecState.oztechModule);
+        if (ozCnt >= 2) {
+            ozModSizeMode = calcSpecState.oztechModuleSizeMode === 'UNEVEN' ? 'UNEVEN' : 'EVEN';
+            ozModWidths = getActiveOztechModuleWidths(calcSpecState, true);
+            ozModWidthsSummary = `${ozModSizeMode} (${ozModWidths.join(' + ')} mm)`;
         }
     }
 
@@ -4666,6 +4969,13 @@ function recalculateNewOrderForm(triggerSource = '') {
             ? `<div style="display:flex; justify-content:space-between; margin-bottom:4px; font-size:12.5px; color:${(overhangLeftMm > 0 || overhangRightMm > 0) ? '#0369a1' : '#64748b'};">
                    <span>Overhang (Left / Right):</span>
                    <strong>L ${overhangLeftMm} mm / R ${overhangRightMm} mm</strong>
+               </div>`
+            : '';
+
+        const liveModuleSizeLineHtml = (calcSpecState.category === 'OZTECH' && ozModWidths.length >= 2)
+            ? `<div style="display:flex; justify-content:space-between; margin-bottom:4px; font-size:12.5px; color:${ozModSizeMode === 'UNEVEN' ? '#1d4ed8' : '#334155'};">
+                   <span>Module Size (${ozModWidths.length} Modules):</span>
+                   <strong>${escapeOrdersHtml(ozModWidthsSummary)}</strong>
                </div>`
             : '';
 
@@ -4697,6 +5007,7 @@ function recalculateNewOrderForm(triggerSource = '') {
             </div>
             ${liveArmLengthLineHtml}
             ${liveOverhangLineHtml}
+            ${liveModuleSizeLineHtml}
             ${liveHeightLineHtml}
             <div style="display:flex; justify-content:space-between; margin-bottom:4px; font-size:12.5px; color:#1d4ed8; font-weight:700;">
                 <span>Base Discount (${res.totalDiscountRate}% OFF):</span>
@@ -4853,6 +5164,9 @@ function recalculateNewOrderForm(triggerSource = '') {
         height_mm: singleHeightMm,
         height_summary: heightSummary,
         oztech_module: calcSpecState.category === 'OZTECH' ? (calcSpecState.oztechModule || '') : '',
+        oztech_module_size_mode: calcSpecState.category === 'OZTECH' ? ozModSizeMode : '',
+        oztech_module_widths: calcSpecState.category === 'OZTECH' ? ozModWidths : [],
+        oztech_module_widths_summary: calcSpecState.category === 'OZTECH' ? ozModWidthsSummary : '',
         excluded_post_qty: (calcSpecState.category === 'LOUVRE' && calcSpecState.louvreNoPosts)
             ? Math.max(0, parseInt(calcSpecState.louvreNoPostQty, 10) || 0)
             : ((calcSpecState.category === 'OZTECH' && calcSpecState.oztechNoPosts)
@@ -5044,6 +5358,10 @@ function addProductLineItemToCurrentSalesOrder() {
         back_height_mm: calc.back_height_mm,
         height_mm: calc.height_mm,
         height_summary: calc.height_summary,
+        oztech_module: calc.oztech_module || '',
+        oztech_module_size_mode: calc.oztech_module_size_mode || '',
+        oztech_module_widths: Array.isArray(calc.oztech_module_widths) ? [...calc.oztech_module_widths] : [],
+        oztech_module_widths_summary: calc.oztech_module_widths_summary || '',
         excluded_post_qty: calc.excluded_post_qty ?? 0,
         overhang_left_mm: calc.overhang_left_mm,
         overhang_right_mm: calc.overhang_right_mm,
@@ -5085,6 +5403,8 @@ function addProductLineItemToCurrentSalesOrder() {
     calcSpecState.oztechOverhang = false;
     calcSpecState.oztechOverhangLeftMm = 0;
     calcSpecState.oztechOverhangRightMm = 0;
+    calcSpecState.oztechModuleSizeMode = 'EVEN';
+    calcSpecState.oztechModuleWidths = [];
     calcSpecState.louvreNoPosts = false;
     calcSpecState.louvreNoPostQty = 0;
     calcSpecState.fabricCode = '';
@@ -5156,6 +5476,10 @@ async function createNewOrderRecord(autoGenerateJob = false) {
             back_height_mm: calc.back_height_mm,
             height_mm: calc.height_mm,
             height_summary: calc.height_summary,
+            oztech_module: calc.oztech_module || '',
+            oztech_module_size_mode: calc.oztech_module_size_mode || '',
+            oztech_module_widths: Array.isArray(calc.oztech_module_widths) ? [...calc.oztech_module_widths] : [],
+            oztech_module_widths_summary: calc.oztech_module_widths_summary || '',
             excluded_post_qty: calc.excluded_post_qty ?? 0,
             overhang_left_mm: calc.overhang_left_mm,
             overhang_right_mm: calc.overhang_right_mm,
@@ -5213,6 +5537,10 @@ async function createNewOrderRecord(autoGenerateJob = false) {
             back_height_mm: calc.back_height_mm,
             height_mm: calc.height_mm,
             height_summary: calc.height_summary,
+            oztech_module: calc.oztech_module || '',
+            oztech_module_size_mode: calc.oztech_module_size_mode || '',
+            oztech_module_widths: Array.isArray(calc.oztech_module_widths) ? [...calc.oztech_module_widths] : [],
+            oztech_module_widths_summary: calc.oztech_module_widths_summary || '',
             excluded_post_qty: calc.excluded_post_qty ?? 0,
             overhang_left_mm: calc.overhang_left_mm,
             overhang_right_mm: calc.overhang_right_mm,
@@ -5277,6 +5605,10 @@ async function createNewOrderRecord(autoGenerateJob = false) {
         back_height_mm: firstItem.back_height_mm ?? null,
         height_mm: firstItem.height_mm ?? null,
         height_summary: firstItem.height_summary || '',
+        oztech_module: firstItem.oztech_module || '',
+        oztech_module_size_mode: firstItem.oztech_module_size_mode || '',
+        oztech_module_widths: Array.isArray(firstItem.oztech_module_widths) ? [...firstItem.oztech_module_widths] : [],
+        oztech_module_widths_summary: firstItem.oztech_module_widths_summary || '',
         excluded_post_qty: Number(firstItem.excluded_post_qty ?? 0) || 0,
         overhang_left_mm: firstItem.overhang_left_mm ?? 0,
         overhang_right_mm: firstItem.overhang_right_mm ?? 0,
@@ -5573,6 +5905,7 @@ function openSalesOrderDetailModal(orderId) {
                                     ${it.width_mm} × ${it.drop_mm} mm
                                     ${it.arm_length_summary ? `<div style="font-size:11px; color:#1d4ed8; font-weight:700; margin-top:2px;">${escapeOrdersHtml(it.arm_length_summary)}</div>` : ''}
                                     ${it.overhang_summary ? `<div style="font-size:11px; color:#0369a1; font-weight:700; margin-top:2px;">${escapeOrdersHtml(it.overhang_summary)}</div>` : ''}
+                                    ${it.oztech_module_widths_summary ? `<div style="font-size:11px; color:#4f46e5; font-weight:700; margin-top:2px;">Module: ${escapeOrdersHtml(it.oztech_module_widths_summary)}</div>` : ''}
                                     ${it.height_summary ? `<div style="font-size:11px; color:#1d4ed8; font-weight:700; margin-top:2px;">${escapeOrdersHtml(it.height_summary)}</div>` : ''}
                                     ${Number(it.excluded_post_qty) > 0 ? `<div style="font-size:11px; color:#059669; font-weight:700; margin-top:2px;">Excluded Posts: -${Number(it.excluded_post_qty)} EA</div>` : ''}
                                 </td>
@@ -5800,6 +6133,11 @@ function generateJobSheetForOrder(orderId, openModalImmediately = true, itemInde
             height_mm: specSource.height_mm ?? null,
             height_summary: specSource.height_summary || '',
             oztech_module: specSource.oztech_module || order.oztech_module || '',
+            oztech_module_size_mode: specSource.oztech_module_size_mode || order.oztech_module_size_mode || '',
+            oztech_module_widths: Array.isArray(specSource.oztech_module_widths)
+                ? [...specSource.oztech_module_widths]
+                : (Array.isArray(order.oztech_module_widths) ? [...order.oztech_module_widths] : []),
+            oztech_module_widths_summary: specSource.oztech_module_widths_summary || order.oztech_module_widths_summary || '',
             excluded_post_qty: Number(specSource.excluded_post_qty ?? order.excluded_post_qty ?? 0) || 0,
             overhang_left_mm: specSource.overhang_left_mm ?? 0,
             overhang_right_mm: specSource.overhang_right_mm ?? 0,

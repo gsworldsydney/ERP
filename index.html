@@ -15,7 +15,7 @@
     <!-- Supabase JS CDN -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <link rel="stylesheet" href="css/style.css?v=89">
-    <link rel="stylesheet" href="css/dark-glass-theme.css?v=113">
+    <link rel="stylesheet" href="css/dark-glass-theme.css?v=115">
 </head>
 <body data-page="dashboard">
     <div class="erp-layout">
@@ -126,6 +126,13 @@
                     <span data-en="Settings" data-ko="Settings (환경설정)">Settings</span>
                 </a>
 
+                <div class="nav-section-title" id="navSectionSchedule" style="margin-top: 16px;" data-en="SCHEDULE &amp; TEAM" data-ko="일정 및 업무공유">SCHEDULE &amp; TEAM</div>
+                <a href="schedule.html" class="nav-item" data-module="schedule" id="navItemSchedule">
+                    <i data-lucide="calendar-days"></i>
+                    <span data-en="Schedule &amp; Team" data-ko="공장일정 &amp; 업무공유">Schedule &amp; Team</span>
+                    <span class="nav-badge" id="navBadgeSchedule">0</span>
+                </a>
+
                 <div class="nav-section-title" id="navSectionInventory" style="margin-top: 16px;" data-en="INVENTORY &amp; BOM" data-ko="재고 및 BOM 관리">INVENTORY &amp; BOM</div>
                 <a href="inventory.html" class="nav-item" data-module="inventory" id="navItemInventory">
                     <i data-lucide="package"></i>
@@ -220,11 +227,12 @@
     </div>
 
     <!-- Core Scripts & Dashboard Module -->
-    <script src="js/config.js?v=97"></script>
+    <script src="js/config.js?v=98"></script>
     <script src="js/i18n.js?v=115"></script>
-    <script src="js/state.js?v=116"></script>
-    <script src="js/dashboard.js?v=118"></script>
-    <script src="js/app.js?v=139"></script>
+    <script src="js/state.js?v=117"></script>
+    <script src="js/schedule.js?v=120"></script>
+    <script src="js/dashboard.js?v=120"></script>
+    <script src="js/app.js?v=144"></script>
     <script src="js/theme-motion.js?v=115"></script>
 </body>
 </html>

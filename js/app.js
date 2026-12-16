@@ -22,7 +22,8 @@
         'inventory',
         'analysis',
         'accounting',
-        'settings'
+        'settings',
+        'schedule'
     ];
 
     const MODULE_PAGES = {
@@ -33,7 +34,8 @@
         inventory: 'inventory.html',
         analysis: 'analysis.html',
         accounting: 'accounting.html',
-        settings: 'settings.html'
+        settings: 'settings.html',
+        schedule: 'schedule.html'
     };
 
     const MODULE_TITLES = {
@@ -44,7 +46,8 @@
         inventory: '4. Inventory / BOM — GSWORLD TOTAL ERP SYSTEM',
         analysis: 'Analysis & Statistics — GSWORLD TOTAL ERP SYSTEM',
         accounting: '5. Accounting & Sales — GSWORLD TOTAL ERP SYSTEM',
-        settings: '6. Settings — GSWORLD TOTAL ERP SYSTEM'
+        settings: '6. Settings — GSWORLD TOTAL ERP SYSTEM',
+        schedule: 'Schedule & Team — GSWORLD TOTAL ERP SYSTEM'
     };
 
     const STORAGE_KEY_EMPLOYEE_AUTH = 'gsworld_erp_employee_auth_v1';
@@ -596,6 +599,38 @@
             if (navDash) {
                 navDash.textContent = String(lowStock.length + issues.length + pendingPortal.length);
             }
+
+            const navSched = document.getElementById('navBadgeSchedule');
+            if (navSched) {
+                let weekCount = 0;
+                if (window.ScheduleModule && typeof window.ScheduleModule.getThisWeekSummary === 'function') {
+                    weekCount = window.ScheduleModule.getThisWeekSummary(jobs, orders).total;
+                } else {
+                    const now = new Date();
+                    const dowMon = (now.getDay() + 6) % 7;
+                    const mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() - dowMon);
+                    const sun = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6);
+                    const fmt = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                    const sYmd = fmt(mon);
+                    const eYmd = fmt(sun);
+                    (jobs || []).forEach(j => {
+                        const raw = (j && j.wd_overrides && j.wd_overrides.dueDate) || (j && j.due_date) || '';
+                        let ymd = '';
+                        const m1 = String(raw).match(/^(\d{4})-(\d{2})-(\d{2})/);
+                        const m2 = String(raw).match(/^(\d{2})[\/\-](\d{2})[\/\-](\d{4})$/);
+                        if (m1) ymd = `${m1[1]}-${m1[2]}-${m1[3]}`;
+                        else if (m2) ymd = `${m2[3]}-${m2[2]}-${m2[1]}`;
+                        if (ymd && ymd >= sYmd && ymd <= eYmd) weekCount++;
+                    });
+                    try {
+                        const evts = JSON.parse(localStorage.getItem('gsworld_erp_schedule_events_v1') || '[]');
+                        (evts || []).forEach(ev => {
+                            if (ev && !ev.completed && ev.date && ev.date >= sYmd && ev.date <= eYmd) weekCount++;
+                        });
+                    } catch (_) {}
+                }
+                navSched.textContent = String(weekCount);
+            }
         } catch (err) {
             console.warn('[ERPApp] Badge update warning:', err);
         }
@@ -811,6 +846,11 @@
             }
         });
 
+        const schedSecHeader = document.getElementById('navSectionSchedule');
+        if (schedSecHeader) {
+            schedSecHeader.style.display = allowedViews.includes('schedule') ? '' : 'none';
+        }
+
         const invSecHeader = document.getElementById('navSectionInventory');
         if (invSecHeader) {
             invSecHeader.style.display = (allowedViews.includes('inventory') || allowedViews.includes('analysis')) ? '' : 'none';
@@ -961,7 +1001,7 @@
             }
         });
         q.set('embed', '1');
-        q.set('v', '154');
+        q.set('v', '159');
         return `${baseFile}?${q.toString()}`;
     }
 
@@ -1291,6 +1331,8 @@
                 window.AccountingModule.render();
             } else if (activeModule === 'settings' && window.SettingsModule?.render) {
                 window.SettingsModule.render();
+            } else if (activeModule === 'schedule' && window.ScheduleModule?.render) {
+                window.ScheduleModule.render();
             }
         } catch (err) {
             console.error(`Error rendering module [${activeModule}]:`, err);
@@ -1306,6 +1348,7 @@
         try { window.AnalysisModule?.render?.(); } catch (e) { console.error(e); }
         try { window.AccountingModule?.render?.(); } catch (e) { console.error(e); }
         try { window.SettingsModule?.render?.(); } catch (e) { console.error(e); }
+        try { window.ScheduleModule?.render?.(); } catch (e) { console.error(e); }
         updateLangButtonLabel();
         updateGlobalSidebarBadges();
         if (window.lucide) lucide.createIcons();

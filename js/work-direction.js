@@ -2038,7 +2038,12 @@
 
         // Module Clear Widths (V30, X30, Z30) & Puller/Middle Bar Lengths (P92, P93, P94)
         const sysWidth = overhangYesNo === 'YES' ? Math.max(600, widthMm - overhangLeftMm - overhangRightMm) : widthMm;
-        const moduleEven = moduleCount === 1 ? 'YES' : (String(ov.otModuleEven ?? 'YES').toUpperCase() === 'NO' ? 'NO' : 'YES');
+        const orderModModeUp = String(params.orderModuleSizeMode || '').trim().toUpperCase();
+        const orderModWidths = Array.isArray(params.orderModuleWidths)
+            ? params.orderModuleWidths.map(v => Math.round(Number(v) || 0)).filter(v => v > 0)
+            : [];
+        const defaultModuleEven = (moduleCount >= 2 && orderModModeUp === 'UNEVEN' && orderModWidths.length === moduleCount) ? 'NO' : 'YES';
+        const moduleEven = moduleCount === 1 ? 'YES' : (String(ov.otModuleEven ?? defaultModuleEven).toUpperCase() === 'NO' ? 'NO' : 'YES');
         const harbourRafterW = (isHarbour && harbourRafterType === 'ARISTO') ? 100 : 80;
         const totalRafterDeduct = (moduleCount + 1) * harbourRafterW;
 
@@ -2050,45 +2055,59 @@
         if (moduleCount === 1) {
             mod1Clear = sysWidth - totalRafterDeduct;
             barLeft = mod1Clear + 30 + overhangLeftMm + overhangRightMm;
-            w1Disp = widthMm;
+            w1Disp = sysWidth;
         } else if (moduleCount === 2) {
-            const defHalf = Math.round(widthMm / 2);
-            const leftModIn = Math.max(600, Math.round(Number(ov.otLeftModuleMm ?? defHalf) || defHalf));
-            const rightModIn = Math.max(600, Math.round(Number(ov.otRightModuleMm ?? (widthMm - leftModIn)) || (widthMm - leftModIn)));
+            const defHalf = Math.round(sysWidth / 2);
+            let ordW1 = (orderModWidths.length === 2 && orderModWidths[0] > 0) ? orderModWidths[0] : defHalf;
+            let ordW2 = (orderModWidths.length === 2 && orderModWidths[1] > 0) ? orderModWidths[1] : (sysWidth - ordW1);
+            // Backward compatibility: if legacy order stored total-width-inclusive module widths with overhang, convert to rafter widths
+            if (overhangYesNo === 'YES' && (overhangLeftMm > 0 || overhangRightMm > 0) && (ordW1 + ordW2) === widthMm && orderModWidths.length === 2) {
+                ordW1 = Math.max(600, ordW1 - overhangLeftMm);
+                ordW2 = Math.max(600, ordW2 - overhangRightMm);
+            }
+            const leftModIn = Math.max(600, Math.round(Number(ov.otLeftModuleMm ?? ordW1) || ordW1));
+            const rightModIn = Math.max(600, Math.round(Number(ov.otRightModuleMm ?? ordW2) || ordW2));
             if (moduleEven === 'NO') {
-                mod1Clear = ((leftModIn - overhangLeftMm) * 2 - totalRafterDeduct) / 2;
-                mod2Clear = ((rightModIn - overhangRightMm) * 2 - totalRafterDeduct) / 2;
+                mod1Clear = leftModIn - (totalRafterDeduct / 2);
+                mod2Clear = rightModIn - (totalRafterDeduct / 2);
                 w1Disp = leftModIn;
                 w2Disp = rightModIn;
-                moduleSumMismatch = (leftModIn + rightModIn) !== widthMm;
+                moduleSumMismatch = (leftModIn + rightModIn) !== sysWidth;
             } else {
                 mod1Clear = (sysWidth - totalRafterDeduct) / 2;
                 mod2Clear = (sysWidth - totalRafterDeduct) / 2;
-                w1Disp = Math.round(mod1Clear + (totalRafterDeduct / 2) + overhangLeftMm);
-                w2Disp = widthMm - w1Disp;
+                w1Disp = Math.round(sysWidth / 2);
+                w2Disp = sysWidth - w1Disp;
             }
             barLeft = mod1Clear + 30 + overhangLeftMm;
             barRight = mod2Clear + 30 + overhangRightMm;
         } else {
-            const defThird = Math.round(widthMm / 3);
-            const leftModIn = Math.max(600, Math.round(Number(ov.otLeftModuleMm ?? defThird) || defThird));
-            const midModIn = Math.max(600, Math.round(Number(ov.otMidModuleMm ?? defThird) || defThird));
-            const rightModIn = Math.max(600, Math.round(Number(ov.otRightModuleMm ?? (widthMm - leftModIn - midModIn)) || (widthMm - leftModIn - midModIn)));
+            const defThird = Math.round(sysWidth / 3);
+            let ordW1 = (orderModWidths.length === 3 && orderModWidths[0] > 0) ? orderModWidths[0] : defThird;
+            let ordW2 = (orderModWidths.length === 3 && orderModWidths[1] > 0) ? orderModWidths[1] : defThird;
+            let ordW3 = (orderModWidths.length === 3 && orderModWidths[2] > 0) ? orderModWidths[2] : (sysWidth - ordW1 - ordW2);
+            if (overhangYesNo === 'YES' && (overhangLeftMm > 0 || overhangRightMm > 0) && (ordW1 + ordW2 + ordW3) === widthMm && orderModWidths.length === 3) {
+                ordW1 = Math.max(600, ordW1 - overhangLeftMm);
+                ordW3 = Math.max(600, ordW3 - overhangRightMm);
+            }
+            const leftModIn = Math.max(600, Math.round(Number(ov.otLeftModuleMm ?? ordW1) || ordW1));
+            const midModIn = Math.max(600, Math.round(Number(ov.otMidModuleMm ?? ordW2) || ordW2));
+            const rightModIn = Math.max(600, Math.round(Number(ov.otRightModuleMm ?? ordW3) || ordW3));
             if (moduleEven === 'NO') {
-                mod1Clear = leftModIn - (harbourRafterW * 1.5) - overhangLeftMm;
+                mod1Clear = leftModIn - (harbourRafterW * 1.5);
                 mod2Clear = midModIn - harbourRafterW;
-                mod3Clear = rightModIn - (harbourRafterW * 1.5) - overhangRightMm;
+                mod3Clear = rightModIn - (harbourRafterW * 1.5);
                 w1Disp = leftModIn;
                 w2Disp = midModIn;
                 w3Disp = rightModIn;
-                moduleSumMismatch = (leftModIn + midModIn + rightModIn) !== widthMm;
+                moduleSumMismatch = (leftModIn + midModIn + rightModIn) !== sysWidth;
             } else {
                 mod1Clear = (sysWidth - totalRafterDeduct) / 3;
                 mod2Clear = (sysWidth - totalRafterDeduct) / 3;
                 mod3Clear = (sysWidth - totalRafterDeduct) / 3;
-                w1Disp = Math.round(mod1Clear + (harbourRafterW * 1.5) + overhangLeftMm);
-                w3Disp = Math.round(mod3Clear + (harbourRafterW * 1.5) + overhangRightMm);
-                w2Disp = widthMm - w1Disp - w3Disp;
+                w1Disp = Math.round(sysWidth / 3);
+                w2Disp = Math.round(sysWidth / 3);
+                w3Disp = sysWidth - w1Disp - w2Disp;
             }
             barLeft = mod1Clear + 30 + overhangLeftMm;
             barMid = mod2Clear + 30;
@@ -3422,6 +3441,12 @@
                 projMm,
                 rawModel,
                 orderModule: spec.oztech_module || job?.oztech_module || ord.oztech_module || '',
+                orderModuleSizeMode: spec.oztech_module_size_mode || job?.oztech_module_size_mode || ord.oztech_module_size_mode || '',
+                orderModuleWidths: Array.isArray(spec.oztech_module_widths) && spec.oztech_module_widths.length
+                    ? spec.oztech_module_widths
+                    : (Array.isArray(job?.oztech_module_widths) && job.oztech_module_widths.length
+                        ? job.oztech_module_widths
+                        : (Array.isArray(ord.oztech_module_widths) ? ord.oztech_module_widths : [])),
                 backHeightMm: spec.back_height_mm || job?.back_height_mm || ord.back_height_mm || 0,
                 frontHeightMm: spec.front_height_mm || job?.front_height_mm || ord.front_height_mm || spec.height_mm || job?.height_mm || ord.height_mm || 0,
                 overhangLeftMm: spec.overhang_left_mm ?? job?.overhang_left_mm ?? ord.overhang_left_mm ?? 0,
@@ -6541,15 +6566,42 @@
         const boxH = 126;
         const modCnt = ot.moduleCount;
 
-        // Bay width proportions
+        // Overhang & Rafter-to-Rafter Bay Proportions:
+        // Rafters & posts move INWARD by overhangLeftMm / overhangRightMm; middle bars & fabric span the full boxW.
+        const totalWRef = Math.max(1, Number(ot.widthMm) || 1);
+        const ohLVal = ot.overhangYesNo === 'YES' ? Math.max(0, Number(ot.overhangLeftMm) || 0) : 0;
+        const ohRVal = ot.overhangYesNo === 'YES' ? Math.max(0, Number(ot.overhangRightMm) || 0) : 0;
+        const ohLPx = ohLVal > 0 ? Math.max(24, Math.min(boxW * 0.22, boxW * (ohLVal / totalWRef))) : 0;
+        const ohRPx = ohRVal > 0 ? Math.max(24, Math.min(boxW * 0.22, boxW * (ohRVal / totalWRef))) : 0;
+        const rafterStartX = padL + ohLPx;
+        const rafterBoxW = Math.max(60, boxW - ohLPx - ohRPx);
+
         const wList = modCnt === 1
             ? [ot.w1Disp]
             : (modCnt === 2 ? [ot.w1Disp, ot.w2Disp] : [ot.w1Disp, ot.w2Disp, ot.w3Disp]);
         const sumW = Math.max(1, wList.reduce((s, v) => s + (Number(v) || 0), 0));
-        const bayXs = [padL];
+        const bayXs = [rafterStartX];
         wList.forEach(w => {
-            bayXs.push(bayXs[bayXs.length - 1] + (boxW * ((Number(w) || 0) / sumW)));
+            bayXs.push(bayXs[bayXs.length - 1] + (rafterBoxW * ((Number(w) || 0) / sumW)));
         });
+
+        // Subtle shaded overhang zones where middle bars & fabric protrude past outer rafters
+        let overhangZonesSvg = '';
+        if (ohLPx > 0) {
+            overhangZonesSvg += `
+                <rect x="${padL}" y="${padT}" width="${ohLPx.toFixed(1)}" height="${boxH}" fill="#dbeafe" fill-opacity="0.55"/>
+                <text x="${(padL + ohLPx / 2).toFixed(1)}" y="${(padT + boxH / 2 - 4).toFixed(1)}" text-anchor="middle" font-size="7.5" font-weight="900" fill="#1d4ed8">O.H</text>
+                <text x="${(padL + ohLPx / 2).toFixed(1)}" y="${(padT + boxH / 2 + 7).toFixed(1)}" text-anchor="middle" font-size="8" font-weight="900" fill="#1e40af">${ohLVal}</text>
+            `;
+        }
+        if (ohRPx > 0) {
+            const rxStart = padL + boxW - ohRPx;
+            overhangZonesSvg += `
+                <rect x="${rxStart.toFixed(1)}" y="${padT}" width="${ohRPx.toFixed(1)}" height="${boxH}" fill="#dbeafe" fill-opacity="0.55"/>
+                <text x="${(rxStart + ohRPx / 2).toFixed(1)}" y="${(padT + boxH / 2 - 4).toFixed(1)}" text-anchor="middle" font-size="7.5" font-weight="900" fill="#1d4ed8">O.H</text>
+                <text x="${(rxStart + ohRPx / 2).toFixed(1)}" y="${(padT + boxH / 2 + 7).toFixed(1)}" text-anchor="middle" font-size="8" font-weight="900" fill="#1e40af">${ohRVal}</text>
+            `;
+        }
 
         // Rafter vertical lines (moduleCount + 1)
         let raftersSvg = '';
@@ -6630,10 +6682,10 @@
                     ? `<line x1="${padL}" y1="${padT + boxH}" x2="${padL + boxW}" y2="${padT + boxH}" stroke="#f59e0b" stroke-width="4.5"/>`
                     : `<line x1="${padL}" y1="${padT + boxH}" x2="${padL + boxW}" y2="${padT + boxH}" stroke="#0f172a" stroke-width="3.5"/>`));
 
-        // Motor badge position (top-edge motorbox side)
+        // Motor badge position (top-edge motorbox side inside rafter span)
         const motorX = ot.isDualMotor
-            ? padL + boxW / 2 - 48
-            : (modCnt === 3 ? (padL + boxW / 2 - 48) : (ot.opSide === 'RIGHT' ? (padL + boxW - 102) : (padL + 6)));
+            ? rafterStartX + rafterBoxW / 2 - 48
+            : (modCnt === 3 ? (rafterStartX + rafterBoxW / 2 - 48) : (ot.opSide === 'RIGHT' ? (rafterStartX + rafterBoxW - 102) : (rafterStartX + 6)));
 
         const bottomLine1 = ot.isHarbour
             ? `TOP 60 · PULLER ${ot.fabGapTop} · ${ot.harbourSideGapsCount}×${ot.fabGapMid} · [${esc(ot.harbourCenterPattern)}] · ${ot.harbourSideGapsCount}×${ot.fabGapMid} · BOT ${ot.fabGapBottom}+20`
@@ -6655,9 +6707,9 @@
                 <line x1="${padL}" y1="13" x2="${padL + boxW}" y2="13" stroke="#0f172a" stroke-width="1.2"/>
                 <line x1="${padL}" y1="8" x2="${padL}" y2="19" stroke="#0f172a" stroke-width="1.2"/>
                 <line x1="${padL + boxW}" y1="8" x2="${padL + boxW}" y2="19" stroke="#0f172a" stroke-width="1.2"/>
-                <rect x="${padL + boxW / 2 - 125}" y="3" width="250" height="18" rx="3" fill="#ffffff"/>
-                <text x="${padL + boxW / 2}" y="15.5" text-anchor="middle" font-size="11" font-weight="900" fill="#0f172a">
-                    WIDTH W = ${ot.widthMm} MM${ot.overhangYesNo === 'YES' ? ` (O.H L:${ot.overhangLeftMm} / R:${ot.overhangRightMm})` : ''}
+                <rect x="${padL + boxW / 2 - 160}" y="3" width="320" height="18" rx="3" fill="#ffffff"/>
+                <text x="${padL + boxW / 2}" y="15.5" text-anchor="middle" font-size="10.5" font-weight="900" fill="#0f172a">
+                    WIDTH W = ${ot.widthMm} MM${ot.overhangYesNo === 'YES' && (ot.overhangLeftMm > 0 || ot.overhangRightMm > 0) ? ` (RAFTER ${ot.sysWidth} · O.H L:${ot.overhangLeftMm} / R:${ot.overhangRightMm})` : ''}
                 </text>
 
                 <!-- Left Projection & Rafter Dimension -->
@@ -6672,8 +6724,9 @@
                 <text x="${padL + boxW + 6}" y="${padT + 9}" font-size="8" font-weight="800" fill="#64748b">REAR</text>
                 <text x="${padL + boxW + 6}" y="${padT + boxH - 2}" font-size="8" font-weight="800" fill="#64748b">FRONT</text>
 
-                <!-- Main Plan Box -->
-                <rect x="${padL}" y="${padT}" width="${boxW}" height="${boxH}" fill="#f8fafc" stroke="#0f172a" stroke-width="1.6"/>
+                <!-- Main Plan Box (Full Fabric/Middle-Bar Span; Rafters Inset by Overhang) -->
+                <rect x="${padL}" y="${padT}" width="${boxW}" height="${boxH}" fill="#f8fafc" stroke="${(ohLPx > 0 || ohRPx > 0) ? '#3b82f6' : '#0f172a'}" stroke-width="1.5" ${(ohLPx > 0 || ohRPx > 0) ? 'stroke-dasharray="4 3"' : ''}/>
+                ${overhangZonesSvg}
                 ${midBarsSvg}
                 ${fsBackBeamSvg}
                 ${raftersSvg}
@@ -7024,16 +7077,19 @@
                 </div>
 
                 ${ot.moduleCount > 1 ? `
-                    <!-- UNEVEN MODULE WIDTH SPLIT BAR (DOUBLE / TRIPLE) -->
+                    <!-- MODULE WIDTH SPLIT BAR (DOUBLE / TRIPLE — RAFTER-TO-RAFTER WIDTHS) -->
                     <div class="ozwd-mod-strip">
                         <span style="color:#475569; font-size:10px; text-transform:uppercase;">MODULE SPLIT:</span>
                         <span>EVEN? ${renderSelect('otModuleEven', ot.moduleEven, ['YES', 'NO'], 'width:54px;')}</span>
+                        <span style="font-size:9.5px; font-weight:900; padding:1px 7px; border-radius:999px; ${ot.moduleEven === 'NO' ? 'background:#fef3c7; color:#b45309; border:1px solid #f59e0b;' : 'background:#dcfce7; color:#15803d; border:1px solid #86efac;'}">${ot.moduleEven === 'NO' ? 'UNEVEN' : 'EVEN'}</span>
+                        ${ot.overhangYesNo === 'YES' && (ot.overhangLeftMm > 0 || ot.overhangRightMm > 0) ? `<span style="font-size:9.5px; font-weight:800; color:#0369a1; background:#eff6ff; border:1px solid #bfdbfe; padding:1px 6px; border-radius:4px;">RAFTER W: ${ot.sysWidth}MM</span>` : ''}
                         <span style="color:#cbd5e1;">|</span>
                         <span>W1 (LEFT): ${ot.moduleEven === 'NO' ? renderField('otLeftModuleMm', String(ot.w1Disp), '', 'width:72px;') : `<strong class="ozwd-mono">${ot.w1Disp}MM</strong>`}</span>
                         ${ot.moduleCount === 3 ? `
                             <span>W2 (MID): ${ot.moduleEven === 'NO' ? renderField('otMidModuleMm', String(ot.w2Disp), '', 'width:72px;') : `<strong class="ozwd-mono">${ot.w2Disp}MM</strong>`}</span>
                         ` : ''}
                         <span>W${ot.moduleCount} (RIGHT): ${ot.moduleEven === 'NO' ? renderField('otRightModuleMm', String(ot.moduleCount === 3 ? ot.w3Disp : ot.w2Disp), '', 'width:72px;') : `<strong class="ozwd-mono">${ot.moduleCount === 3 ? ot.w3Disp : ot.w2Disp}MM</strong>`}</span>
+                        ${ot.moduleSumMismatch ? `<span style="font-size:9.5px; font-weight:900; color:#dc2626; background:#fee2e2; border:1px solid #fca5a5; padding:1px 7px; border-radius:4px;">⚠️ SUM MISMATCH (RAFTER W=${ot.sysWidth}MM)</span>` : ''}
                     </div>
                 ` : ''}
 

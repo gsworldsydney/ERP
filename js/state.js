@@ -2275,6 +2275,11 @@
                 back_height_mm: orderInput.back_height_mm ?? null,
                 height_mm: orderInput.height_mm ?? null,
                 height_summary: orderInput.height_summary || '',
+                oztech_module: orderInput.oztech_module || '',
+                oztech_module_size_mode: orderInput.oztech_module_size_mode || '',
+                oztech_module_widths: Array.isArray(orderInput.oztech_module_widths) ? [...orderInput.oztech_module_widths] : [],
+                oztech_module_widths_summary: orderInput.oztech_module_widths_summary || '',
+                excluded_post_qty: Number(orderInput.excluded_post_qty ?? 0) || 0,
                 overhang_left_mm: orderInput.overhang_left_mm ?? 0,
                 overhang_right_mm: orderInput.overhang_right_mm ?? 0,
                 overhang_summary: orderInput.overhang_summary || '',
@@ -2515,6 +2520,21 @@
                 job.height_mm = spec.height_mm ?? updatedOrd.height_mm ?? null;
                 job.height_summary = spec.height_summary || updatedOrd.height_summary || '';
                 job.oztech_module = spec.oztech_module || updatedOrd.oztech_module || '';
+                const nextModSizeMode = spec.oztech_module_size_mode || updatedOrd.oztech_module_size_mode || '';
+                const nextModWidths = Array.isArray(spec.oztech_module_widths) && spec.oztech_module_widths.length
+                    ? [...spec.oztech_module_widths]
+                    : (Array.isArray(updatedOrd.oztech_module_widths) ? [...updatedOrd.oztech_module_widths] : []);
+                const modSizeChanged = (job.oztech_module_size_mode || '') !== nextModSizeMode
+                    || JSON.stringify(job.oztech_module_widths || []) !== JSON.stringify(nextModWidths);
+                job.oztech_module_size_mode = nextModSizeMode;
+                job.oztech_module_widths = nextModWidths;
+                job.oztech_module_widths_summary = spec.oztech_module_widths_summary || updatedOrd.oztech_module_widths_summary || '';
+                if (modSizeChanged && job.wd_overrides && typeof job.wd_overrides === 'object') {
+                    delete job.wd_overrides.otModuleEven;
+                    delete job.wd_overrides.otLeftModuleMm;
+                    delete job.wd_overrides.otMidModuleMm;
+                    delete job.wd_overrides.otRightModuleMm;
+                }
                 job.excluded_post_qty = Number(spec.excluded_post_qty ?? updatedOrd.excluded_post_qty ?? 0) || 0;
                 job.overhang_left_mm = spec.overhang_left_mm ?? updatedOrd.overhang_left_mm ?? 0;
                 job.overhang_right_mm = spec.overhang_right_mm ?? updatedOrd.overhang_right_mm ?? 0;
@@ -2860,6 +2880,11 @@
                 height_mm: specSource.height_mm ?? ord.height_mm ?? null,
                 height_summary: specSource.height_summary || ord.height_summary || '',
                 oztech_module: specSource.oztech_module || ord.oztech_module || '',
+                oztech_module_size_mode: specSource.oztech_module_size_mode || ord.oztech_module_size_mode || '',
+                oztech_module_widths: Array.isArray(specSource.oztech_module_widths) && specSource.oztech_module_widths.length
+                    ? [...specSource.oztech_module_widths]
+                    : (Array.isArray(ord.oztech_module_widths) ? [...ord.oztech_module_widths] : []),
+                oztech_module_widths_summary: specSource.oztech_module_widths_summary || ord.oztech_module_widths_summary || '',
                 excluded_post_qty: Number(specSource.excluded_post_qty ?? ord.excluded_post_qty ?? 0) || 0,
                 overhang_left_mm: specSource.overhang_left_mm ?? ord.overhang_left_mm ?? 0,
                 overhang_right_mm: specSource.overhang_right_mm ?? ord.overhang_right_mm ?? 0,
