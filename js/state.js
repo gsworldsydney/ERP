@@ -1831,9 +1831,12 @@
             const productQty = Math.max(1, parseInt(orderOrJob.qty || orderOrJob.quantity || 1, 10) || 1);
 
             const explicitArms = parseInt(orderOrJob.arm_count, 10);
+            const tableArmCount = ((m.isFamilySeries || m.isTitanSeries) && typeof window !== 'undefined' && window.ERPFaaArmTable && typeof window.ERPFaaArmTable.lookup === 'function')
+                ? window.ERPFaaArmTable.lookup(widthMm, projMm).armCount
+                : null;
             const armsPerUnit = (!isNaN(explicitArms) && explicitArms > 0)
                 ? explicitArms
-                : (widthMm > 6000 ? 3 : 2);
+                : (tableArmCount || (widthMm > 6000 ? 3 : 2));
             const totalArms = armsPerUnit * productQty;
             const requiredPairs = Math.max(1, Math.ceil(totalArms / 2));
 
@@ -1924,13 +1927,19 @@
             if (prod !== 'FAA' && !m.isFamilySeries && !m.isMillennium && !m.isTitanSeries) return [];
 
             const widthMm = Math.max(100, Math.round(Number(orderOrJob.width_mm || orderOrJob.width) || 3560));
+            const projMm = Math.max(100, Math.round(Number(orderOrJob.drop_mm || orderOrJob.drop || orderOrJob.projection_mm || orderOrJob.projection) || 2600));
             const productQty = Math.max(1, parseInt(orderOrJob.qty || orderOrJob.quantity || 1, 10) || 1);
-            const armCount = widthMm > 6000 ? 3 : 2;
+            const tableArmCount = ((m.isFamilySeries || m.isTitanSeries) && typeof window !== 'undefined' && window.ERPFaaArmTable && typeof window.ERPFaaArmTable.lookup === 'function')
+                ? window.ERPFaaArmTable.lookup(widthMm, projMm).armCount
+                : null;
+            const armCount = tableArmCount || (widthMm > 6000 ? 3 : 2);
             const stdBracketQty = Math.max(2, Math.ceil(widthMm / 1200));
             const basicTrayHoodQty = Math.max(2, Math.floor(widthMm / 1000));
             const flexTrayHoodQty = Math.max(2, Math.ceil(widthMm / 1500));
             const familyTrayHoodQty = widthMm <= 3600 ? 2 : (widthMm <= 4800 ? 4 : (widthMm <= 6000 ? 5 : 6));
-            const millenniumDefaultWallQty = widthMm <= 4200 ? 2 : (widthMm <= 6000 ? 3 : 4);
+            const millenniumDefaultWallQty = Math.max(2, Math.ceil(widthMm / 1500));
+            const titanHoodQty = Math.max(2, Math.floor((Math.ceil(widthMm / 100) * 100 - 2000) / 1220) + 2);
+            const titanDefaultWallQty = widthMm <= 2800 ? 2 : (Math.ceil(widthMm / 1500) + 1);
 
             const bMap = {};
             const selBrackets = Array.isArray(orderOrJob.selected_brackets) ? orderOrJob.selected_brackets : [];
@@ -1940,6 +1949,17 @@
                 const q = Math.max(0, parseInt(b.qty, 10) || 0);
                 if (bid && q > 0) bMap[bid] = (bMap[bid] || 0) + q;
             });
+            if (Object.keys(bMap).length === 0 && orderOrJob.brackets_summary) {
+                String(orderOrJob.brackets_summary).split(',').forEach(token => {
+                    const t = token.trim();
+                    if (!t) return;
+                    const qMatch = t.match(/[x×]\s*(\d+)\s*$/i);
+                    const q = qMatch ? (parseInt(qMatch[1], 10) || 1) : 1;
+                    const lower = t.toLowerCase();
+                    if (lower.includes('millennium wall')) bMap.millennium_wall_bracket = (bMap.millennium_wall_bracket || 0) + q;
+                    else if (lower.includes('wall mount bracket')) bMap.wall_mount_bracket = (bMap.wall_mount_bracket || 0) + q;
+                });
+            }
 
             const ovColor = (orderOrJob.wd_overrides && typeof orderOrJob.wd_overrides === 'object')
                 ? orderOrJob.wd_overrides.pcColor
@@ -1971,26 +1991,30 @@
             const hasHood = m.isFamilyComplete
                 ? /hood/i.test(String(orderOrJob.notes || '') + ' ' + String(orderOrJob.brackets_summary || ''))
                 : !m.isMillennium;
-            const hoodQty = m.isFamilyComplete ? familyTrayHoodQty : (m.isFamilyFlex ? flexTrayHoodQty : (m.isFamilyBasic ? basicTrayHoodQty : stdBracketQty));
-            const wallQty = m.isMillennium
-                ? ((bMap.millennium_wall_bracket || bMap.wall_mount_bracket) || millenniumDefaultWallQty)
-                : ((bMap.wall_mount_bracket || bMap.millennium_wall_bracket) || stdBracketQty);
+            const isTitanOpenOrTrendy = m.isTitanOpen || m.isTitanTrendy;
+            const hoodQty = isTitanOpenOrTrendy ? titanHoodQty : (m.isFamilyComplete ? familyTrayHoodQty : (m.isFamilyFlex ? flexTrayHoodQty : (m.isFamilyBasic ? basicTrayHoodQty : stdBracketQty)));
+            const extraWallQty = (Number(bMap.wall_mount_bracket) || 0) + (Number(bMap.millennium_wall_bracket) || 0);
+            const wallQty = (isTitanOpenOrTrendy ? titanDefaultWallQty : (m.isMillennium ? millenniumDefaultWallQty : stdBracketQty)) + extraWallQty;
 
             const list = [
                 { sku: `FA-BKO-A13-KI${col2}`, name: 'FRONT POLE BAR BRACKET', unit: 'KIT', size: 'KIT', stockColour, requiredQty: Math.max(1, Math.ceil((armCount * productQty) / 2)) },
-                { sku: `FA-BKO-A14-EA${col2}`, name: 'ROLLER TUBE BRACKET', unit: 'EA', size: 'EA', stockColour, requiredQty: 2 * productQty },
-                { sku: `FA-BKO-A16-EA${col2}`, name: 'TRAY BRACKET', unit: 'EA', size: 'EA', stockColour, requiredQty: trayQty * productQty }
+                { sku: `FA-BKO-A14-EA${col2}`, name: 'ROLLER TUBE BRACKET', unit: 'EA', size: 'EA', stockColour, requiredQty: 2 * productQty }
             ];
+            if (!isTitanOpenOrTrendy) {
+                list.push({ sku: `FA-BKO-A16-EA${col2}`, name: 'TRAY BRACKET', unit: 'EA', size: 'EA', stockColour, requiredQty: trayQty * productQty });
+            }
             if (hasHood) {
                 list.push({ sku: `FA-BKO-A17-EA${col2}`, name: 'HOOD BRACKET', unit: 'EA', size: 'EA', stockColour, requiredQty: hoodQty * productQty });
-                list.push({
-                    sku: m.isMillennium ? 'FA-PKO-A25-EAMF' : `FA-PKO-A24-EA${col2}`,
-                    name: 'END PLATE FOR HOOD',
-                    unit: 'EA',
-                    size: 'EA',
-                    stockColour: m.isMillennium ? 'MF' : stockColour,
-                    requiredQty: 2 * productQty
-                });
+                if (!m.isTitanOpen) {
+                    list.push({
+                        sku: m.isMillennium ? 'FA-PKO-A25-EAMF' : `FA-PKO-A24-EA${col2}`,
+                        name: 'END PLATE FOR HOOD',
+                        unit: 'EA',
+                        size: 'EA',
+                        stockColour: m.isMillennium ? 'MF' : stockColour,
+                        requiredQty: 2 * productQty
+                    });
+                }
             } else if (m.isMillennium) {
                 list.push({ sku: 'FA-PKO-A25-EAMF', name: 'END PLATE FOR HOOD', unit: 'EA', size: 'EA', stockColour: 'MF', requiredQty: 2 * productQty });
             }

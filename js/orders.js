@@ -40,10 +40,53 @@ function hydrateCalcSpecStateFromOrderItem(item, parentOrder = null) {
     const spec = item || ord;
     const db = getCalcDb();
 
-    const isSavedKitOrder = ord.order_kind === 'kit_only'
+    const specProdCodeUp = String(spec.product_code || '').trim().toUpperCase();
+    const isKnownAwningCode = ['FAA', 'WA', 'OZTECH', 'LOUVRE', 'TRUSCREEN', 'GENIUS'].includes(specProdCodeUp);
+    const isSavedPartsOrder = !isKnownAwningCode && (
+        specProdCodeUp === 'PARTS'
+        || String(spec.order_kind || '').toLowerCase() === 'parts'
+        || Boolean(spec.part_no)
+        || (!specProdCodeUp && String(ord.order_kind || '').toLowerCase() === 'parts')
+    );
+
+    if (isSavedPartsOrder) {
+        calcSpecState.orderKind = 'parts';
+        calcSpecState.partsPartNo = String(spec.part_no || '1').trim();
+        calcSpecState.partsCustomName = String(spec.part_name || spec.product_model || '').replace(/^\[(?:P#|PT)?[^\]]+\]\s*/i, '').trim();
+        calcSpecState.partsPriceTier = String(spec.part_price_tier || 'whole').toLowerCase() === 'retail' ? 'retail' : 'whole';
+        calcSpecState.partsUnitPrice = Number(spec.unit_price ?? 0) || 0;
+        calcSpecState.partsQty = Math.max(0.01, Number(spec.qty ?? 1) || 1);
+        calcSpecState.partsDiscountPct = Number(spec.discount_percent ?? 0) || 0;
+        calcSpecState.partsNotes = String(spec.notes || ord.notes || '').trim();
+        calcSpecState.dispatchType = spec.dispatch_type || ord.dispatch_type || '';
+        return;
+    }
+
+    const isSavedOthersOrder = !isKnownAwningCode && (
+        specProdCodeUp === 'OTHERS'
+        || String(spec.order_kind || '').toLowerCase() === 'others'
+        || Boolean(spec.upgrade_no)
+        || (!specProdCodeUp && String(ord.order_kind || '').toLowerCase() === 'others')
+    );
+
+    if (isSavedOthersOrder) {
+        calcSpecState.orderKind = 'others';
+        calcSpecState.othersUpgradeNo = String(spec.upgrade_no || 'UG001').trim().toUpperCase();
+        calcSpecState.othersCustomName = String(spec.upgrade_name || spec.product_model || '').replace(/^\[UG\d+\]\s*/i, '').trim();
+        calcSpecState.othersPriceTier = String(spec.upgrade_price_tier || 'whole').toLowerCase() === 'retail' ? 'retail' : 'whole';
+        calcSpecState.othersUnitPrice = Number(spec.unit_price ?? 0) || 0;
+        calcSpecState.othersQty = Math.max(0.01, Number(spec.qty ?? 1) || 1);
+        calcSpecState.othersDiscountPct = Number(spec.discount_percent ?? 0) || 0;
+        calcSpecState.othersNotes = String(spec.notes || ord.notes || '').trim();
+        calcSpecState.dispatchType = spec.dispatch_type || ord.dispatch_type || '';
+        return;
+    }
+
+    const isSavedKitOrder = String(spec.order_kind || '').toLowerCase() === 'kit_only'
+        || (!spec.order_kind && String(ord.order_kind || '').toLowerCase() === 'kit_only')
         || String(spec.fabric_spec || '').includes('KIT Only')
         || String(spec.product_model || '').includes('(KIT)');
-    calcSpecState.orderKind = isSavedKitOrder ? 'kit_only' : (ord.order_kind || 'full_set');
+    calcSpecState.orderKind = isSavedKitOrder ? 'kit_only' : 'full_set';
 
     const pCode = String(spec.product_code || ord.product_code || 'FAA').trim();
     if (isSavedKitOrder) {
@@ -348,7 +391,7 @@ function updateDocTypeSelectAndWorkDirButtonUI() {
     }
 }
 
-function startEditExistingOrder(orderId) {
+function startEditExistingOrder(orderId, focusItemIdx = 0) {
     const orders = getOrdersList();
     const target = orders.find(o => matchOrderRecord(o, orderId));
     if (!target) return;
@@ -357,34 +400,71 @@ function startEditExistingOrder(orderId) {
     editingOrderData = JSON.parse(JSON.stringify(target));
     activeOrdersTab = 'new-order';
     calcSpecState.isAddNewOpened = true;
-    const firstEditItem = (Array.isArray(target.items) && target.items[0]) ? target.items[0] : target;
 
-    hydrateCalcSpecStateFromOrderItem(firstEditItem, target);
+    const existingItems = (Array.isArray(target.items) && target.items.length > 0)
+        ? JSON.parse(JSON.stringify(target.items))
+        : [JSON.parse(JSON.stringify(target))];
+    currentSalesOrderItems = existingItems;
+    const safeIdx = (Number.isInteger(focusItemIdx) && focusItemIdx >= 0 && focusItemIdx < existingItems.length) ? focusItemIdx : 0;
+    editingItemIdx = safeIdx;
 
-    // Only populate currentSalesOrderItems queue when the order actually has multiple products (> 1).
-    // For single-product orders (<= 1), keep currentSalesOrderItems = [] so editing Width / LED / Color
-    // directly in the calculator form saves immediately when clicking [Update Order].
-    if (Array.isArray(target.items) && target.items.length > 1) {
-        currentSalesOrderItems = JSON.parse(JSON.stringify(target.items));
-        editingItemIdx = 0;
-    } else {
-        currentSalesOrderItems = [];
-        editingItemIdx = null;
-    }
+    hydrateCalcSpecStateFromOrderItem(existingItems[safeIdx], target);
 
     renderOrdersModule();
     window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-function cancelEditOrderMode() {
-    editingOrderId = null;
-    editingOrderData = null;
-    editingItemIdx = null;
-    currentSalesOrderItems = [];
-    calcSpecState.isAddNewOpened = false;
-    calcSpecState.orderKind = '';
-    calcSpecState.dispatchType = '';
+function deleteLineItemFromSavedOrder(orderId, itemIdx) {
+    const orders = getOrdersList();
+    const target = orders.find(o => matchOrderRecord(o, orderId));
+    if (!target) return;
+    const items = (Array.isArray(target.items) && target.items.length > 0)
+        ? [...target.items]
+        : [target];
+    if (itemIdx < 0 || itemIdx >= items.length) return;
+    const victim = items[itemIdx];
+    const label = `${victim.product_code || 'Item'} — ${victim.product_model || ''}`;
+    if (items.length <= 1) {
+        alert(tOrders(
+            'This is the only item in this Sales#. Use the main Delete button on the Sales# row to delete the entire order.',
+            '이 Sales#에 남은 마지막 품목입니다. 오더 전체를 삭제하려면 상단 행의 삭제 버튼을 사용해주세요.'
+        ));
+        return;
+    }
+    if (!confirm(tOrders(`Remove item #${itemIdx + 1} (${label}) from ${target.sales_no || target.order_no}?`, `${target.sales_no || target.order_no}에서 #${itemIdx + 1} (${label}) 항목을 삭제하시겠습니까?`))) {
+        return;
+    }
+
+    items.splice(itemIdx, 1);
+    const reindexed = items.map((it, i) => ({ ...it, item_no: i + 1 }));
+    const first = reindexed[0];
+    const sumSubtotal = Math.round(reindexed.reduce((s, it) => s + (Number(it.subtotal) || 0), 0) * 100) / 100;
+    const sumGst = Math.round(reindexed.reduce((s, it) => s + (Number(it.gst) || 0), 0) * 100) / 100;
+    const sumTotal = Math.round(reindexed.reduce((s, it) => s + (Number(it.total_amount) || 0), 0) * 100) / 100;
+    const sumQty = reindexed.reduce((s, it) => s + (Number(it.qty) || 1), 0);
+
+    const updatedOrder = {
+        ...target,
+        items: reindexed,
+        product_code: first.product_code,
+        product_model: reindexed.length > 1
+            ? `${first.product_model} (+${reindexed.length - 1} more)`
+            : first.product_model,
+        qty: sumQty,
+        subtotal: sumSubtotal,
+        gst: sumGst,
+        total_amount: sumTotal,
+        updated_at: new Date().toISOString()
+    };
+
+    const nextOrders = orders.map(o => matchOrderRecord(o, orderId) ? updatedOrder : o);
+    saveOrdersList(nextOrders);
+    syncOrderToSupabase(updatedOrder);
     renderOrdersModule();
+}
+
+function cancelEditOrderMode() {
+    resetToFreshNewOrder();
 }
 
 function getOrdersSupabaseClient() {
@@ -1212,12 +1292,14 @@ function renderOrdersModule() {
                 <h2>${activeSubTitle}</h2>
                 ${activeOrdersTab === 'order-list' ? '' : `<p>${tOrders('Customer Order Entry · Automatic Sales# (S26000001) · Online Portal Orders · Factory Job Sheet', '고객 오더 등록 · Sales# 자동 채번 (S26000001) · 온라인 포탈 주문 승인 · 작업지시서')}</p>`}
             </div>
+            ${activeOrdersTab === 'new-order' ? '' : `
             <div class="header-actions">
                 <button type="button" class="btn btn-primary" id="btnSwitchToNewOrder">
                     <i data-lucide="plus"></i>
                     <span>${tOrders('+ New Order', '+ 신규 오더 작성')}</span>
                 </button>
             </div>
+            `}
         </header>
 
         ${lastSavedOrderBanner ? `
@@ -1283,6 +1365,11 @@ function renderOrdersModule() {
     if (activeOrdersTab === 'new-order') {
         renderCalcSpecControls();
         renderCalcBracketsBox();
+        if (calcSpecState.isAddNewOpened && calcSpecState.orderKind === 'others') {
+            renderOthersUpgradePickerSection();
+        } else if (calcSpecState.isAddNewOpened && calcSpecState.orderKind === 'parts') {
+            renderPartsPickerSection();
+        }
         if (editingOrderId && editingOrderData) {
             if (editingOrderData.customer_card_id) {
                 applySelectedCustomerToOrderForm(editingOrderData.customer_card_id);
@@ -1476,65 +1563,1013 @@ function updateOztechModuleSizeLiveUi() {
     }
 }
 
+function validateOztechRequiredCodes() {
+    if (calcSpecState.orderKind === 'others' || calcSpecState.orderKind === 'parts') return true;
+    if (calcSpecState.category !== 'OZTECH') return true;
+    const fabEl = document.getElementById('calcFabricCodeInput');
+    const pcEl = document.getElementById('calcPcOtherCodeInput');
+    const fabVal = String(fabEl ? fabEl.value : (calcSpecState.fabricCode || '')).trim();
+    const pcVal = String(pcEl ? pcEl.value : (calcSpecState.pcOtherCode || '')).trim();
+    calcSpecState.fabricCode = fabVal;
+    calcSpecState.pcOtherCode = pcVal;
+
+    if (!fabVal) {
+        alert(tOrders(
+            'Fabric Code is required for OZTECH orders. Please enter the Fabric Code.',
+            'OZTECH 오더 입력 시 Fabric Code는 필수 입력 항목입니다. Fabric Code를 입력해주세요.'
+        ));
+        if (fabEl) {
+            fabEl.style.borderColor = '#ef4444';
+            fabEl.style.boxShadow = '0 0 0 3px rgba(239,68,68,0.18)';
+            fabEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            fabEl.focus();
+        }
+        return false;
+    }
+    if (!pcVal) {
+        alert(tOrders(
+            'Powder Coat Colour / Code is required for OZTECH orders. Please enter the Powder Coat Code.',
+            'OZTECH 오더 입력 시 Powder Coat Code는 필수 입력 항목입니다. Powder Coat Colour / Code를 입력해주세요.'
+        ));
+        if (pcEl) {
+            pcEl.style.borderColor = '#ef4444';
+            pcEl.style.boxShadow = '0 0 0 3px rgba(239,68,68,0.18)';
+            pcEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            pcEl.focus();
+        }
+        return false;
+    }
+    return true;
+}
+
 // Holds multiple product line items added to a single Sales# before saving
 let currentSalesOrderItems = [];
 
-let calcSpecState = {
-    isAddNewOpened: false,
-    orderKind: '',
-    category: 'FAA',
-    faaModel: 'titan_open',
-    supplyType: 'complete',
-    dropAGroup: 'GENIUS',
-    dropAModel: 'genius_zip',
-    windowAwningModel: 'window_pivot_arm',
-    oztechGroup: 'IZI',
-    oztechModel: 'oztech_izi_wall_bracket',
-    oztechModule: 'single',
-    oztechModuleSizeMode: 'EVEN',
-    oztechModuleWidths: [],
-    oztechOverhang: false,
-    oztechOverhangLeftMm: 0,
-    oztechOverhangRightMm: 0,
-    oztechNoPosts: false,
-    oztechNoPostQty: 0,
-    oztechGutterCover: false,
-    oztechOnSiteAssembly: false,
-    oztechPcType: 'frame',
-    oztechPcGrade: 'duralloy',
-    oztechMainLed: 'none',
-    oztechGutterLed: false,
-    oztechDimmer: false,
-    louvreModel: 'grand_louvre',
-    louvrePcGrade: 'duralloy',
-    louvreLed: 'none',
-    louvreDimmer: false,
-    louvreNoPosts: false,
-    louvreNoPostQty: 0,
-    louvreHeightMm: '',
-    oztechHeightMm: '',
-    oztechFrontHeightMm: '',
-    oztechBackHeightMm: '',
-    widthMm: 4200,
-    dropMm: 2600,
-    qty: 1,
-    fabricKey: 'solscape',
-    fabricCode: '',
-    operation: 'motorised',
-    motorKey: 'somfy',
-    controlSide: 'Right',
-    selectedSensors: {},
-    pcColour: 'white',
-    pcOtherType: 'Duralloy',
-    pcOtherCode: '',
-    faaLed: 'none',
-    faaValance: false,
-    faaValanceType: 'Straight',
-    faaValanceLength: '180',
-    fabricTray: 'no',
-    dispatchType: '',
-    selectedBrackets: {}
-};
+function createDefaultCalcSpecState() {
+    return {
+        isAddNewOpened: false,
+        orderKind: '',
+        category: 'FAA',
+        faaModel: 'titan_open',
+        supplyType: 'complete',
+        dropAGroup: 'GENIUS',
+        dropAModel: 'genius_zip',
+        windowAwningModel: 'window_pivot_arm',
+        oztechGroup: 'IZI',
+        oztechModel: 'oztech_izi_wall_bracket',
+        oztechModule: 'single',
+        oztechModuleSizeMode: 'EVEN',
+        oztechModuleWidths: [],
+        oztechOverhang: false,
+        oztechOverhangLeftMm: 0,
+        oztechOverhangRightMm: 0,
+        oztechNoPosts: false,
+        oztechNoPostQty: 0,
+        oztechGutterCover: false,
+        oztechOnSiteAssembly: false,
+        oztechPcType: 'frame',
+        oztechPcGrade: 'duralloy',
+        oztechMainLed: 'none',
+        oztechGutterLed: false,
+        oztechDimmer: false,
+        louvreModel: 'grand_louvre',
+        louvrePcGrade: 'duralloy',
+        louvreLed: 'none',
+        louvreDimmer: false,
+        louvreNoPosts: false,
+        louvreNoPostQty: 0,
+        louvreHeightMm: '',
+        oztechHeightMm: '',
+        oztechFrontHeightMm: '',
+        oztechBackHeightMm: '',
+        widthMm: 4200,
+        dropMm: 2600,
+        qty: 1,
+        fabricKey: 'solscape',
+        fabricCode: '',
+        operation: 'motorised',
+        motorKey: 'somfy',
+        controlSide: 'Right',
+        selectedSensors: {},
+        pcColour: 'white',
+        pcOtherType: 'Duralloy',
+        pcOtherCode: '',
+        faaLed: 'none',
+        faaValance: false,
+        faaValanceType: 'Straight',
+        faaValanceLength: '180',
+        fabricTray: 'no',
+        dispatchType: '',
+        selectedBrackets: {},
+        // Others / Upgrade Items state (linked to Settings > 5. Upgrade Management)
+        othersUpgradeNo: 'UG002',
+        othersSearchQuery: '',
+        othersPriceTier: 'whole',
+        othersCustomName: '',
+        othersUnitPrice: 61,
+        othersQty: 1,
+        othersDiscountPct: 0,
+        othersNotes: '',
+        // Spare Parts Items state (linked to Settings > 6. Part Management)
+        partsPartNo: '1',
+        partsSearchQuery: '',
+        partsPriceTier: 'whole',
+        partsCustomName: '',
+        partsUnitPrice: 30,
+        partsQty: 1,
+        partsDiscountPct: 0,
+        partsNotes: ''
+    };
+}
+
+let calcSpecState = createDefaultCalcSpecState();
+
+function hasActiveNewOrderWork() {
+    if (editingOrderId || editingOrderData) return true;
+    if (Array.isArray(currentSalesOrderItems) && currentSalesOrderItems.length > 0) return true;
+    if (calcSpecState && calcSpecState.isAddNewOpened) return true;
+    const fieldIds = ['ordCustomerSelect', 'ordCustomerSearchInput', 'ordPoRef', 'ordOrderBy', 'ordShipTo', 'ordNotes'];
+    for (const id of fieldIds) {
+        const el = document.getElementById(id);
+        if (el && String(el.value || '').trim() !== '') return true;
+    }
+    return false;
+}
+
+function resetToFreshNewOrder() {
+    editingOrderId = null;
+    editingOrderData = null;
+    editingItemIdx = null;
+    preselectedCustomerCardId = null;
+    currentSalesOrderItems = [];
+    lastSavedOrderBanner = null;
+    calcSpecState = createDefaultCalcSpecState();
+    activeOrdersTab = 'new-order';
+    try {
+        window.history.replaceState(null, '', 'orders.html?tab=new-order');
+    } catch (_) {}
+    renderOrdersModule();
+}
+
+function confirmAndResetToNewOrder() {
+    if (hasActiveNewOrderWork()) {
+        const msg = tOrders(
+            'All currently entered or edited order information will be lost.\nDo you want to cancel your current work and start a new order?',
+            '현재 입력 또는 수정 중인 오더 정보가 모두 소실됩니다.\n모든 작업을 취소하고 새 오더(New Order) 초기 화면으로 이동하시겠습니까?'
+        );
+        if (!window.confirm(msg)) {
+            return false;
+        }
+    }
+    resetToFreshNewOrder();
+    return true;
+}
+
+function getAvailableUpgradeItemsForOrders() {
+    if (window.ERPUpgradeCatalog && typeof window.ERPUpgradeCatalog.getActive === 'function') {
+        return window.ERPUpgradeCatalog.getActive();
+    }
+    return [];
+}
+
+function resolveDefaultOthersPriceTierForCustomer(customer) {
+    const ct = String(customer?.card_type || '').toLowerCase();
+    return ct.includes('retail') ? 'retail' : 'whole';
+}
+
+function selectUpgradeItemIntoOthersState(upgradeNo, preserveCustomPrice = false) {
+    const items = getAvailableUpgradeItemsForOrders();
+    const matched = items.find(it => it.upgrade_no.toUpperCase() === String(upgradeNo || '').trim().toUpperCase()) || items[0] || null;
+    if (!matched) return;
+    calcSpecState.othersUpgradeNo = matched.upgrade_no;
+    calcSpecState.othersCustomName = matched.name;
+    if (!preserveCustomPrice) {
+        calcSpecState.othersUnitPrice = calcSpecState.othersPriceTier === 'retail'
+            ? Number(matched.retail_price || 0)
+            : Number(matched.whole_price || 0);
+    }
+}
+
+function findOrderCustomerByCardId(cardId) {
+    const clean = String(cardId || '').trim();
+    if (!clean) return null;
+    if (typeof getOnlyCustomerContacts === 'function') {
+        const hit = getOnlyCustomerContacts().find(c => String(c.card_id || '').trim() === clean);
+        if (hit) return hit;
+    }
+    if (window.ContactsModule && typeof window.ContactsModule.getCustomerByCardId === 'function') {
+        return window.ContactsModule.getCustomerByCardId(clean);
+    }
+    return null;
+}
+
+function buildCurrentOthersOrderItem() {
+    const cardId = document.getElementById('ordCustomerSelect')?.value || '';
+    const customer = findOrderCustomerByCardId(cardId);
+    const upgNo = String(calcSpecState.othersUpgradeNo || 'UG001').trim().toUpperCase();
+    const nameInp = document.getElementById('ordOthersCustomName');
+    const unitInp = document.getElementById('ordOthersUnitPrice');
+    const qtyInp = document.getElementById('ordOthersQty');
+    const discInp = document.getElementById('ordOthersDiscountPct');
+    const notesInp = document.getElementById('ordOthersNotes');
+
+    const descName = String(nameInp ? nameInp.value : calcSpecState.othersCustomName).trim();
+    const rawUnitPrice = unitInp ? parseFloat(unitInp.value) : Number(calcSpecState.othersUnitPrice);
+    const unitPrice = Number.isFinite(rawUnitPrice) ? rawUnitPrice : 0;
+    const rawQty = qtyInp ? parseFloat(qtyInp.value) : Number(calcSpecState.othersQty);
+    const qty = (Number.isFinite(rawQty) && rawQty > 0) ? rawQty : 1;
+    const rawDisc = discInp ? parseFloat(discInp.value) : Number(calcSpecState.othersDiscountPct);
+    const discPct = Number.isFinite(rawDisc) ? Math.max(0, Math.min(100, rawDisc)) : 0;
+    const notesVal = String(notesInp ? notesInp.value : (calcSpecState.othersNotes || '')).trim();
+
+    calcSpecState.othersCustomName = descName;
+    calcSpecState.othersUnitPrice = unitPrice;
+    calcSpecState.othersQty = qty;
+    calcSpecState.othersDiscountPct = discPct;
+    calcSpecState.othersNotes = notesVal;
+
+    const grossSubtotal = Math.round(unitPrice * qty * 100) / 100;
+    const discountAmount = Math.round(grossSubtotal * (discPct / 100) * 100) / 100;
+    const netSubtotal = Math.round((grossSubtotal - discountAmount) * 100) / 100;
+    const gstRate = (window.ERPState && window.ERPState.getSettings) ? (Number(window.ERPState.getSettings()?.company?.gst_rate) || 0.10) : 0.10;
+    const gstAmount = Math.round(netSubtotal * gstRate * 100) / 100;
+    const totalAmount = Math.round((netSubtotal + gstAmount) * 100) / 100;
+
+    const docType = document.getElementById('ordDocType')?.value || 'QUOTE';
+    const salesNoVal = document.getElementById('ordSalesNo')?.value || currentDraftSalesNo || computeNextSalesNumber(false);
+    const addrTypeVal = document.getElementById('ordAddressType')?.value || (customer ? customer.address_type : '');
+    const shipToVal = document.getElementById('ordShipTo')?.value || (customer ? customer.address : '');
+    const ordDateVal = document.getElementById('ordDateInput')?.value || '';
+    const ordByVal = document.getElementById('ordOrderBy')?.value || '';
+    const invDateVal = docType === 'INVOICE' ? ordDateVal : '';
+
+    return {
+        sales_no: salesNoVal,
+        order_no: salesNoVal,
+        doc_type: docType,
+        order_kind: 'others',
+        customer_card_id: cardId,
+        customer_name: customer ? customer.name : (document.getElementById('ordCustomerSearchInput')?.value.trim() || ''),
+        address_type: addrTypeVal,
+        ship_to: shipToVal,
+        order_date: ordDateVal,
+        customer_email: customer ? (customer.email || '') : '',
+        order_by: ordByVal,
+        invoice_date: invDateVal,
+        product_code: 'Others',
+        product_model: `[${upgNo}] ${descName || 'Others'}`,
+        upgrade_no: upgNo,
+        upgrade_name: descName || 'Others',
+        upgrade_price_tier: calcSpecState.othersPriceTier || 'whole',
+        matched_tier: calcSpecState.othersPriceTier === 'retail' ? 'Retail Price' : 'Whole Price',
+        width_mm: 0,
+        drop_mm: 0,
+        front_height_mm: null,
+        back_height_mm: null,
+        height_mm: null,
+        height_summary: '',
+        oztech_module: '',
+        oztech_module_size_mode: '',
+        oztech_module_widths: [],
+        oztech_module_widths_summary: '',
+        excluded_post_qty: 0,
+        overhang_left_mm: 0,
+        overhang_right_mm: 0,
+        overhang_summary: '',
+        arm_length_mm: null,
+        arm_length_summary: '',
+        valance_enabled: false,
+        valance_type: 'No Valance',
+        valance_length_mm: '',
+        valance_summary: '',
+        dispatch_type: calcSpecState.dispatchType || '',
+        frame_color: '-',
+        fabric_spec: '-',
+        motor_type: '-',
+        control_side: 'N/A',
+        selected_brackets: [],
+        brackets_summary: '',
+        sensors_summary: '',
+        led_summary: 'No LED',
+        qty,
+        unit_price: unitPrice,
+        discount_percent: discPct,
+        discount_amount: discountAmount,
+        subtotal: netSubtotal,
+        gst: gstAmount,
+        total_amount: totalAmount,
+        po_reference: document.getElementById('ordPoRef')?.value.trim() || '',
+        notes: notesVal
+    };
+}
+
+function updateOthersLivePriceBox() {
+    const box = document.getElementById('ordOthersLivePriceBox');
+    if (!box) return null;
+    const item = buildCurrentOthersOrderItem();
+    const fmt = (n) => Number(n || 0).toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const tierLabel = item.upgrade_price_tier === 'retail' ? 'Retail Price' : 'Whole Price';
+    box.innerHTML = `
+        <div style="font-size:12.5px;font-weight:800;color:#0f172a;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;">
+            <span>${tOrders('OTHERS / UPGRADE PRICE SUMMARY', 'OTHERS / 업그레이드 금액 요약')}</span>
+            <span style="padding:2px 8px;border-radius:999px;background:#eff6ff;color:#1d4ed8;font-size:11px;font-weight:800;">${tierLabel}</span>
+        </div>
+        <div style="font-size:12.5px;display:flex;flex-direction:column;gap:7px;">
+            <div style="display:flex;justify-content:space-between;gap:8px;">
+                <span style="color:#64748b;font-weight:600;">${tOrders('Item:', '선택 품목:')}</span>
+                <strong style="color:#0f172a;text-align:right;">${escapeOrdersHtml(item.product_model)}</strong>
+            </div>
+            <div style="display:flex;justify-content:space-between;">
+                <span style="color:#64748b;font-weight:600;">${tOrders('Unit Price × Qty:', '단가 × 수량:')}</span>
+                <strong style="font-family:'JetBrains Mono','Consolas',monospace;">$${fmt(item.unit_price)} × ${item.qty}</strong>
+            </div>
+            ${item.discount_percent > 0 ? `
+                <div style="display:flex;justify-content:space-between;color:#dc2626;">
+                    <span style="font-weight:600;">${tOrders(`Discount (${item.discount_percent}%):`, `할인 (${item.discount_percent}%):`)}</span>
+                    <strong style="font-family:'JetBrains Mono','Consolas',monospace;">-$${fmt(item.discount_amount)}</strong>
+                </div>
+            ` : ''}
+            <div style="border-top:1px dashed #cbd5e1;padding-top:7px;display:flex;justify-content:space-between;">
+                <span style="color:#334155;font-weight:700;">Ex-GST Subtotal:</span>
+                <strong style="font-family:'JetBrains Mono','Consolas',monospace;">$${fmt(item.subtotal)}</strong>
+            </div>
+            <div style="display:flex;justify-content:space-between;">
+                <span style="color:#334155;font-weight:700;">GST (10%):</span>
+                <strong style="font-family:'JetBrains Mono','Consolas',monospace;">$${fmt(item.gst)}</strong>
+            </div>
+            <div style="border-top:1.5px solid #0f172a;padding-top:8px;margin-top:2px;display:flex;justify-content:space-between;align-items:center;">
+                <span style="font-size:13.5px;font-weight:800;color:#0f172a;">Total ($AUD):</span>
+                <strong style="font-size:18px;font-weight:900;color:#1d4ed8;font-family:'JetBrains Mono','Consolas',monospace;">$${fmt(item.total_amount)}</strong>
+            </div>
+        </div>
+    `;
+    return item;
+}
+
+function renderOthersUpgradePickerSection() {
+    const wrap = document.getElementById('productSpecOthersSection');
+    if (!wrap) return;
+    const allActive = getAvailableUpgradeItemsForOrders();
+    if (allActive.length > 0 && !calcSpecState.othersCustomName) {
+        selectUpgradeItemIntoOthersState(calcSpecState.othersUpgradeNo || allActive[0].upgrade_no, false);
+    }
+
+    const q = String(calcSpecState.othersSearchQuery || '').trim().toLowerCase();
+    const filtered = allActive.filter(it => {
+        if (!q) return true;
+        return `${it.upgrade_no} ${it.name}`.toLowerCase().includes(q);
+    });
+    const tier = calcSpecState.othersPriceTier === 'retail' ? 'retail' : 'whole';
+    const isEdit = Boolean(editingOrderId && editingOrderData);
+    const fmt2 = (n) => Number(n || 0).toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    const rowsHtml = filtered.length === 0
+        ? `<tr><td colspan="4" style="text-align:center;padding:22px;color:#64748b;">${tOrders('No active upgrade items match your search.', '검색 조건에 맞는 업그레이드 품목이 없습니다.')}</td></tr>`
+        : filtered.map(it => {
+            const isSel = it.upgrade_no === calcSpecState.othersUpgradeNo;
+            const activePrice = tier === 'retail' ? it.retail_price : it.whole_price;
+            return `
+                <tr class="ord-others-upg-row" data-upg-no="${escapeOrdersHtml(it.upgrade_no)}" style="cursor:pointer;background:${isSel ? '#dbeafe' : '#ffffff'};font-weight:${isSel ? '800' : '500'};">
+                    <td style="padding:7px 10px;font-family:'JetBrains Mono','Consolas',monospace;font-weight:800;color:#1e40af;white-space:nowrap;">${escapeOrdersHtml(it.upgrade_no)}</td>
+                    <td style="padding:7px 10px;color:#0f172a;">${escapeOrdersHtml(it.name)}</td>
+                    <td style="padding:7px 10px;text-align:right;font-family:'JetBrains Mono','Consolas',monospace;color:${tier === 'whole' ? '#0f172a' : '#94a3b8'};font-weight:${tier === 'whole' ? '800' : '500'};white-space:nowrap;">$${fmt2(it.whole_price)}</td>
+                    <td style="padding:7px 10px;text-align:right;font-family:'JetBrains Mono','Consolas',monospace;color:${tier === 'retail' ? '#1d4ed8' : '#94a3b8'};font-weight:${tier === 'retail' ? '800' : '500'};white-space:nowrap;">$${fmt2(it.retail_price)}</td>
+                </tr>
+            `;
+        }).join('');
+
+    wrap.innerHTML = `
+        <div style="padding-bottom:12px;margin-bottom:14px;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+            <div>
+                <div style="font-size:13.5px;font-weight:800;color:#0f172a;letter-spacing:0.2px;">
+                    ${tOrders('OTHERS — UPGRADE & EXTRA ITEMS (Settings → Upgrade Management)', 'OTHERS — 업그레이드 및 기타 품목 선택 (Settings → Upgrade Management 연동)')}
+                </div>
+                <div style="font-size:12px;color:#64748b;margin-top:2px;">
+                    ${tOrders('Select any Upgrade item below (UG001~UG133). Price auto-loads from Whole / Retail Price and can be customized per line.', '아래 목록(UG001~UG133)에서 업그레이드 품목을 선택하면 도매/소매 단가가 자동 입력되며 필요 시 직접 수정할 수 있습니다.')}
+                </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;">
+                <span style="font-size:11.5px;font-weight:700;color:#475569;">${tOrders('Price Tier:', '적용 단가:')}</span>
+                <button type="button" class="ord-pill-btn ord-others-tier-btn ${tier === 'whole' ? 'active' : ''}" data-tier="whole" style="padding:5px 12px;font-size:12px;">Whole Price</button>
+                <button type="button" class="ord-pill-btn ord-others-tier-btn ${tier === 'retail' ? 'active' : ''}" data-tier="retail" style="padding:5px 12px;font-size:12px;">Retail Price</button>
+            </div>
+        </div>
+
+        <div class="ord-spec-2col-grid">
+            <!-- Left Column: Upgrade Picker + Item Details + Dispatch + Notes -->
+            <div style="display:flex;flex-direction:column;gap:14px;min-width:0;">
+                <!-- Searchable Upgrade Catalog List -->
+                <div style="border:1px solid #cbd5e1;border-radius:8px;background:#ffffff;padding:12px 14px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap;">
+                        <input type="text" id="ordOthersSearchInput" value="${escapeOrdersHtml(calcSpecState.othersSearchQuery || '')}" placeholder="${tOrders('Search Upgrade No. (UG001...) or Name (Somfy, Oztech, Packing, Remote...)', 'Upgrade No. (UG001...) 또는 품목명 검색 (Somfy, Oztech, Packing...)')}" style="flex:1;min-width:220px;padding:8px 12px;border:1px solid #94a3b8;border-radius:6px;font-size:13px;">
+                        <span id="ordOthersMatchCount" style="font-size:12px;font-weight:700;color:#475569;white-space:nowrap;">${filtered.length} / ${allActive.length} ${tOrders('Active', '활성')}</span>
+                    </div>
+                    <div style="max-height:260px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:6px;">
+                        <table class="erp-table" style="font-size:12px;margin:0;">
+                            <thead style="position:sticky;top:0;background:#f8fafc;z-index:1;">
+                                <tr>
+                                    <th style="width:92px;">No.</th>
+                                    <th>Upgrade Name</th>
+                                    <th class="text-right" style="width:110px;">Whole ($)</th>
+                                    <th class="text-right" style="width:110px;">Retail ($)</th>
+                                </tr>
+                            </thead>
+                            <tbody id="ordOthersUpgradeTableBody">
+                                ${rowsHtml}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Selected Upgrade Line Editor -->
+                <div style="border:1.5px solid #93c5fd;border-radius:8px;background:#f8fbff;padding:14px;">
+                    <div style="font-size:12px;font-weight:800;color:#1e40af;margin-bottom:10px;">
+                        ${tOrders('SELECTED ITEM SPECIFICATION & PRICING', '선택된 업그레이드 품목 상세 및 금액 설정')}
+                    </div>
+                    <div style="display:grid;grid-template-columns:105px 2.3fr 130px 100px 95px;gap:10px;align-items:end;">
+                        <div>
+                            <label style="display:block;font-size:11px;font-weight:700;color:#475569;margin-bottom:4px;">Upgrade No.</label>
+                            <input type="text" id="ordOthersUpgradeNoDisplay" readonly value="${escapeOrdersHtml(calcSpecState.othersUpgradeNo || 'UG001')}" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;font-family:'JetBrains Mono','Consolas',monospace;font-weight:800;background:#eff6ff;color:#1e40af;text-align:center;">
+                        </div>
+                        <div>
+                            <label style="display:block;font-size:11px;font-weight:700;color:#475569;margin-bottom:4px;">Description / Item Name *</label>
+                            <input type="text" id="ordOthersCustomName" value="${escapeOrdersHtml(calcSpecState.othersCustomName || '')}" placeholder="${tOrders('Enter item description...', '품목명 또는 내용 입력...')}" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;font-weight:700;background:#fff;color:#0f172a;">
+                        </div>
+                        <div>
+                            <label style="display:block;font-size:11px;font-weight:700;color:#475569;margin-bottom:4px;">Unit Price ($ Ex-GST)</label>
+                            <input type="number" step="0.01" id="ordOthersUnitPrice" value="${Number(calcSpecState.othersUnitPrice || 0).toFixed(2)}" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;font-family:'JetBrains Mono','Consolas',monospace;font-weight:800;text-align:right;background:#fff;">
+                        </div>
+                        <div>
+                            <label style="display:block;font-size:11px;font-weight:700;color:#475569;margin-bottom:4px;">Qty / m</label>
+                            <input type="number" step="0.1" min="0.01" id="ordOthersQty" value="${Number(calcSpecState.othersQty || 1)}" style="width:100%;padding:8px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;font-family:'JetBrains Mono','Consolas',monospace;font-weight:800;text-align:center;background:#fff;">
+                        </div>
+                        <div>
+                            <label style="display:block;font-size:11px;font-weight:700;color:#475569;margin-bottom:4px;">Disc (%)</label>
+                            <input type="number" step="0.5" min="0" max="100" id="ordOthersDiscountPct" value="${Number(calcSpecState.othersDiscountPct || 0)}" style="width:100%;padding:8px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;font-family:'JetBrains Mono','Consolas',monospace;font-weight:800;text-align:center;background:#fff;">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Dispatch Method (Synced with Full Set Dispatch) -->
+                <div id="ordOthersDispatchBox" style="border:1px solid #cbd5e1;border-radius:8px;background:#ffffff;padding:12px 14px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+                    <div>
+                        <span style="font-size:12.5px;font-weight:800;color:#0f172a;">
+                            ${tOrders('Dispatch Method', '수령 방식 선택 (Delivery / Pick Up)')} <span class="req">*</span>
+                        </span>
+                        <span id="ordOthersDispatchHint" style="font-size:11.5px;color:${calcSpecState.dispatchType ? '#059669' : '#dc2626'};font-weight:700;margin-left:8px;">
+                            ${calcSpecState.dispatchType ? `✓ ${escapeOrdersHtml(calcSpecState.dispatchType)}` : tOrders('(Required)', '(필수 선택)')}
+                        </span>
+                    </div>
+                    <div style="display:flex;gap:10px;">
+                        <button type="button" class="ord-pill-btn ord-others-dispatch-btn ${calcSpecState.dispatchType === 'Delivery' ? 'active' : ''}" data-dispatch="Delivery" style="min-width:128px;">🚚 Delivery</button>
+                        <button type="button" class="ord-pill-btn ord-others-dispatch-btn ${calcSpecState.dispatchType === 'Pick Up' ? 'active' : ''}" data-dispatch="Pick Up" style="min-width:128px;">🏭 Pick Up</button>
+                    </div>
+                </div>
+
+                <!-- Notes -->
+                <div>
+                    <label style="display:block;font-size:11.5px;font-weight:700;color:#334155;margin-bottom:5px;">${tOrders('Notes / Remarks', '비고 / 요청사항 메모')}</label>
+                    <input type="text" id="ordOthersNotes" value="${escapeOrdersHtml(calcSpecState.othersNotes || '')}" placeholder="${tOrders('Optional line note (e.g. length, colour, packing detail)...', '추가 메모 (예: 길이, 색상, 포장 요청사항 등)...')}" style="width:100%;padding:8px 11px;border:1px solid #cbd5e1;border-radius:6px;font-size:12.5px;">
+                </div>
+            </div>
+
+            <!-- Right Sticky Sidebar: Live Summary + Add to Multi-Item Queue + Save Order -->
+            <div class="ord-sticky-sidebar">
+                <div id="ordOthersLivePriceBox" style="background:#ffffff;border:1px solid #cbd5e1;border-radius:8px;padding:14px 16px;margin-bottom:10px;box-shadow:0 1px 2px rgba(15,23,42,0.04);">
+                </div>
+                <button type="button" id="btnAddOthersLineItem" style="width:100%;margin-bottom:10px;padding:10px 14px;border-radius:6px;border:1.5px dashed #0284c7;background:#f8fafc;color:#0369a1;font-size:13px;font-weight:800;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;">
+                    <span>+ ${tOrders('Add This Item to Current Sales# (Multi-Item Order)', '현재 Sales#에 이 항목 추가 (다중 품목 오더)')}</span>
+                </button>
+                <button type="button" class="btn btn-primary" id="btnSaveOthersOrderOnly" style="width:100%;justify-content:center;padding:10px 14px;background:#1d4ed8;font-size:13.5px;font-weight:700;">
+                    <span>${isEdit ? tOrders('Update Order', '오더 수정 저장') : tOrders('Save Order', '오더 저장')}</span>
+                </button>
+            </div>
+        </div>
+    `;
+
+    const bindRowClicks = () => {
+        wrap.querySelectorAll('.ord-others-upg-row').forEach(tr => {
+            tr.addEventListener('click', () => {
+                const no = tr.getAttribute('data-upg-no');
+                if (!no) return;
+                selectUpgradeItemIntoOthersState(no, false);
+                renderOthersUpgradePickerSection();
+            });
+        });
+    };
+    bindRowClicks();
+
+    const searchInp = document.getElementById('ordOthersSearchInput');
+    if (searchInp) {
+        searchInp.addEventListener('input', () => {
+            calcSpecState.othersSearchQuery = searchInp.value;
+            const list = getAvailableUpgradeItemsForOrders();
+            const q2 = searchInp.value.trim().toLowerCase();
+            const sub = list.filter(it => !q2 || `${it.upgrade_no} ${it.name}`.toLowerCase().includes(q2));
+            const tbody = document.getElementById('ordOthersUpgradeTableBody');
+            const cnt = document.getElementById('ordOthersMatchCount');
+            if (cnt) cnt.textContent = `${sub.length} / ${list.length} ${tOrders('Active', '활성')}`;
+            if (tbody) {
+                tbody.innerHTML = sub.length === 0
+                    ? `<tr><td colspan="4" style="text-align:center;padding:22px;color:#64748b;">${tOrders('No active upgrade items match your search.', '검색 조건에 맞는 업그레이드 품목이 없습니다.')}</td></tr>`
+                    : sub.map(it => {
+                        const isSel = it.upgrade_no === calcSpecState.othersUpgradeNo;
+                        return `
+                            <tr class="ord-others-upg-row" data-upg-no="${escapeOrdersHtml(it.upgrade_no)}" style="cursor:pointer;background:${isSel ? '#dbeafe' : '#ffffff'};font-weight:${isSel ? '800' : '500'};">
+                                <td style="padding:7px 10px;font-family:'JetBrains Mono','Consolas',monospace;font-weight:800;color:#1e40af;white-space:nowrap;">${escapeOrdersHtml(it.upgrade_no)}</td>
+                                <td style="padding:7px 10px;color:#0f172a;">${escapeOrdersHtml(it.name)}</td>
+                                <td style="padding:7px 10px;text-align:right;font-family:'JetBrains Mono','Consolas',monospace;color:${tier === 'whole' ? '#0f172a' : '#94a3b8'};font-weight:${tier === 'whole' ? '800' : '500'};white-space:nowrap;">$${fmt2(it.whole_price)}</td>
+                                <td style="padding:7px 10px;text-align:right;font-family:'JetBrains Mono','Consolas',monospace;color:${tier === 'retail' ? '#1d4ed8' : '#94a3b8'};font-weight:${tier === 'retail' ? '800' : '500'};white-space:nowrap;">$${fmt2(it.retail_price)}</td>
+                            </tr>
+                        `;
+                    }).join('');
+                bindRowClicks();
+            }
+        });
+    }
+
+    wrap.querySelectorAll('.ord-others-tier-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const nextTier = btn.getAttribute('data-tier') === 'retail' ? 'retail' : 'whole';
+            calcSpecState.othersPriceTier = nextTier;
+            selectUpgradeItemIntoOthersState(calcSpecState.othersUpgradeNo, false);
+            renderOthersUpgradePickerSection();
+        });
+    });
+
+    ['ordOthersCustomName', 'ordOthersUnitPrice', 'ordOthersQty', 'ordOthersDiscountPct', 'ordOthersNotes'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener('input', updateOthersLivePriceBox);
+    });
+
+    wrap.querySelectorAll('.ord-others-dispatch-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const disp = btn.getAttribute('data-dispatch');
+            if (!disp) return;
+            calcSpecState.dispatchType = disp;
+            // Sync dispatch buttons in Full Set, Parts, and Others panels
+            document.querySelectorAll('.ord-dispatch-btn, .ord-others-dispatch-btn, .ord-parts-dispatch-btn').forEach(b => {
+                b.classList.toggle('active', b.dataset.dispatch === disp);
+            });
+            ['ordDispatchReqHint', 'ordOthersDispatchHint', 'ordPartsDispatchHint'].forEach(hid => {
+                const h = document.getElementById(hid);
+                if (h) { h.style.color = '#059669'; h.textContent = `✓ ${disp}`; }
+            });
+            ['ordDispatchTypeBox', 'ordOthersDispatchBox', 'ordPartsDispatchBox'].forEach(bid => {
+                const bEl = document.getElementById(bid);
+                if (bEl) { bEl.style.borderColor = '#cbd5e1'; bEl.style.boxShadow = 'none'; }
+            });
+        });
+    });
+
+    const btnAddOthers = document.getElementById('btnAddOthersLineItem');
+    if (btnAddOthers) {
+        btnAddOthers.addEventListener('click', () => {
+            const item = buildCurrentOthersOrderItem();
+            if (!item.upgrade_name) {
+                alert(tOrders('Please enter an item description or select an Upgrade item.', '품목명을 입력하거나 업그레이드 품목을 선택해주세요.'));
+                return;
+            }
+            if (editingItemIdx !== null && currentSalesOrderItems[editingItemIdx] && currentSalesOrderItems[editingItemIdx].product_code === 'Others') {
+                currentSalesOrderItems[editingItemIdx] = {
+                    ...currentSalesOrderItems[editingItemIdx],
+                    ...item,
+                    item_no: editingItemIdx + 1
+                };
+                editingItemIdx = null;
+            } else {
+                currentSalesOrderItems.push({
+                    ...item,
+                    item_no: currentSalesOrderItems.length + 1,
+                    job_no: '',
+                    production_stage: 'Order Confirmed'
+                });
+                editingItemIdx = null;
+            }
+            calcSpecState.othersNotes = '';
+            const nEl = document.getElementById('ordOthersNotes');
+            if (nEl) nEl.value = '';
+            renderSalesOrderItemsListCard();
+            const listCard = document.getElementById('salesOrderItemsListCard');
+            if (listCard) listCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        });
+    }
+
+    const btnSaveOthers = document.getElementById('btnSaveOthersOrderOnly');
+    if (btnSaveOthers) {
+        btnSaveOthers.addEventListener('click', () => {
+            createNewOrderRecord(false);
+        });
+    }
+
+    updateOthersLivePriceBox();
+}
+
+// ============================================================
+// Spare Parts Order Builder (Linked to Settings > 6. Part Management)
+// ============================================================
+function getAvailablePartItemsForOrders() {
+    if (window.ERPPartCatalog && typeof window.ERPPartCatalog.getActive === 'function') {
+        return window.ERPPartCatalog.getActive();
+    }
+    return [];
+}
+
+function selectPartItemIntoPartsState(partNo, preserveCustomPrice = false) {
+    const items = getAvailablePartItemsForOrders();
+    const targetKey = String(partNo ?? '').trim().toUpperCase();
+    const matched = items.find(it => String(it.part_no).trim().toUpperCase() === targetKey) || items[0] || null;
+    if (!matched) return;
+    calcSpecState.partsPartNo = String(matched.part_no);
+    calcSpecState.partsCustomName = matched.name;
+    if (!preserveCustomPrice) {
+        calcSpecState.partsUnitPrice = calcSpecState.partsPriceTier === 'retail'
+            ? Number(matched.retail_price || 0)
+            : Number(matched.whole_price || 0);
+    }
+}
+
+function buildCurrentPartsOrderItem() {
+    const cardId = document.getElementById('ordCustomerSelect')?.value || '';
+    const customer = findOrderCustomerByCardId(cardId);
+    const partNo = String(calcSpecState.partsPartNo || '1').trim();
+    const nameInp = document.getElementById('ordPartsCustomName');
+    const unitInp = document.getElementById('ordPartsUnitPrice');
+    const qtyInp = document.getElementById('ordPartsQty');
+    const discInp = document.getElementById('ordPartsDiscountPct');
+    const notesInp = document.getElementById('ordPartsNotes');
+
+    const descName = String(nameInp ? nameInp.value : calcSpecState.partsCustomName).trim();
+    const rawUnitPrice = unitInp ? parseFloat(unitInp.value) : Number(calcSpecState.partsUnitPrice);
+    const unitPrice = Number.isFinite(rawUnitPrice) ? rawUnitPrice : 0;
+    const rawQty = qtyInp ? parseFloat(qtyInp.value) : Number(calcSpecState.partsQty);
+    const qty = (Number.isFinite(rawQty) && rawQty > 0) ? rawQty : 1;
+    const rawDisc = discInp ? parseFloat(discInp.value) : Number(calcSpecState.partsDiscountPct);
+    const discPct = Number.isFinite(rawDisc) ? Math.max(0, Math.min(100, rawDisc)) : 0;
+    const notesVal = String(notesInp ? notesInp.value : (calcSpecState.partsNotes || '')).trim();
+
+    calcSpecState.partsCustomName = descName;
+    calcSpecState.partsUnitPrice = unitPrice;
+    calcSpecState.partsQty = qty;
+    calcSpecState.partsDiscountPct = discPct;
+    calcSpecState.partsNotes = notesVal;
+
+    const grossSubtotal = Math.round(unitPrice * qty * 100) / 100;
+    const discountAmount = Math.round(grossSubtotal * (discPct / 100) * 100) / 100;
+    const netSubtotal = Math.round((grossSubtotal - discountAmount) * 100) / 100;
+    const gstRate = (window.ERPState && window.ERPState.getSettings) ? (Number(window.ERPState.getSettings()?.company?.gst_rate) || 0.10) : 0.10;
+    const gstAmount = Math.round(netSubtotal * gstRate * 100) / 100;
+    const totalAmount = Math.round((netSubtotal + gstAmount) * 100) / 100;
+
+    const docType = document.getElementById('ordDocType')?.value || 'QUOTE';
+    const salesNoVal = document.getElementById('ordSalesNo')?.value || currentDraftSalesNo || computeNextSalesNumber(false);
+    const addrTypeVal = document.getElementById('ordAddressType')?.value || (customer ? customer.address_type : '');
+    const shipToVal = document.getElementById('ordShipTo')?.value || (customer ? customer.address : '');
+    const ordDateVal = document.getElementById('ordDateInput')?.value || '';
+    const ordByVal = document.getElementById('ordOrderBy')?.value || '';
+    const invDateVal = docType === 'INVOICE' ? ordDateVal : '';
+
+    return {
+        sales_no: salesNoVal,
+        order_no: salesNoVal,
+        doc_type: docType,
+        order_kind: 'parts',
+        customer_card_id: cardId,
+        customer_name: customer ? customer.name : (document.getElementById('ordCustomerSearchInput')?.value.trim() || ''),
+        address_type: addrTypeVal,
+        ship_to: shipToVal,
+        order_date: ordDateVal,
+        customer_email: customer ? (customer.email || '') : '',
+        order_by: ordByVal,
+        invoice_date: invDateVal,
+        product_code: 'Parts',
+        product_model: `[#${partNo}] ${descName || 'Part'}`,
+        part_no: partNo,
+        part_name: descName || 'Part',
+        part_price_tier: calcSpecState.partsPriceTier || 'whole',
+        matched_tier: calcSpecState.partsPriceTier === 'retail' ? 'Retail Price' : 'Whole Price',
+        width_mm: 0,
+        drop_mm: 0,
+        front_height_mm: null,
+        back_height_mm: null,
+        height_mm: null,
+        height_summary: '',
+        oztech_module: '',
+        oztech_module_size_mode: '',
+        oztech_module_widths: [],
+        oztech_module_widths_summary: '',
+        excluded_post_qty: 0,
+        overhang_left_mm: 0,
+        overhang_right_mm: 0,
+        overhang_summary: '',
+        arm_length_mm: null,
+        arm_length_summary: '',
+        valance_enabled: false,
+        valance_type: 'No Valance',
+        valance_length_mm: '',
+        valance_summary: '',
+        dispatch_type: calcSpecState.dispatchType || '',
+        frame_color: '-',
+        fabric_spec: '-',
+        motor_type: '-',
+        control_side: 'N/A',
+        selected_brackets: [],
+        brackets_summary: '',
+        sensors_summary: '',
+        led_summary: 'No LED',
+        qty,
+        unit_price: unitPrice,
+        discount_percent: discPct,
+        discount_amount: discountAmount,
+        subtotal: netSubtotal,
+        gst: gstAmount,
+        total_amount: totalAmount,
+        po_reference: document.getElementById('ordPoRef')?.value.trim() || '',
+        notes: notesVal
+    };
+}
+
+function updatePartsLivePriceBox() {
+    const box = document.getElementById('ordPartsLivePriceBox');
+    if (!box) return null;
+    const item = buildCurrentPartsOrderItem();
+    const fmt = (n) => Number(n || 0).toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const tierLabel = item.part_price_tier === 'retail' ? 'Retail Price' : 'Whole Price';
+    box.innerHTML = `
+        <div style="font-size:12.5px;font-weight:800;color:#0f172a;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;">
+            <span>${tOrders('PARTS PRICE SUMMARY', '파트 단품 금액 요약')}</span>
+            <span style="padding:2px 8px;border-radius:999px;background:#eff6ff;color:#1d4ed8;font-size:11px;font-weight:800;">${tierLabel}</span>
+        </div>
+        <div style="font-size:12.5px;display:flex;flex-direction:column;gap:7px;">
+            <div style="display:flex;justify-content:space-between;gap:8px;">
+                <span style="color:#64748b;font-weight:600;">${tOrders('Part:', '선택 파트:')}</span>
+                <strong style="color:#0f172a;text-align:right;">${escapeOrdersHtml(item.product_model)}</strong>
+            </div>
+            <div style="display:flex;justify-content:space-between;">
+                <span style="color:#64748b;font-weight:600;">${tOrders('Unit Price × Qty:', '단가 × 수량:')}</span>
+                <strong style="font-family:'JetBrains Mono','Consolas',monospace;">$${fmt(item.unit_price)} × ${item.qty}</strong>
+            </div>
+            ${item.discount_percent > 0 ? `
+                <div style="display:flex;justify-content:space-between;color:#dc2626;">
+                    <span style="font-weight:600;">${tOrders(`Discount (${item.discount_percent}%):`, `할인 (${item.discount_percent}%):`)}</span>
+                    <strong style="font-family:'JetBrains Mono','Consolas',monospace;">-$${fmt(item.discount_amount)}</strong>
+                </div>
+            ` : ''}
+            <div style="border-top:1px dashed #cbd5e1;padding-top:7px;display:flex;justify-content:space-between;">
+                <span style="color:#334155;font-weight:700;">Ex-GST Subtotal:</span>
+                <strong style="font-family:'JetBrains Mono','Consolas',monospace;">$${fmt(item.subtotal)}</strong>
+            </div>
+            <div style="display:flex;justify-content:space-between;">
+                <span style="color:#334155;font-weight:700;">GST (10%):</span>
+                <strong style="font-family:'JetBrains Mono','Consolas',monospace;">$${fmt(item.gst)}</strong>
+            </div>
+            <div style="border-top:1.5px solid #0f172a;padding-top:8px;margin-top:2px;display:flex;justify-content:space-between;align-items:center;">
+                <span style="font-size:13.5px;font-weight:800;color:#0f172a;">Total ($AUD):</span>
+                <strong style="font-size:18px;font-weight:900;color:#1d4ed8;font-family:'JetBrains Mono','Consolas',monospace;">$${fmt(item.total_amount)}</strong>
+            </div>
+        </div>
+    `;
+    return item;
+}
+
+function renderPartsPickerSection() {
+    const wrap = document.getElementById('productSpecPartsSection');
+    if (!wrap) return;
+    const allActive = getAvailablePartItemsForOrders();
+    if (allActive.length > 0 && !calcSpecState.partsCustomName) {
+        selectPartItemIntoPartsState(calcSpecState.partsPartNo || allActive[0].part_no, false);
+    }
+
+    const q = String(calcSpecState.partsSearchQuery || '').trim().toLowerCase();
+    const filtered = allActive.filter(it => {
+        if (!q) return true;
+        return `${it.part_no} ${it.name}`.toLowerCase().includes(q);
+    });
+    const tier = calcSpecState.partsPriceTier === 'retail' ? 'retail' : 'whole';
+    const isEdit = Boolean(editingOrderId && editingOrderData);
+    const fmt2 = (n) => Number(n || 0).toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    const renderPartRows = (list) => list.length === 0
+        ? `<tr><td colspan="4" style="text-align:center;padding:22px;color:#64748b;">${tOrders('No active parts match your search.', '검색 조건에 맞는 파트 품목이 없습니다.')}</td></tr>`
+        : list.map(it => {
+            const isSel = String(it.part_no) === String(calcSpecState.partsPartNo);
+            return `
+                <tr class="ord-parts-item-row" data-part-no="${escapeOrdersHtml(it.part_no)}" style="cursor:pointer;background:${isSel ? '#dbeafe' : '#ffffff'};font-weight:${isSel ? '800' : '500'};">
+                    <td style="padding:7px 10px;font-family:'JetBrains Mono','Consolas',monospace;font-weight:800;color:#1e40af;white-space:nowrap;">#${escapeOrdersHtml(it.part_no)}</td>
+                    <td style="padding:7px 10px;color:#0f172a;">${escapeOrdersHtml(it.name)}</td>
+                    <td style="padding:7px 10px;text-align:right;font-family:'JetBrains Mono','Consolas',monospace;color:${tier === 'whole' ? '#0f172a' : '#94a3b8'};font-weight:${tier === 'whole' ? '800' : '500'};white-space:nowrap;">$${fmt2(it.whole_price)}</td>
+                    <td style="padding:7px 10px;text-align:right;font-family:'JetBrains Mono','Consolas',monospace;color:${tier === 'retail' ? '#1d4ed8' : '#94a3b8'};font-weight:${tier === 'retail' ? '800' : '500'};white-space:nowrap;">$${fmt2(it.retail_price)}</td>
+                </tr>
+            `;
+        }).join('');
+
+    wrap.innerHTML = `
+        <div style="padding-bottom:12px;margin-bottom:14px;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+            <div>
+                <div style="font-size:13.5px;font-weight:800;color:#0f172a;letter-spacing:0.2px;">
+                    ${tOrders('PARTS — SPARE PARTS CATALOG (Settings → 6. Part Management)', 'PARTS — 파트 단품 선택 (Settings → 6. Part Management 연동)')}
+                </div>
+                <div style="font-size:12px;color:#64748b;margin-top:2px;">
+                    ${tOrders('Select any Part below (Part No. 1~760). Price auto-loads from Whole / Retail Price and can be customized per line.', '아래 파트 리스트(Part No. 1~760)에서 품목을 선택하면 도매/소매 단가가 자동 입력되며 필요 시 직접 수정할 수 있습니다.')}
+                </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;">
+                <span style="font-size:11.5px;font-weight:700;color:#475569;">${tOrders('Price Tier:', '적용 단가:')}</span>
+                <button type="button" class="ord-pill-btn ord-parts-tier-btn ${tier === 'whole' ? 'active' : ''}" data-tier="whole" style="padding:5px 12px;font-size:12px;">Whole Price</button>
+                <button type="button" class="ord-pill-btn ord-parts-tier-btn ${tier === 'retail' ? 'active' : ''}" data-tier="retail" style="padding:5px 12px;font-size:12px;">Retail Price</button>
+            </div>
+        </div>
+
+        <div class="ord-spec-2col-grid">
+            <div style="display:flex;flex-direction:column;gap:14px;min-width:0;">
+                <div style="border:1px solid #cbd5e1;border-radius:8px;background:#ffffff;padding:12px 14px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap;">
+                        <input type="text" id="ordPartsSearchInput" value="${escapeOrdersHtml(calcSpecState.partsSearchQuery || '')}" placeholder="${tOrders('Search Part No. (1~760) or Part Name (Bracket, Arm, Roller, Motor, Remote...)', 'Part No. (1~760) 또는 파트명 검색 (Bracket, Arm, Roller, Motor, Remote...)')}" style="flex:1;min-width:220px;padding:8px 12px;border:1px solid #94a3b8;border-radius:6px;font-size:13px;">
+                        <span id="ordPartsMatchCount" style="font-size:12px;font-weight:700;color:#475569;white-space:nowrap;">${filtered.length} / ${allActive.length} ${tOrders('Active', '활성')}</span>
+                    </div>
+                    <div style="max-height:280px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:6px;">
+                        <table class="erp-table" style="font-size:12px;margin:0;">
+                            <thead style="position:sticky;top:0;background:#f8fafc;z-index:1;">
+                                <tr>
+                                    <th style="width:86px;">Part No.</th>
+                                    <th>Part Name</th>
+                                    <th class="text-right" style="width:110px;">Whole ($)</th>
+                                    <th class="text-right" style="width:110px;">Retail ($)</th>
+                                </tr>
+                            </thead>
+                            <tbody id="ordPartsTableBody">
+                                ${renderPartRows(filtered)}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div style="border:1.5px solid #93c5fd;border-radius:8px;background:#f8fbff;padding:14px;">
+                    <div style="font-size:12px;font-weight:800;color:#1e40af;margin-bottom:10px;">
+                        ${tOrders('SELECTED PART SPECIFICATION & PRICING', '선택된 파트 품목 상세 및 금액 설정')}
+                    </div>
+                    <div style="display:grid;grid-template-columns:100px 2.3fr 130px 100px 95px;gap:10px;align-items:end;">
+                        <div>
+                            <label style="display:block;font-size:11px;font-weight:700;color:#475569;margin-bottom:4px;">Part No.</label>
+                            <input type="text" id="ordPartsNoDisplay" readonly value="#${escapeOrdersHtml(calcSpecState.partsPartNo || '1')}" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;font-family:'JetBrains Mono','Consolas',monospace;font-weight:800;background:#eff6ff;color:#1e40af;text-align:center;">
+                        </div>
+                        <div>
+                            <label style="display:block;font-size:11px;font-weight:700;color:#475569;margin-bottom:4px;">Part Name *</label>
+                            <input type="text" id="ordPartsCustomName" value="${escapeOrdersHtml(calcSpecState.partsCustomName || '')}" placeholder="${tOrders('Enter part name...', '파트명 입력...')}" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;font-weight:700;background:#fff;color:#0f172a;">
+                        </div>
+                        <div>
+                            <label style="display:block;font-size:11px;font-weight:700;color:#475569;margin-bottom:4px;">Unit Price ($ Ex-GST)</label>
+                            <input type="number" step="0.01" id="ordPartsUnitPrice" value="${Number(calcSpecState.partsUnitPrice || 0).toFixed(2)}" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;font-family:'JetBrains Mono','Consolas',monospace;font-weight:800;text-align:right;background:#fff;">
+                        </div>
+                        <div>
+                            <label style="display:block;font-size:11px;font-weight:700;color:#475569;margin-bottom:4px;">Qty / m</label>
+                            <input type="number" step="0.1" min="0.01" id="ordPartsQty" value="${Number(calcSpecState.partsQty || 1)}" style="width:100%;padding:8px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;font-family:'JetBrains Mono','Consolas',monospace;font-weight:800;text-align:center;background:#fff;">
+                        </div>
+                        <div>
+                            <label style="display:block;font-size:11px;font-weight:700;color:#475569;margin-bottom:4px;">Disc (%)</label>
+                            <input type="number" step="0.5" min="0" max="100" id="ordPartsDiscountPct" value="${Number(calcSpecState.partsDiscountPct || 0)}" style="width:100%;padding:8px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;font-family:'JetBrains Mono','Consolas',monospace;font-weight:800;text-align:center;background:#fff;">
+                        </div>
+                    </div>
+                </div>
+
+                <div id="ordPartsDispatchBox" style="border:1px solid #cbd5e1;border-radius:8px;background:#ffffff;padding:12px 14px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+                    <div>
+                        <span style="font-size:12.5px;font-weight:800;color:#0f172a;">
+                            ${tOrders('Dispatch Method', '수령 방식 선택 (Delivery / Pick Up)')} <span class="req">*</span>
+                        </span>
+                        <span id="ordPartsDispatchHint" style="font-size:11.5px;color:${calcSpecState.dispatchType ? '#059669' : '#dc2626'};font-weight:700;margin-left:8px;">
+                            ${calcSpecState.dispatchType ? `✓ ${escapeOrdersHtml(calcSpecState.dispatchType)}` : tOrders('(Required)', '(필수 선택)')}
+                        </span>
+                    </div>
+                    <div style="display:flex;gap:10px;">
+                        <button type="button" class="ord-pill-btn ord-parts-dispatch-btn ${calcSpecState.dispatchType === 'Delivery' ? 'active' : ''}" data-dispatch="Delivery" style="min-width:128px;">🚚 Delivery</button>
+                        <button type="button" class="ord-pill-btn ord-parts-dispatch-btn ${calcSpecState.dispatchType === 'Pick Up' ? 'active' : ''}" data-dispatch="Pick Up" style="min-width:128px;">🏭 Pick Up</button>
+                    </div>
+                </div>
+
+                <div>
+                    <label style="display:block;font-size:11.5px;font-weight:700;color:#334155;margin-bottom:5px;">${tOrders('Notes / Remarks', '비고 / 요청사항 메모')}</label>
+                    <input type="text" id="ordPartsNotes" value="${escapeOrdersHtml(calcSpecState.partsNotes || '')}" placeholder="${tOrders('Optional part note (e.g. colour, left/right, cutting length)...', '추가 메모 (예: 색상, 좌/우, 컷팅 길이 등)...')}" style="width:100%;padding:8px 11px;border:1px solid #cbd5e1;border-radius:6px;font-size:12.5px;">
+                </div>
+            </div>
+
+            <div class="ord-sticky-sidebar">
+                <div id="ordPartsLivePriceBox" style="background:#ffffff;border:1px solid #cbd5e1;border-radius:8px;padding:14px 16px;margin-bottom:10px;box-shadow:0 1px 2px rgba(15,23,42,0.04);">
+                </div>
+                <button type="button" id="btnAddPartsLineItem" style="width:100%;margin-bottom:10px;padding:10px 14px;border-radius:6px;border:1.5px dashed #0284c7;background:#f8fafc;color:#0369a1;font-size:13px;font-weight:800;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;">
+                    <span>+ ${tOrders('Add This Part to Current Sales# (Multi-Item Order)', '현재 Sales#에 이 파트 추가 (다중 품목 오더)')}</span>
+                </button>
+                <button type="button" class="btn btn-primary" id="btnSavePartsOrderOnly" style="width:100%;justify-content:center;padding:10px 14px;background:#1d4ed8;font-size:13.5px;font-weight:700;">
+                    <span>${isEdit ? tOrders('Update Order', '오더 수정 저장') : tOrders('Save Order', '오더 저장')}</span>
+                </button>
+            </div>
+        </div>
+    `;
+
+    const bindRowClicks = () => {
+        wrap.querySelectorAll('.ord-parts-item-row').forEach(tr => {
+            tr.addEventListener('click', () => {
+                const no = tr.getAttribute('data-part-no');
+                if (!no) return;
+                selectPartItemIntoPartsState(no, false);
+                renderPartsPickerSection();
+            });
+        });
+    };
+    bindRowClicks();
+
+    const searchInp = document.getElementById('ordPartsSearchInput');
+    if (searchInp) {
+        searchInp.addEventListener('input', () => {
+            calcSpecState.partsSearchQuery = searchInp.value;
+            const list = getAvailablePartItemsForOrders();
+            const q2 = searchInp.value.trim().toLowerCase();
+            const sub = list.filter(it => !q2 || `${it.part_no} ${it.name}`.toLowerCase().includes(q2));
+            const tbody = document.getElementById('ordPartsTableBody');
+            const cnt = document.getElementById('ordPartsMatchCount');
+            if (cnt) cnt.textContent = `${sub.length} / ${list.length} ${tOrders('Active', '활성')}`;
+            if (tbody) {
+                tbody.innerHTML = renderPartRows(sub);
+                bindRowClicks();
+            }
+        });
+    }
+
+    wrap.querySelectorAll('.ord-parts-tier-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const nextTier = btn.getAttribute('data-tier') === 'retail' ? 'retail' : 'whole';
+            calcSpecState.partsPriceTier = nextTier;
+            selectPartItemIntoPartsState(calcSpecState.partsPartNo, false);
+            renderPartsPickerSection();
+        });
+    });
+
+    ['ordPartsCustomName', 'ordPartsUnitPrice', 'ordPartsQty', 'ordPartsDiscountPct', 'ordPartsNotes'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener('input', updatePartsLivePriceBox);
+    });
+
+    wrap.querySelectorAll('.ord-parts-dispatch-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const disp = btn.getAttribute('data-dispatch');
+            if (!disp) return;
+            calcSpecState.dispatchType = disp;
+            document.querySelectorAll('.ord-dispatch-btn, .ord-others-dispatch-btn, .ord-parts-dispatch-btn').forEach(b => {
+                b.classList.toggle('active', b.dataset.dispatch === disp);
+            });
+            ['ordDispatchReqHint', 'ordOthersDispatchHint', 'ordPartsDispatchHint'].forEach(hid => {
+                const h = document.getElementById(hid);
+                if (h) { h.style.color = '#059669'; h.textContent = `✓ ${disp}`; }
+            });
+            ['ordDispatchTypeBox', 'ordOthersDispatchBox', 'ordPartsDispatchBox'].forEach(bid => {
+                const bEl = document.getElementById(bid);
+                if (bEl) { bEl.style.borderColor = '#cbd5e1'; bEl.style.boxShadow = 'none'; }
+            });
+        });
+    });
+
+    const btnAddPart = document.getElementById('btnAddPartsLineItem');
+    if (btnAddPart) {
+        btnAddPart.addEventListener('click', () => {
+            const item = buildCurrentPartsOrderItem();
+            if (!item.part_name) {
+                alert(tOrders('Please enter a part name or select a Part item.', '파트명을 입력하거나 파트 품목을 선택해주세요.'));
+                return;
+            }
+            if (editingItemIdx !== null && currentSalesOrderItems[editingItemIdx] && currentSalesOrderItems[editingItemIdx].product_code === 'Parts') {
+                currentSalesOrderItems[editingItemIdx] = {
+                    ...currentSalesOrderItems[editingItemIdx],
+                    ...item,
+                    item_no: editingItemIdx + 1
+                };
+                editingItemIdx = null;
+            } else {
+                currentSalesOrderItems.push({
+                    ...item,
+                    item_no: currentSalesOrderItems.length + 1,
+                    job_no: '',
+                    production_stage: 'Order Confirmed'
+                });
+                editingItemIdx = null;
+            }
+            calcSpecState.partsNotes = '';
+            const nEl = document.getElementById('ordPartsNotes');
+            if (nEl) nEl.value = '';
+            renderSalesOrderItemsListCard();
+            const listCard = document.getElementById('salesOrderItemsListCard');
+            if (listCard) listCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        });
+    }
+
+    const btnSaveParts = document.getElementById('btnSavePartsOrderOnly');
+    if (btnSaveParts) {
+        btnSaveParts.addEventListener('click', () => {
+            createNewOrderRecord(false);
+        });
+    }
+
+    updatePartsLivePriceBox();
+}
 
 function getCalcDb() {
     return window.PRICE_CALC_DB || null;
@@ -1747,14 +2782,29 @@ function renderNewOrderTabHtml(customers) {
             </div>
             </div>
 
-            <!-- Placeholder when a non-calculator order kind (#3 ~ #6) is selected -->
-            <div id="otherOrderKindPlaceholder" class="panel-card ${(calcSpecState.isAddNewOpened && calcSpecState.orderKind && calcSpecState.orderKind !== 'full_set' && calcSpecState.orderKind !== 'kit_only') ? '' : 'hidden'}" style="background:#f8fafc; border:1px dashed #94a3b8; border-radius:8px; padding:18px 20px; color:#334155; font-size:13.5px;">
+            <!-- Shared Multi-Product / Upgrade Line Items List under Current Sales# (Always visible right above builder) -->
+            <div id="salesOrderItemsListCard" style="margin-bottom:14px;">
+                <!-- Populated dynamically by renderSalesOrderItemsListCard() -->
+            </div>
+
+            <!-- Placeholder when a non-calculator order kind (#3 ~ #4) is selected -->
+            <div id="otherOrderKindPlaceholder" class="panel-card ${(calcSpecState.isAddNewOpened && calcSpecState.orderKind && calcSpecState.orderKind !== 'full_set' && calcSpecState.orderKind !== 'kit_only' && calcSpecState.orderKind !== 'parts' && calcSpecState.orderKind !== 'others') ? '' : 'hidden'}" style="background:#f8fafc; border:1px dashed #94a3b8; border-radius:8px; padding:18px 20px; color:#334155; font-size:13.5px;">
                 <strong id="otherOrderKindTitle" style="color:#0f172a;">
                     ${escapeOrdersHtml((ORDER_KIND_OPTIONS.find(o => o.key === calcSpecState.orderKind)?.label_en) || '')}
                 </strong>
                 <span style="margin-left:8px; color:#64748b;">
-                    ${tOrders('selected. (PRODUCT SPECIFICATION below is activated for "Awning Full Set" or "Folding Arm Awning Kit Only".)', '선택됨. (PRODUCT SPECIFICATION은 "1. 완제품 (Awning Full Set)" 또는 "2. 키트제품 (Kit Only)" 선택 시 활성화됩니다.)')}
+                    ${tOrders('selected. (PRODUCT SPECIFICATION is activated for "Awning Full Set", "Kit Only", "Parts", or "Others".)', '선택됨. (현재 "1. 완제품", "2. 키트제품", "5. Parts (파트)", "6. Others (업그레이드)" 선택 시 입력 폼이 활성화됩니다.)')}
                 </span>
+            </div>
+
+            <!-- Spare Parts Order Builder (Activated when "Parts" is selected) -->
+            <div id="productSpecPartsSection" class="panel-card price-summary-card ${(calcSpecState.isAddNewOpened && calcSpecState.orderKind === 'parts') ? '' : 'hidden'}" style="background:#fff; border:1px solid #cbd5e1; border-radius:10px; padding:18px 22px; box-shadow:0 2px 8px rgba(15,23,42,0.06);">
+                <!-- Populated dynamically by renderPartsPickerSection() -->
+            </div>
+
+            <!-- Others / Upgrade Items Order Builder (Activated when "Others" is selected) -->
+            <div id="productSpecOthersSection" class="panel-card price-summary-card ${(calcSpecState.isAddNewOpened && calcSpecState.orderKind === 'others') ? '' : 'hidden'}" style="background:#fff; border:1px solid #cbd5e1; border-radius:10px; padding:18px 22px; box-shadow:0 2px 8px rgba(15,23,42,0.06);">
+                <!-- Populated dynamically by renderOthersUpgradePickerSection() -->
             </div>
 
             <!-- Bottom Section: System Price Calculator + Product Spec & Job Sheet Builder (Activated for "Awning Full Set" and "Folding Arm Awning Kit Only") -->
@@ -1853,11 +2903,6 @@ function renderNewOrderTabHtml(customers) {
                         </div>
                     </div>
                 </div>
-
-                <!-- Multi-Product Line Items List under Current Sales# -->
-                <div id="salesOrderItemsListCard" style="margin-top:18px;">
-                    <!-- Populated dynamically by renderSalesOrderItemsListCard() -->
-                </div>
             </div>
         </form>
     `;
@@ -1915,6 +2960,22 @@ function applySelectedCustomerToOrderForm(customerOrCardId) {
     }
 
     if (autoList) autoList.classList.add('hidden');
+    // Auto-select Wholesale vs Retail price tier for Others / Parts based on Customer Card Type
+    const autoTier = resolveDefaultOthersPriceTierForCustomer(customer);
+    if (calcSpecState.othersPriceTier !== autoTier) {
+        calcSpecState.othersPriceTier = autoTier;
+        if (calcSpecState.orderKind === 'others') {
+            selectUpgradeItemIntoOthersState(calcSpecState.othersUpgradeNo, false);
+            renderOthersUpgradePickerSection();
+        }
+    }
+    if (calcSpecState.partsPriceTier !== autoTier) {
+        calcSpecState.partsPriceTier = autoTier;
+        if (calcSpecState.orderKind === 'parts') {
+            selectPartItemIntoPartsState(calcSpecState.partsPartNo, false);
+            renderPartsPickerSection();
+        }
+    }
     recalculateNewOrderForm('customer');
 }
 
@@ -2243,6 +3304,12 @@ function renderOrderListTabHtml(orders) {
         }
 
         const renderItemWorkDirBtn = (r, showIndexPrefix) => {
+            if (r.it && r.it.product_code === 'Others') {
+                return `<span class="badge" style="background:#f1f5f9; color:#475569; border:1px solid #cbd5e1; font-weight:700; white-space:nowrap;">${tOrders('Upgrade / Others', '업그레이드/기타')}</span>`;
+            }
+            if (r.it && r.it.product_code === 'Parts') {
+                return `<span class="badge" style="background:#eff6ff; color:#1e40af; border:1px solid #bfdbfe; font-weight:700; white-space:nowrap;">${tOrders('Spare Parts', '파트 단품')}</span>`;
+            }
             const labelPrefix = showIndexPrefix ? `#${r.idx + 1} ` : '';
             if (r.itemJobNo) {
                 return `
@@ -2314,7 +3381,10 @@ function renderOrderListTabHtml(orders) {
                                         <td style="padding:8px 10px; font-weight:800; color:#334155;">#${r.idx + 1}</td>
                                         <td style="padding:8px 10px; font-weight:800; color:#1e40af;">${escapeOrdersHtml(modelLabel)}</td>
                                         <td style="padding:8px 10px; font-family:'Consolas',monospace; font-weight:700; white-space:nowrap;">
-                                            ${it.width_mm} × ${it.drop_mm} mm · <span style="color:#0f172a;">${it.qty || 1} EA</span>
+                                            ${(it.product_code === 'Others' || it.product_code === 'Parts')
+                                                ? `<span style="color:#0f172a;">${it.qty || 1} × $${Number(it.unit_price || 0).toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>${it.matched_tier ? `<div style="font-size:11px; color:#475569; font-weight:600; margin-top:2px;">${escapeOrdersHtml(it.matched_tier)}</div>` : ''}`
+                                                : `${it.width_mm} × ${it.drop_mm} mm · <span style="color:#0f172a;">${it.qty || 1} EA</span>`
+                                            }
                                             ${it.arm_length_summary ? `<div style="font-size:11px; color:#1d4ed8; font-weight:700; margin-top:2px;">${escapeOrdersHtml(it.arm_length_summary)}</div>` : ''}
                                             ${it.overhang_summary ? `<div style="font-size:11px; color:#0369a1; font-weight:700; margin-top:2px;">${escapeOrdersHtml(it.overhang_summary)}</div>` : ''}
                                     ${it.oztech_module_widths_summary ? `<div style="font-size:11px; color:#4f46e5; font-weight:700; margin-top:2px;">Module: ${escapeOrdersHtml(it.oztech_module_widths_summary)}</div>` : ''}
@@ -2322,22 +3392,37 @@ function renderOrderListTabHtml(orders) {
                                     ${Number(it.excluded_post_qty) > 0 ? `<div style="font-size:11px; color:#059669; font-weight:700; margin-top:2px;">Excluded Posts: -${Number(it.excluded_post_qty)} EA</div>` : ''}
                                         </td>
                                         <td style="padding:8px 10px; color:#334155;">
-                                            <div><strong>Frame:</strong> ${escapeOrdersHtml(it.frame_color || '-')} | <strong>Fabric:</strong> ${escapeOrdersHtml(it.fabric_spec || '-')} | <strong>Motor:</strong> ${escapeOrdersHtml(it.motor_type || '-')} (${escapeOrdersHtml(it.control_side || 'Right')})</div>
+                                            ${(it.product_code === 'Others' || it.product_code === 'Parts')
+                                                ? `<div><strong>Ex-GST:</strong> $${Number(it.subtotal || 0).toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · <strong>Total:</strong> <span style="color:#1d4ed8; font-weight:800;">$${Number(it.total_amount || 0).toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>${Number(it.discount_percent) > 0 ? ` · Disc ${it.discount_percent}%` : ''}</div>`
+                                                : `<div><strong>Frame:</strong> ${escapeOrdersHtml(it.frame_color || '-')} | <strong>Fabric:</strong> ${escapeOrdersHtml(it.fabric_spec || '-')} | <strong>Motor:</strong> ${escapeOrdersHtml(it.motor_type || '-')} (${escapeOrdersHtml(it.control_side || 'Right')})</div>`
+                                            }
                                             ${extraDetails ? `<div style="font-size:11px; color:#64748b; margin-top:2px;">${escapeOrdersHtml(extraDetails)}</div>` : ''}
                                         </td>
                                         <td style="padding:8px 10px; white-space:nowrap;">
-                                            ${r.itemJobNo
-                                                ? `<span class="card-id-code" style="background:#ecfdf5; color:#047857;">${escapeOrdersHtml(r.itemJobNo)}</span>`
-                                                : (isOrderType
-                                                    ? `<span class="badge" style="background:#fef3c7; color:#b45309;">${tOrders('Unissued', '미발행')}</span>`
-                                                    : `<span class="badge" style="background:#f1f5f9; color:#64748b; border:1px solid #cbd5e1;">${tOrders('ORDER Only', 'ORDER 전용')}</span>`)
+                                            ${(it.product_code === 'Others' || it.product_code === 'Parts')
+                                                ? `<span style="color:#94a3b8; font-weight:700;">-</span>`
+                                                : (r.itemJobNo
+                                                    ? `<span class="card-id-code" style="background:#ecfdf5; color:#047857;">${escapeOrdersHtml(r.itemJobNo)}</span>`
+                                                    : (isOrderType
+                                                        ? `<span class="badge" style="background:#fef3c7; color:#b45309;">${tOrders('Unissued', '미발행')}</span>`
+                                                        : `<span class="badge" style="background:#f1f5f9; color:#64748b; border:1px solid #cbd5e1;">${tOrders('ORDER Only', 'ORDER 전용')}</span>`))
                                             }
                                         </td>
                                         <td style="padding:8px 10px; white-space:nowrap;">
-                                            ${renderStageProgressBoxesHtml([r.stageFlags])}
+                                            ${(it.product_code === 'Others' || it.product_code === 'Parts') ? `<span style="color:#94a3b8; font-size:11px;">-</span>` : renderStageProgressBoxesHtml([r.stageFlags])}
                                         </td>
                                         <td class="text-right" style="padding:8px 10px; white-space:nowrap;">
-                                            ${renderItemWorkDirBtn(r, isMultiItem)}
+                                            <div style="display:inline-flex; align-items:center; justify-content:flex-end; gap:5px;">
+                                                ${renderItemWorkDirBtn(r, isMultiItem)}
+                                                <button type="button" class="btn-mini btn-edit-order-item" data-order-id="${escapeOrdersHtml(orderKey)}" data-item-idx="${r.idx}" title="${tOrders('Edit this item', '이 항목 수정')}" style="background:#eff6ff; color:#1d4ed8; border-color:#93c5fd; font-weight:700;">
+                                                    ✏️ ${tOrders('Edit', '수정')}
+                                                </button>
+                                                ${orderItems.length > 1 ? `
+                                                    <button type="button" class="btn-mini btn-delete-order-item" data-order-id="${escapeOrdersHtml(orderKey)}" data-item-idx="${r.idx}" title="${tOrders('Delete this item', '이 항목 삭제')}" style="background:#fef2f2; color:#dc2626; border-color:#fecaca; font-weight:700;">
+                                                        🗑️
+                                                    </button>
+                                                ` : ''}
+                                            </div>
                                         </td>
                                     </tr>
                                 `;
@@ -3144,8 +4229,8 @@ function renderCalcSpecControls() {
                     </select>
                 </div>
                 <div>
-                    <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Fabric Code.</label>
-                    <input type="text" id="calcFabricCodeInput" value="${escapeOrdersHtml(s.fabricCode || '')}" placeholder="${tOrders('Enter Fabric Code...', '원단 코드 입력...')}" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; background:#ffffff; color:#0f172a;">
+                    <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Fabric Code. <span style="color:#dc2626; font-weight:900;">*</span></label>
+                    <input type="text" id="calcFabricCodeInput" required value="${escapeOrdersHtml(s.fabricCode || '')}" placeholder="${tOrders('Enter Fabric Code (Required)...', '원단 코드 입력 (필수)...')}" style="width:100%; padding:8px 12px; border:${String(s.fabricCode || '').trim() ? '1px solid #cbd5e1' : '1.5px solid #fca5a5'}; border-radius:6px; font-size:13px; background:${String(s.fabricCode || '').trim() ? '#ffffff' : '#fef2f2'}; color:#0f172a;">
                 </div>
             </div>
         `;
@@ -3188,8 +4273,8 @@ function renderCalcSpecControls() {
                     </div>
                 </div>
                 <div style="flex:1; min-width:190px;">
-                    <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Powder Coat Colour / Code.</label>
-                    <input type="text" id="calcPcOtherCodeInput" value="${escapeOrdersHtml(s.pcOtherCode || '')}" placeholder="${tOrders('Enter Colour / Code...', '파우더 코팅 컬러/코드 입력...')}" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; color:#0f172a;">
+                    <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Powder Coat Colour / Code. <span style="color:#dc2626; font-weight:900;">*</span></label>
+                    <input type="text" id="calcPcOtherCodeInput" required value="${escapeOrdersHtml(s.pcOtherCode || '')}" placeholder="${tOrders('Enter Colour / Code (Required)...', '파우더 코팅 컬러/코드 입력 (필수)...')}" style="width:100%; padding:8px 12px; border:${String(s.pcOtherCode || '').trim() ? '1px solid #cbd5e1' : '1.5px solid #fca5a5'}; border-radius:6px; font-size:13px; background:${String(s.pcOtherCode || '').trim() ? '#ffffff' : '#fef2f2'}; color:#0f172a;">
                 </div>
             </div>
         `;
@@ -3334,9 +4419,10 @@ function renderCalcSpecControls() {
             ? (s.louvreLed === 'gutter_led')
             : (s.operation === 'motorised' && s.motorKey === 'becker');
         if (!canUseLouvreDimmer) s.louvreDimmer = false;
+        const lfDimmerPrice = Number(product?.dimmerByMotor?.becker?.price ?? 350);
         const louvreDimmerText = isGrandLouvre
             ? (canUseLouvreDimmer ? 'LED Dimmer Option (Included)' : 'LED Dimmer Option')
-            : (canUseLouvreDimmer ? 'LED Dimmer Option (+$350)' : 'LED Dimmer Option (Becker Only)');
+            : (canUseLouvreDimmer ? `LED Dimmer Option (+$${lfDimmerPrice})` : 'LED Dimmer Option (Becker Only)');
         const louvreDimmerTitle = canUseLouvreDimmer
             ? ''
             : (isGrandLouvre
@@ -3648,12 +4734,25 @@ function renderCalcBracketsBox() {
             selectedCount++;
             totalBracketCost += sub;
         }
+        const isWallAddon = calcSpecState.category === 'FAA' && (b.id === 'wall_mount_bracket' || b.id === 'millennium_wall_bracket');
+        let wallAddonHint = '';
+        if (isWallAddon) {
+            const wMm = Math.max(100, Math.round(Number(calcSpecState.widthMm) || 3500));
+            const baseWallQty = b.id === 'millennium_wall_bracket'
+                ? Math.max(2, Math.ceil(wMm / 1500))
+                : ((calcSpecState.faaModel === 'titan_open' || calcSpecState.faaModel === 'titan_trendy')
+                    ? (wMm <= 2800 ? 2 : (Math.ceil(wMm / 1500) + 1))
+                    : Math.max(2, Math.ceil(wMm / 1200)));
+            wallAddonHint = isChecked
+                ? `<span style="font-size:11px; color:#1d4ed8; font-weight:700; margin-left:4px;">(Base ${baseWallQty} + ${qty} = Total ${baseWallQty + qty})</span>`
+                : `<span style="font-size:11px; color:#64748b; font-weight:500; margin-left:4px;">(Base ${baseWallQty} incl.)</span>`;
+        }
         return `
             <tr style="background:${isChecked ? '#eff6ff' : '#ffffff'}; border-bottom:1px solid #e2e8f0;">
                 <td style="padding:5px 8px;">
                     <label style="display:flex; align-items:center; gap:7px; cursor:pointer; font-size:12px; font-weight:${isChecked ? '700' : '500'}; color:#0f172a;">
                         <input type="checkbox" class="calc-bracket-cb" data-bracket-id="${b.id}" ${isChecked ? 'checked' : ''}>
-                        <span>${escapeOrdersHtml(b.name)}</span>
+                        <span>${escapeOrdersHtml(b.name)}${wallAddonHint}</span>
                     </label>
                 </td>
                 <td class="text-right" style="padding:5px 8px; font-size:12px; color:#475569; white-space:nowrap;">$${b.price}${b.unit ? '/' + b.unit : ''}</td>
@@ -4160,6 +5259,12 @@ function bindCalcSpecControlEvents() {
     };
 
     bindVal('ordWidthMm', 'widthMm', true, false);
+    const ordWidthElForBrackets = document.getElementById('ordWidthMm');
+    if (ordWidthElForBrackets && s.category === 'FAA') {
+        const refreshFaaWallHint = () => renderCalcBracketsBox();
+        ordWidthElForBrackets.addEventListener('change', refreshFaaWallHint);
+        ordWidthElForBrackets.addEventListener('input', refreshFaaWallHint);
+    }
     bindVal('ordDropMm', 'dropMm', true, s.category === 'FAA');
     bindVal('ordQty', 'qty', true, false);
     bindVal('ordOzOverhangLeftMm', 'oztechOverhangLeftMm', true, false);
@@ -4175,6 +5280,20 @@ function bindCalcSpecControlEvents() {
     bindVal('calcPcColourSelect', 'pcColour', false, true);
     bindVal('calcPcOtherTypeSelect', 'pcOtherType', false, false);
     bindVal('calcPcOtherCodeInput', 'pcOtherCode', false, false);
+    if (s.category === 'OZTECH') {
+        ['calcFabricCodeInput', 'calcPcOtherCodeInput'].forEach(reqId => {
+            const reqEl = document.getElementById(reqId);
+            if (!reqEl) return;
+            const syncReqStyle = () => {
+                const filled = Boolean(String(reqEl.value || '').trim());
+                reqEl.style.border = filled ? '1px solid #cbd5e1' : '1.5px solid #fca5a5';
+                reqEl.style.background = filled ? '#ffffff' : '#fef2f2';
+                reqEl.style.boxShadow = '';
+            };
+            reqEl.addEventListener('input', syncReqStyle);
+            reqEl.addEventListener('change', syncReqStyle);
+        });
+    }
     bindVal('ordControlSide', 'controlSide', false, false);
     bindVal('calcFaaLedSelect', 'faaLed', false, false);
     bindVal('calcFabricTraySelect', 'fabricTray', false, false);
@@ -4531,8 +5650,10 @@ function computeSystemCalculatorPricing(manualDiscRate) {
             }
         });
         if (s.category === 'LOUVRE' && s.louvreModel === 'louvre_flex' && s.motorKey === 'becker' && s.louvreDimmer) {
-            sensorCost += 350;
-            selectedSensors.push('Becker Dimmer ($350)');
+            const lfDimPrice = Number(product?.dimmerByMotor?.becker?.price ?? 350);
+            const lfDimLabel = product?.dimmerByMotor?.becker?.name || 'Becker Dimmer';
+            sensorCost += lfDimPrice;
+            selectedSensors.push(`${lfDimLabel} ($${lfDimPrice})`);
         }
     }
 
@@ -4546,15 +5667,19 @@ function computeSystemCalculatorPricing(manualDiscRate) {
             const pcP = db.oztechFullPowderCoat.projections.find(p => p >= matchedProj) || 10000;
             fullPcCost = (db.oztechFullPowderCoat.prices[pcP] && db.oztechFullPowderCoat.prices[pcP][pcW]) || 0;
         }
-        const duratecCost = s.oztechPcGrade === 'duratec' ? Math.round(basePrice * 0.128) : 0;
+        const ozDuratecRate = Number(db.oztechFullPowderCoat?.duratecRate ?? 0.128);
+        const ozDuratecPctLabel = Number((ozDuratecRate * 100).toFixed(2));
+        const duratecCost = s.oztechPcGrade === 'duratec' ? Math.round(basePrice * ozDuratecRate) : 0;
         const pCode = String(s.pcOtherCode || '').trim();
         pcCost = fullPcCost + duratecCost;
-        pcLabel = `${s.oztechPcType === 'full' ? 'Full PC' : 'Frame Only'} / ${s.oztechPcGrade === 'duratec' ? 'Duratec (+12.8%)' : 'Duralloy'}${pCode ? ` (${pCode})` : ''}`;
+        pcLabel = `${s.oztechPcType === 'full' ? 'Full PC' : 'Frame Only'} / ${s.oztechPcGrade === 'duratec' ? `Duratec (+${ozDuratecPctLabel}%)` : 'Duralloy'}${pCode ? ` (${pCode})` : ''}`;
     } else if (s.category === 'LOUVRE') {
         const pCode = String(s.pcOtherCode || '').trim();
         if (s.louvrePcGrade === 'duratec') {
-            pcCost = Math.round(basePrice * (product.powderCoatRule?.duratecRate || 0.0128));
-            pcLabel = `Duratec (+1.28%)${pCode ? ` (${pCode})` : ''}`;
+            const lvRate = Number(product.powderCoatRule?.duratecRate ?? 0.0128);
+            const lvPctLabel = Number((lvRate * 100).toFixed(2));
+            pcCost = Math.round(basePrice * lvRate);
+            pcLabel = `Duratec (+${lvPctLabel}%)${pCode ? ` (${pCode})` : ''}`;
         } else {
             pcLabel = `Duralloy (Included)${pCode ? ` (${pCode})` : ''}`;
         }
@@ -5014,7 +6139,7 @@ function recalculateNewOrderForm(triggerSource = '') {
                 <span>-$${fmt(res.discountAmount)}</span>
             </div>
             <div style="display:flex; justify-content:space-between; margin-bottom:4px; font-size:12.5px;">
-                <span>Fabric (${escapeOrdersHtml(res.fabricLabel)}):</span>
+                <span>Fabric (${escapeOrdersHtml(res.fabricLabel)}):${(calcSpecState.category === 'OZTECH' && !String(calcSpecState.fabricCode || '').trim()) ? ' <strong style="color:#dc2626;">[Code Required *]</strong>' : ''}</span>
                 <span>+$${fmt(res.fabricCost)}</span>
             </div>
             ${valanceEnabled ? `
@@ -5034,7 +6159,7 @@ function recalculateNewOrderForm(triggerSource = '') {
                 </div>
             ` : ''}
             <div style="display:flex; justify-content:space-between; margin-bottom:4px; font-size:12.5px;">
-                <span>Powder Coat (${escapeOrdersHtml(res.pcLabel)}):</span>
+                <span>Powder Coat (${escapeOrdersHtml(res.pcLabel)}):${(calcSpecState.category === 'OZTECH' && !String(calcSpecState.pcOtherCode || '').trim()) ? ' <strong style="color:#dc2626;">[Code Required *]</strong>' : ''}</span>
                 <span>+$${fmt(res.pcCost)}</span>
             </div>
             ${(res.ledCost > 0 || (calcSpecState.category === 'FAA' && calcSpecState.faaLed !== 'none')) ? `
@@ -5245,7 +6370,10 @@ function renderSalesOrderItemsListCard() {
             </td>
             <td>
                 <strong style="color:#0f172a;">${escapeOrdersHtml(it.product_code)} — ${escapeOrdersHtml(it.product_model || it.product_code)}</strong>
-                <div style="font-size:11.5px; color:#475569;">${it.width_mm} × ${it.drop_mm} mm${it.arm_length_summary ? ` (${escapeOrdersHtml(it.arm_length_summary)})` : ''}${it.overhang_summary ? ` (${escapeOrdersHtml(it.overhang_summary)})` : ''}${it.height_summary ? ` (${escapeOrdersHtml(it.height_summary)})` : ''}${Number(it.excluded_post_qty) > 0 ? ` · Excl. Posts: ${Number(it.excluded_post_qty)}` : ''} · ${escapeOrdersHtml(it.frame_color)} · ${escapeOrdersHtml(it.motor_type)}${it.led_summary && it.led_summary !== 'No LED' ? ` · LED: ${escapeOrdersHtml(it.led_summary)}` : ''}${it.valance_summary ? ` · ${escapeOrdersHtml(it.valance_summary)}` : ''}</div>
+                ${(it.product_code === 'Others' || it.product_code === 'Parts')
+                    ? `<div style="font-size:11.5px; color:#475569;">${escapeOrdersHtml(it.matched_tier || 'Whole Price')} · $${fmt(it.unit_price)} × ${it.qty}</div>`
+                    : `<div style="font-size:11.5px; color:#475569;">${it.width_mm} × ${it.drop_mm} mm${it.arm_length_summary ? ` (${escapeOrdersHtml(it.arm_length_summary)})` : ''}${it.overhang_summary ? ` (${escapeOrdersHtml(it.overhang_summary)})` : ''}${it.height_summary ? ` (${escapeOrdersHtml(it.height_summary)})` : ''}${Number(it.excluded_post_qty) > 0 ? ` · Excl. Posts: ${Number(it.excluded_post_qty)}` : ''} · ${escapeOrdersHtml(it.frame_color)} · ${escapeOrdersHtml(it.motor_type)}${it.led_summary && it.led_summary !== 'No LED' ? ` · LED: ${escapeOrdersHtml(it.led_summary)}` : ''}${it.valance_summary ? ` · ${escapeOrdersHtml(it.valance_summary)}` : ''}</div>`
+                }
                 ${it.notes ? `<div style="font-size:11px; color:#0369a1;">${escapeOrdersHtml(it.notes)}</div>` : ''}
             </td>
             <td class="text-center"><strong>${it.qty} EA</strong></td>
@@ -5308,24 +6436,79 @@ function renderSalesOrderItemsListCard() {
         btn.addEventListener('click', () => {
             const idx = parseInt(btn.dataset.idx, 10);
             if (isNaN(idx) || !currentSalesOrderItems[idx]) return;
-            // Save current calculator edits into previously active item before switching
-            if (editingItemIdx !== null && currentSalesOrderItems[editingItemIdx]) {
-                const prevCalc = recalculateNewOrderForm('submit');
-                if (prevCalc) {
-                    currentSalesOrderItems[editingItemIdx] = {
-                        ...currentSalesOrderItems[editingItemIdx],
-                        ...prevCalc,
-                        item_no: editingItemIdx + 1
-                    };
+            // Save current edits into previously active item ONLY when switching to a different index and item type matches
+            if (editingItemIdx !== null && editingItemIdx !== idx && currentSalesOrderItems[editingItemIdx]) {
+                const prevItem = currentSalesOrderItems[editingItemIdx];
+                const prevBucket = (String(prevItem.product_code || '').toUpperCase() === 'PARTS' || String(prevItem.order_kind || '').toLowerCase() === 'parts')
+                    ? 'parts'
+                    : ((String(prevItem.product_code || '').toUpperCase() === 'OTHERS' || String(prevItem.order_kind || '').toLowerCase() === 'others') ? 'others' : 'awning');
+                const formBucket = calcSpecState.orderKind === 'parts' ? 'parts' : (calcSpecState.orderKind === 'others' ? 'others' : 'awning');
+                if (prevBucket === formBucket) {
+                    const prevCalc = formBucket === 'parts'
+                        ? buildCurrentPartsOrderItem()
+                        : (formBucket === 'others' ? buildCurrentOthersOrderItem() : recalculateNewOrderForm('submit'));
+                    if (prevCalc) {
+                        currentSalesOrderItems[editingItemIdx] = {
+                            ...prevItem,
+                            ...prevCalc,
+                            item_no: editingItemIdx + 1
+                        };
+                    }
                 }
             }
             editingItemIdx = idx;
             hydrateCalcSpecStateFromOrderItem(currentSalesOrderItems[idx], editingOrderData);
-            const notesEl = document.getElementById('ordNotes');
-            if (notesEl) notesEl.value = stripAutoAppendedOrderNotes(currentSalesOrderItems[idx].notes || '');
-            renderCalcSpecControls();
-            renderCalcBracketsBox();
-            recalculateNewOrderForm('spec');
+
+            // Sync top Order Category buttons (Awning Full Set / Kit Only / Parts / Others)
+            document.querySelectorAll('.ord-kind-btn').forEach(b => {
+                const isSel = b.dataset.kind === calcSpecState.orderKind;
+                b.setAttribute('aria-checked', isSel ? 'true' : 'false');
+                b.style.fontWeight = isSel ? '800' : '600';
+                b.style.borderColor = isSel ? '#006994' : '#cbd5e1';
+                b.style.background = isSel ? '#006994' : '#f8fafc';
+                b.style.color = isSel ? '#ffffff' : '#1e293b';
+                b.style.boxShadow = isSel ? '0 2px 6px rgba(0,105,148,0.25)' : 'none';
+            });
+
+            const fullSec = document.getElementById('productSpecFullSetSection');
+            const partsSec = document.getElementById('productSpecPartsSection');
+            const othersSec = document.getElementById('productSpecOthersSection');
+            const placeholderSec = document.getElementById('otherOrderKindPlaceholder');
+            const specTitleEl = document.getElementById('productSpecSectionTitle');
+
+            if (calcSpecState.orderKind === 'parts') {
+                if (fullSec) fullSec.classList.add('hidden');
+                if (othersSec) othersSec.classList.add('hidden');
+                if (placeholderSec) placeholderSec.classList.add('hidden');
+                if (partsSec) partsSec.classList.remove('hidden');
+                renderPartsPickerSection();
+            } else if (calcSpecState.orderKind === 'others') {
+                if (fullSec) fullSec.classList.add('hidden');
+                if (partsSec) partsSec.classList.add('hidden');
+                if (placeholderSec) placeholderSec.classList.add('hidden');
+                if (othersSec) othersSec.classList.remove('hidden');
+                renderOthersUpgradePickerSection();
+            } else {
+                if (partsSec) partsSec.classList.add('hidden');
+                if (othersSec) othersSec.classList.add('hidden');
+                if (placeholderSec) placeholderSec.classList.add('hidden');
+                if (fullSec) fullSec.classList.remove('hidden');
+                document.querySelectorAll('.calc-cat-btn').forEach(b => {
+                    const isFaa = b.dataset.cat === 'FAA';
+                    b.classList.toggle('hidden', calcSpecState.orderKind === 'kit_only' && !isFaa);
+                    b.classList.toggle('active', b.dataset.cat === calcSpecState.category);
+                });
+                if (specTitleEl) {
+                    specTitleEl.textContent = calcSpecState.orderKind === 'kit_only'
+                        ? tOrders('PRODUCT SPECIFICATION & PRICE CALCULATOR (Folding Arm Awning Kit Only)', 'PRODUCT SPECIFICATION & PRICE CALCULATOR (Folding Arm Awning Kit Only)')
+                        : tOrders('PRODUCT SPECIFICATION & PRICE CALCULATOR (Awning Full Set)', 'PRODUCT SPECIFICATION & PRICE CALCULATOR (Awning Full Set)');
+                }
+                const notesEl = document.getElementById('ordNotes');
+                if (notesEl) notesEl.value = stripAutoAppendedOrderNotes(currentSalesOrderItems[idx].notes || '');
+                renderCalcSpecControls();
+                renderCalcBracketsBox();
+                recalculateNewOrderForm('spec');
+            }
             renderSalesOrderItemsListCard();
         });
     });
@@ -5344,6 +6527,7 @@ function renderSalesOrderItemsListCard() {
 }
 
 function addProductLineItemToCurrentSalesOrder() {
+    if (!validateOztechRequiredCodes()) return;
     const calc = recalculateNewOrderForm('add_item');
     if (!calc) return;
 
@@ -5351,6 +6535,7 @@ function addProductLineItemToCurrentSalesOrder() {
         item_no: currentSalesOrderItems.length + 1,
         product_code: calc.product_code,
         product_model: calc.product_model,
+        order_kind: calc.order_kind || calcSpecState.orderKind || 'full_set',
         matched_tier: calc.matched_tier,
         width_mm: calc.width_mm,
         drop_mm: calc.drop_mm,
@@ -5409,6 +6594,7 @@ function addProductLineItemToCurrentSalesOrder() {
     calcSpecState.louvreNoPostQty = 0;
     calcSpecState.fabricCode = '';
     calcSpecState.pcOtherCode = '';
+    editingItemIdx = null;
     const notesEl = document.getElementById('ordNotes');
     if (notesEl) notesEl.value = '';
     renderCalcSpecControls();
@@ -5421,7 +6607,14 @@ function addProductLineItemToCurrentSalesOrder() {
 // Create Order & Generate Factory Work Order (Job Sheet)
 // ============================================================
 async function createNewOrderRecord(autoGenerateJob = false) {
-    const calc = recalculateNewOrderForm('submit');
+    const isOthersMode = calcSpecState.orderKind === 'others';
+    const isPartsMode = calcSpecState.orderKind === 'parts';
+    if (currentSalesOrderItems.length === 0 || editingItemIdx !== null) {
+        if (!isOthersMode && !isPartsMode && !validateOztechRequiredCodes()) return null;
+    }
+    const calc = isPartsMode
+        ? buildCurrentPartsOrderItem()
+        : (isOthersMode ? buildCurrentOthersOrderItem() : recalculateNewOrderForm('submit'));
     if (!calc && currentSalesOrderItems.length === 0) return null;
 
     const selectedDocType = String(document.getElementById('ordDocType')?.value || (calc && calc.doc_type) || 'QUOTE').trim().toUpperCase();
@@ -5439,7 +6632,7 @@ async function createNewOrderRecord(autoGenerateJob = false) {
             'Please select [Delivery] or [Pick Up] above Notes before saving the order.',
             'Notes 위의 수령 방식([Delivery] 또는 [Pick Up])을 반드시 선택해주세요.'
         ));
-        const dispBox = document.getElementById('ordDispatchTypeBox');
+        const dispBox = document.getElementById(isPartsMode ? 'ordPartsDispatchBox' : (isOthersMode ? 'ordOthersDispatchBox' : 'ordDispatchTypeBox'));
         if (dispBox) {
             dispBox.style.borderColor = '#ef4444';
             dispBox.style.boxShadow = '0 0 0 3px rgba(239,68,68,0.18)';
@@ -5463,51 +6656,67 @@ async function createNewOrderRecord(autoGenerateJob = false) {
         return null;
     }
 
-    // If editing a multi-product order where an item is actively loaded in the calculator, apply live calculator edits to that item
+    // If editing a multi-product order where an item is actively loaded, apply live edits ONLY if item kind matches active form
     if (calc && editingItemIdx !== null && currentSalesOrderItems[editingItemIdx]) {
-        currentSalesOrderItems[editingItemIdx] = {
-            ...currentSalesOrderItems[editingItemIdx],
-            product_code: calc.product_code,
-            product_model: calc.product_model,
-            matched_tier: calc.matched_tier,
-            width_mm: calc.width_mm,
-            drop_mm: calc.drop_mm,
-            front_height_mm: calc.front_height_mm,
-            back_height_mm: calc.back_height_mm,
-            height_mm: calc.height_mm,
-            height_summary: calc.height_summary,
-            oztech_module: calc.oztech_module || '',
-            oztech_module_size_mode: calc.oztech_module_size_mode || '',
-            oztech_module_widths: Array.isArray(calc.oztech_module_widths) ? [...calc.oztech_module_widths] : [],
-            oztech_module_widths_summary: calc.oztech_module_widths_summary || '',
-            excluded_post_qty: calc.excluded_post_qty ?? 0,
-            overhang_left_mm: calc.overhang_left_mm,
-            overhang_right_mm: calc.overhang_right_mm,
-            overhang_summary: calc.overhang_summary,
-            arm_length_mm: calc.arm_length_mm,
-            arm_length_summary: calc.arm_length_summary,
-            valance_enabled: calc.valance_enabled,
-            valance_type: calc.valance_type,
-            valance_length_mm: calc.valance_length_mm,
-            valance_summary: calc.valance_summary,
-            dispatch_type: calcSpecState.dispatchType,
-            frame_color: calc.frame_color,
-            fabric_spec: calc.fabric_spec,
-            motor_type: calc.motor_type,
-            control_side: calc.control_side,
-            selected_brackets: calc.selected_brackets,
-            brackets_summary: calc.brackets_summary,
-            sensors_summary: calc.sensors_summary,
-            led_summary: calc.led_summary,
-            qty: calc.qty,
-            unit_price: calc.unit_price,
-            discount_percent: calc.discount_percent,
-            discount_amount: calc.discount_amount,
-            subtotal: calc.subtotal,
-            gst: calc.gst,
-            total_amount: calc.total_amount,
-            notes: calc.notes
-        };
+        const targetEditItem = currentSalesOrderItems[editingItemIdx];
+        const targetBucket = (String(targetEditItem.product_code || '').toUpperCase() === 'PARTS' || String(targetEditItem.order_kind || '').toLowerCase() === 'parts')
+            ? 'parts'
+            : ((String(targetEditItem.product_code || '').toUpperCase() === 'OTHERS' || String(targetEditItem.order_kind || '').toLowerCase() === 'others') ? 'others' : 'awning');
+        const calcBucket = (String(calc.product_code || '').toUpperCase() === 'PARTS' || String(calc.order_kind || '').toLowerCase() === 'parts')
+            ? 'parts'
+            : ((String(calc.product_code || '').toUpperCase() === 'OTHERS' || String(calc.order_kind || '').toLowerCase() === 'others') ? 'others' : 'awning');
+        if (targetBucket === calcBucket) {
+            currentSalesOrderItems[editingItemIdx] = {
+                ...targetEditItem,
+                product_code: calc.product_code,
+                product_model: calc.product_model,
+                order_kind: calc.order_kind || calcSpecState.orderKind || 'full_set',
+                upgrade_no: calc.upgrade_no || '',
+                upgrade_name: calc.upgrade_name || '',
+                upgrade_price_tier: calc.upgrade_price_tier || '',
+                part_no: calc.part_no || '',
+                part_name: calc.part_name || '',
+                part_price_tier: calc.part_price_tier || '',
+                matched_tier: calc.matched_tier,
+                width_mm: calc.width_mm,
+                drop_mm: calc.drop_mm,
+                front_height_mm: calc.front_height_mm,
+                back_height_mm: calc.back_height_mm,
+                height_mm: calc.height_mm,
+                height_summary: calc.height_summary,
+                oztech_module: calc.oztech_module || '',
+                oztech_module_size_mode: calc.oztech_module_size_mode || '',
+                oztech_module_widths: Array.isArray(calc.oztech_module_widths) ? [...calc.oztech_module_widths] : [],
+                oztech_module_widths_summary: calc.oztech_module_widths_summary || '',
+                excluded_post_qty: calc.excluded_post_qty ?? 0,
+                overhang_left_mm: calc.overhang_left_mm,
+                overhang_right_mm: calc.overhang_right_mm,
+                overhang_summary: calc.overhang_summary,
+                arm_length_mm: calc.arm_length_mm,
+                arm_length_summary: calc.arm_length_summary,
+                valance_enabled: calc.valance_enabled,
+                valance_type: calc.valance_type,
+                valance_length_mm: calc.valance_length_mm,
+                valance_summary: calc.valance_summary,
+                dispatch_type: calcSpecState.dispatchType,
+                frame_color: calc.frame_color,
+                fabric_spec: calc.fabric_spec,
+                motor_type: calc.motor_type,
+                control_side: calc.control_side,
+                selected_brackets: calc.selected_brackets,
+                brackets_summary: calc.brackets_summary,
+                sensors_summary: calc.sensors_summary,
+                led_summary: calc.led_summary,
+                qty: calc.qty,
+                unit_price: calc.unit_price,
+                discount_percent: calc.discount_percent,
+                discount_amount: calc.discount_amount,
+                subtotal: calc.subtotal,
+                gst: calc.gst,
+                total_amount: calc.total_amount,
+                notes: calc.notes
+            };
+        }
     }
 
     // Build items array for this Sales# (either queued multi-items or single current item)
@@ -5530,6 +6739,10 @@ async function createNewOrderRecord(autoGenerateJob = false) {
             item_no: 1,
             product_code: calc.product_code,
             product_model: calc.product_model,
+            order_kind: calc.order_kind || calcSpecState.orderKind || 'full_set',
+            upgrade_no: calc.upgrade_no || '',
+            upgrade_name: calc.upgrade_name || '',
+            upgrade_price_tier: calc.upgrade_price_tier || '',
             matched_tier: calc.matched_tier,
             width_mm: calc.width_mm,
             drop_mm: calc.drop_mm,
@@ -5594,7 +6807,7 @@ async function createNewOrderRecord(autoGenerateJob = false) {
         order_no: finalSalesNo,
         customer_card_id: matchedCust.card_id,
         customer_name: matchedCust.name,
-        order_kind: calcSpecState.orderKind || 'full_set',
+        order_kind: firstItem.order_kind || (String(firstItem.product_code || '').toUpperCase() === 'PARTS' ? 'parts' : (String(firstItem.product_code || '').toUpperCase() === 'OTHERS' ? 'others' : 'full_set')),
         product_code: firstItem.product_code,
         product_model: itemsToSave.length > 1
             ? `${firstItem.product_model} (+${itemsToSave.length - 1} more)`
@@ -6397,8 +7610,7 @@ function bindOrdersEvents() {
     const btnSwitchToNewOrder = document.getElementById('btnSwitchToNewOrder');
     if (btnSwitchToNewOrder) {
         btnSwitchToNewOrder.addEventListener('click', () => {
-            activeOrdersTab = 'new-order';
-            renderOrdersModule();
+            confirmAndResetToNewOrder();
         });
     }
 
@@ -6548,9 +7760,35 @@ function bindOrdersEvents() {
         btn.addEventListener('click', () => {
             const chosenKind = btn.dataset.kind;
             if (!chosenKind) return;
+
+            // Preserve any currently edited item in currentSalesOrderItems before switching to a different Order Category
+            if (editingItemIdx !== null && currentSalesOrderItems[editingItemIdx]) {
+                const curItem = currentSalesOrderItems[editingItemIdx];
+                const curBucket = (curItem.product_code === 'Parts' || curItem.order_kind === 'parts')
+                    ? 'parts'
+                    : ((curItem.product_code === 'Others' || curItem.order_kind === 'others') ? 'others' : 'awning');
+                const nextBucket = chosenKind === 'parts' ? 'parts' : (chosenKind === 'others' ? 'others' : 'awning');
+                if (curBucket !== nextBucket) {
+                    const prevSnap = calcSpecState.orderKind === 'parts'
+                        ? buildCurrentPartsOrderItem()
+                        : (calcSpecState.orderKind === 'others' ? buildCurrentOthersOrderItem() : recalculateNewOrderForm('submit'));
+                    if (prevSnap) {
+                        currentSalesOrderItems[editingItemIdx] = {
+                            ...curItem,
+                            ...prevSnap,
+                            item_no: editingItemIdx + 1
+                        };
+                    }
+                    // Enter "Add Additional Item" mode so switching category never overwrites a different item type
+                    editingItemIdx = null;
+                }
+            }
+
             calcSpecState.orderKind = chosenKind;
 
             const fullSetSection = document.getElementById('productSpecFullSetSection');
+            const partsSection = document.getElementById('productSpecPartsSection');
+            const othersSection = document.getElementById('productSpecOthersSection');
             const specTitleEl = document.getElementById('productSpecSectionTitle');
             const otherPlaceholder = document.getElementById('otherOrderKindPlaceholder');
             const otherTitle = document.getElementById('otherOrderKindTitle');
@@ -6594,6 +7832,8 @@ function bindOrdersEvents() {
                 }
 
                 if (otherPlaceholder) otherPlaceholder.classList.add('hidden');
+                if (partsSection) partsSection.classList.add('hidden');
+                if (othersSection) othersSection.classList.add('hidden');
                 if (fullSetSection) {
                     fullSetSection.classList.remove('hidden');
                     renderCalcSpecControls();
@@ -6602,8 +7842,40 @@ function bindOrdersEvents() {
                     renderSalesOrderItemsListCard();
                     fullSetSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
                 }
+            } else if (chosenKind === 'parts') {
+                if (fullSetSection) fullSetSection.classList.add('hidden');
+                if (othersSection) othersSection.classList.add('hidden');
+                if (otherPlaceholder) otherPlaceholder.classList.add('hidden');
+                const curCust = findOrderCustomerByCardId(document.getElementById('ordCustomerSelect')?.value || '');
+                calcSpecState.partsPriceTier = resolveDefaultOthersPriceTierForCustomer(curCust);
+                if (!calcSpecState.partsCustomName) {
+                    selectPartItemIntoPartsState(calcSpecState.partsPartNo || '1', false);
+                }
+                if (partsSection) {
+                    partsSection.classList.remove('hidden');
+                    renderPartsPickerSection();
+                    renderSalesOrderItemsListCard();
+                    partsSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                }
+            } else if (chosenKind === 'others') {
+                if (fullSetSection) fullSetSection.classList.add('hidden');
+                if (partsSection) partsSection.classList.add('hidden');
+                if (otherPlaceholder) otherPlaceholder.classList.add('hidden');
+                const curCust = findOrderCustomerByCardId(document.getElementById('ordCustomerSelect')?.value || '');
+                calcSpecState.othersPriceTier = resolveDefaultOthersPriceTierForCustomer(curCust);
+                if (!calcSpecState.othersCustomName) {
+                    selectUpgradeItemIntoOthersState(calcSpecState.othersUpgradeNo || 'UG002', false);
+                }
+                if (othersSection) {
+                    othersSection.classList.remove('hidden');
+                    renderOthersUpgradePickerSection();
+                    renderSalesOrderItemsListCard();
+                    othersSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                }
             } else {
                 if (fullSetSection) fullSetSection.classList.add('hidden');
+                if (partsSection) partsSection.classList.add('hidden');
+                if (othersSection) othersSection.classList.add('hidden');
                 if (otherPlaceholder) {
                     const matchedOpt = ORDER_KIND_OPTIONS.find(o => o.key === chosenKind);
                     if (otherTitle && matchedOpt) {
@@ -6629,21 +7901,25 @@ function bindOrdersEvents() {
             const chosenDisp = btn.dataset.dispatch;
             if (!chosenDisp) return;
             calcSpecState.dispatchType = chosenDisp;
-            container.querySelectorAll('.ord-dispatch-btn').forEach(b => {
+            document.querySelectorAll('.ord-dispatch-btn, .ord-others-dispatch-btn, .ord-parts-dispatch-btn').forEach(b => {
                 const active = b.dataset.dispatch === chosenDisp;
                 b.classList.toggle('active', active);
                 b.setAttribute('aria-checked', active ? 'true' : 'false');
             });
-            const dispBox = document.getElementById('ordDispatchTypeBox');
-            if (dispBox) {
-                dispBox.style.borderColor = '#cbd5e1';
-                dispBox.style.boxShadow = 'none';
-            }
-            const dispHint = document.getElementById('ordDispatchReqHint');
-            if (dispHint) {
-                dispHint.style.color = '#059669';
-                dispHint.textContent = `✓ ${chosenDisp}`;
-            }
+            ['ordDispatchTypeBox', 'ordOthersDispatchBox', 'ordPartsDispatchBox'].forEach(bid => {
+                const dispBox = document.getElementById(bid);
+                if (dispBox) {
+                    dispBox.style.borderColor = '#cbd5e1';
+                    dispBox.style.boxShadow = 'none';
+                }
+            });
+            ['ordDispatchReqHint', 'ordOthersDispatchHint', 'ordPartsDispatchHint'].forEach(hid => {
+                const dispHint = document.getElementById(hid);
+                if (dispHint) {
+                    dispHint.style.color = '#059669';
+                    dispHint.textContent = `✓ ${chosenDisp}`;
+                }
+            });
             recalculateNewOrderForm('spec');
         });
     });
@@ -6770,7 +8046,25 @@ function bindOrdersEvents() {
     container.querySelectorAll('.btn-edit-order').forEach(btn => {
         btn.addEventListener('click', (e) => {
             e.stopPropagation();
-            startEditExistingOrder(btn.dataset.orderId);
+            startEditExistingOrder(btn.dataset.orderId, 0);
+        });
+    });
+
+    container.querySelectorAll('.btn-edit-order-item').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const idx = parseInt(btn.dataset.itemIdx, 10);
+            startEditExistingOrder(btn.dataset.orderId, isNaN(idx) ? 0 : idx);
+        });
+    });
+
+    container.querySelectorAll('.btn-delete-order-item').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const idx = parseInt(btn.dataset.itemIdx, 10);
+            if (!isNaN(idx)) {
+                deleteLineItemFromSavedOrder(btn.dataset.orderId, idx);
+            }
         });
     });
 
@@ -6904,6 +8198,10 @@ document.addEventListener('DOMContentLoaded', () => {
             const ordersContainer = document.getElementById('view-orders');
             if (ordersContainer) {
                 e.preventDefault();
+                if (targetTab === 'new-order') {
+                    confirmAndResetToNewOrder();
+                    return;
+                }
                 if (targetTab === 'order-list') {
                     expandedSalesOrderIds.clear();
                 }
@@ -6947,6 +8245,18 @@ document.addEventListener('DOMContentLoaded', () => {
     window.addEventListener('erp-language-changed', () => {
         renderOrdersModule();
     });
+
+    window.addEventListener('erp-upgrades-changed', () => {
+        if (activeOrdersTab === 'new-order' && calcSpecState.isAddNewOpened && calcSpecState.orderKind === 'others') {
+            renderOthersUpgradePickerSection();
+        }
+    });
+
+    window.addEventListener('erp-part-catalog-changed', () => {
+        if (activeOrdersTab === 'new-order' && calcSpecState.isAddNewOpened && calcSpecState.orderKind === 'parts') {
+            renderPartsPickerSection();
+        }
+    });
 });
 
 function escapeOrdersHtml(str) {
@@ -6974,6 +8284,9 @@ window.OrdersModule = {
         activeOrdersTab = 'new-order';
         renderOrdersModule();
     },
+    hasActiveNewOrderWork,
+    resetToFreshNewOrder,
+    confirmAndResetToNewOrder,
     switchSubTab: (tabName) => {
         if (tabName === 'order-list') {
             expandedSalesOrderIds.clear();

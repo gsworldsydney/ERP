@@ -309,7 +309,10 @@
                 const parsed = JSON.parse(raw);
                 const arr = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.items) ? parsed.items : []);
                 arr.forEach(it => {
-                    if (it && it.img) registerProfileImgEntry(it.code || it.sku, it.img, it.part_name_eng || it.name || '', it.item_type || it.type || kind);
+                    if (it && it.img) {
+                        const lbl = [it.part_name_eng || it.name || '', it.oztech_name || '', it.product || ''].filter(Boolean).join(' ');
+                        registerProfileImgEntry(it.code || it.sku, it.img, lbl, it.item_type || it.type || kind);
+                    }
                 });
             } catch (_) {}
         });
@@ -326,9 +329,11 @@
             if (agnostic && wdProfileNoImgCache.has(agnostic)) return wdProfileNoImgCache.get(agnostic);
         }
         if (fallbackKeyword) {
-            const tokens = String(fallbackKeyword).trim().toUpperCase().split(/\s+/).filter(Boolean);
-            if (tokens.length > 0) {
-                const expKind = String(expectedKind || '').trim().toUpperCase();
+            const expKind = String(expectedKind || '').trim().toUpperCase();
+            const candidates = String(fallbackKeyword).split('|').map(s => s.trim().toUpperCase()).filter(Boolean);
+            for (const cand of candidates) {
+                const tokens = cand.replace(/[()\/,+]/g, ' ').split(/\s+/).filter(Boolean);
+                if (tokens.length === 0) continue;
                 if (expKind) {
                     const sameKindHit = wdProfileNameImgList.find(x => x.kind === expKind && tokens.every(t => x.searchText.includes(t)));
                     if (sameKindHit && sameKindHit.img) return sameKindHit.img;
@@ -338,6 +343,59 @@
             }
         }
         return '';
+    }
+
+    function buildOztechImgKeywordCandidates(rawName) {
+        const up = String(rawName || '').trim().toUpperCase();
+        if (!up) return '';
+        const cleaned = up
+            .replace(/\((?:LEFT|RIGHT|MID|MIDDLE|GUTTER|NEW LED|OLD|NEW|STD|STANDARD|PAIR|EA|SET)\)/g, ' ')
+            .replace(/-\d+\b/g, ' ')
+            .replace(/\b\d+\s*X\s*\d+\b/g, m => m.replace(/\s+/g, ''))
+            .replace(/\s+/g, ' ')
+            .trim();
+        const cands = [up];
+        if (cleaned && cleaned !== up) cands.push(cleaned);
+        const noParens = up.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+        if (noParens && !cands.includes(noParens)) cands.push(noParens);
+
+        // Domain-specific OZTECH profile & part keyword aliases for DB matching
+        if (/CONVEYOR\s+RAFTER|TERA\s+RAFTER/.test(up)) cands.push('TERA RAFTER', 'CONVEYOR RAFTER', 'RAFTER BAR');
+        else if (/FRONT\s+RAFTER.*GUTTER|GUTTER\s+PROFILE|FRONT\s+GUTTER|\bGUTTER\b/.test(up)) cands.push('GUTTER', 'FRONT RAFTER', 'GUTTER PROFILE');
+        else if (/COLUMN|FRONT\s+POST|BACK\s+POST/.test(up)) cands.push('FRONT POST', 'FRONT COLUMN', 'COLUMN PROFILE', 'POST PROFILE');
+        else if (/TOP\s+(?:HOOD|COVER)\s+SUPPORT/.test(up)) cands.push('TOP HOOD SUPPORT BAR', 'TOP COVER SUPPORT', 'COVER SUPPORT');
+        else if (/TOP\s+COVER/.test(up)) cands.push('TOP COVER');
+        else if (/TRANSMISSION\s+BAR/.test(up)) cands.push('TRANSMISSION BAR', 'TRANSMISSION');
+        else if (/WEIGHT\s+BAR/.test(up)) cands.push('WEIGHT BAR');
+        else if (/LIGHT\s+MIDDLE/.test(up)) cands.push('LIGHT MIDDLE', 'MIDDLE SUPPORT BAR');
+        else if (/MIDDLE\s+SUPPORT\s+BAR/.test(up)) cands.push('MIDDLE SUPPORT BAR', 'MIDDLE BAR');
+        else if (/PULLER\s+BAR/.test(up)) cands.push('PULLER BAR', 'PULLER');
+        else if (/BACK\s+BEAM/.test(up)) cands.push('BACK BEAM');
+        else if (/SIDE\s+RAFTER/.test(up)) cands.push('SIDE RAFTER');
+        else if (/COUPLING\s+PROFILE/.test(up)) cands.push('COUPLING PROFILE', 'COUPLING');
+        else if (/MOTORBOX|MOTOR\s+BOX/.test(up)) cands.push('MOTORBOX', 'MOTOR BOX');
+        else if (/END\s+CAP/.test(up)) cands.push('END CAP');
+        else if (/SLIDER|CARRIAGE|RUNNER/.test(up)) cands.push('SLIDER', 'CARRIAGE', 'RUNNER');
+        else if (/TIMING\s+BELT|DRIVE\s+BELT|BELT/.test(up)) cands.push('TIMING BELT', 'DRIVE BELT', 'BELT');
+        else if (/LED\s+DRIVER|DRIVER/.test(up)) cands.push('LED DRIVER', 'DRIVER');
+        else if (/U\s*BRACKET|L\s*BRACKET|BRACKET/.test(up)) cands.push(noParens, 'BRACKET');
+        else if (/POST\s+BASE|BASE\s+PLATE/.test(up)) cands.push('POST BASE', 'BASE PLATE');
+
+        return Array.from(new Set(cands.filter(Boolean))).join('|');
+    }
+
+    function renderOztechItemThumbTd(it, kind = 'PROFILE', isZero = false, extraCls = '') {
+        const clsAttr = extraCls ? ` ${extraCls}` : '';
+        if (!it || isZero) {
+            return `<td class="ozwd-muted${clsAttr}" style="padding:2px; color:#cbd5e1; font-size:9px;">-</td>`;
+        }
+        const sku = String(it.code || it.sku || it.imgSku || '').trim();
+        const kw = String(it.imgKw || '').trim() || buildOztechImgKeywordCandidates(it.name || '');
+        const imgUrl = resolveProfileImageUrl(sku, kw, kind);
+        const innerHtml = imgUrl
+            ? `<img src="${esc(imgUrl)}" alt="${esc(it.name || sku || kind)}" style="width:36px; height:24px; object-fit:contain; display:block; margin:0 auto; background:#fff; border-radius:2px;">`
+            : `<span style="display:inline-block; width:34px; height:22px; line-height:20px; border:1px dashed #cbd5e1; border-radius:3px; color:#cbd5e1; font-size:8px; font-weight:700;">IMG</span>`;
+        return `<td${extraCls ? ` class="${extraCls}"` : ''} style="padding:2px 3px; background:#fff;" data-wd-profile-img-sku="${esc(sku)}" data-wd-profile-img-kw="${esc(kw)}" data-wd-img-compact="1" data-wd-img-kind="${esc(kind)}">${innerHtml}</td>`;
     }
 
     function renderProfileImgInnerHtml(sku, fallbackKeyword = '', compact = false, expectedKind = '') {
@@ -361,22 +419,24 @@
     function resolvePartDefaultImgSku(partName, d) {
         const nm = String(partName || '').trim().toUpperCase();
         if (!nm) return '';
-        if (nm === 'ARM BRACKET' || nm === 'ARM BRACKET SMALL') {
+        if (nm === 'ARM BRACKET' || nm === 'ARM BRACKET SMALL' || nm.includes('ARM BRACKET')) {
             if (d?.isTitanSeries) return 'FA-PCH-A4';
             if (d?.isMillennium) return 'FA-PCH-A11';
             if (d?.isFamilyFlex) return 'FA-PKO-A5';
             return 'FA-PKO-A9';
         }
-        if (nm === 'FRONT PROFILE BRACKET' || nm === 'FRONT POLE BAR BRACKET') return 'FA-BKO-A13';
+        if (nm.includes('FRONT PROFILE BRACKET') || nm.includes('FRONT POLE BAR BRACKET')) return 'FA-BKO-A13';
         if (nm === 'ROLLER TUBE BRACKET') return 'FA-BKO-A14';
         if (nm === 'NYLON BUSH') return 'FA-BKO-A15';
         if (nm === 'TRAY BRACKET') return 'FA-BKO-A16';
         if (nm === 'HOOD BRACKET') return 'FA-BKO-A17';
         if (nm === 'BOTTOM BRACKET') return 'FA-BKO-A18';
+        if (nm.includes('IDLE PLUG 70MM')) return 'FA-IKO-A20';
         if (nm.includes('IDLE PLUG 78MM')) return 'FA-IKO-A19';
+        if (nm.includes('DRIVE END PLUG 70MM')) return 'FA-IKO-A23';
         if (nm.includes('DRIVE END PLUG 78MM')) return 'FA-IKO-A22';
         if (nm === 'END PLATE FOR HOOD') return d?.isMillennium ? 'FA-PKO-A25' : 'FA-PKO-A24';
-        if (nm === 'COVER CAP FOR END PLATE') return 'FA-PKO-A26';
+        if (nm === 'COVER CAP FOR END PLATE' || nm === 'OPEN END COVER') return 'FA-PKO-A26';
         if (nm === 'END PLATE FOR FRONT PROFILE') {
             if (d?.isMillennium) return 'FA-PKO-A30';
             if (d?.isKompakt) return 'FA-PKO-A28';
@@ -2180,7 +2240,12 @@
         const cantileverTopBrkQty = isCantilever ? rafterQty : 0;
         const cantileverBotBrkQty = isCantilever ? cantileverBarQty : 0;
 
-        // Motorbox & Top Cover Support Bars
+        // Motorbox & Top Hood Support Bars
+        // Coated Top Hood Support Bars (OZ-PKO-A82): topSupBase per bay (PC applied)
+        // Rear Motor-Line Split (NO Powder Coating):
+        //   - Single Module:  MOTOR BOX SUPPORT BAR x1 (Dual Motor: x2)
+        //   - Double Module:  MOTOR BOX SUPPORT BAR x1 + TOP HOOD SUPPORT BAR x1 (Dual Motor: MOTOR x2 + TOP HOOD x0)
+        //   - Triple Module:  MOTOR BOX SUPPORT BAR x1 + TOP HOOD SUPPORT BAR x2 (Dual Motor: MOTOR x2 + TOP HOOD x1)
         const supLen1 = Math.round(mod1Clear - 15);
         const supLen2 = moduleCount >= 2 ? Math.round(mod2Clear - 15) : 0;
         const supLen3 = moduleCount === 3 ? Math.round(mod3Clear - 15) : 0;
@@ -2190,48 +2255,59 @@
 
         const supportBars = [];
         if (moduleCount === 1) {
-            supportBars.push({ name: 'MOTORBOX SUPPORT BAR', len: supLen1, qty: isDualMotor ? 2 : 1, coating: '' });
-            supportBars.push({ name: 'TOP COVER SUPPORT BAR', len: supLen1, qty: topSupBase, coating: coatFrame(topSupBase) });
+            supportBars.push({ name: 'TOP HOOD SUPPORT BAR', code: 'OZ-PKO-A82', len: supLen1, qty: topSupBase, coating: coatFrame(topSupBase) });
+            supportBars.push({ name: 'MOTOR BOX SUPPORT BAR', len: supLen1, qty: isDualMotor ? 2 : 1, coating: '' });
         } else if (moduleCount === 2) {
-            const leftIsMotor = opSide === 'LEFT' || isDualMotor;
-            const rightIsMotor = opSide === 'RIGHT' || isDualMotor;
-            supportBars.push({
-                name: leftIsMotor ? 'MOTORBOX + TOP COVER SUPPORT BAR (LEFT)' : 'TOP COVER SUPPORT BAR (LEFT)',
-                len: supLen1,
-                qty: leftIsMotor ? `${topSupBase}+1` : (topSupBase + 1),
-                numQty: topSupBase + 1,
-                coating: coatFrame(topSupBase + 1)
-            });
-            supportBars.push({
-                name: rightIsMotor ? 'MOTORBOX + TOP COVER SUPPORT BAR (RIGHT)' : 'TOP COVER SUPPORT BAR (RIGHT)',
-                len: supLen2,
-                qty: rightIsMotor ? `${topSupBase}+1` : (topSupBase + 1),
-                numQty: topSupBase + 1,
-                coating: coatFrame(topSupBase + 1)
-            });
+            // 1. Coated TOP HOOD SUPPORT BAR (OZ-PKO-A82)
+            if (supLen1 === supLen2) {
+                supportBars.push({ name: 'TOP HOOD SUPPORT BAR', code: 'OZ-PKO-A82', len: supLen1, qty: topSupBase * 2, coating: coatFrame(topSupBase * 2) });
+            } else {
+                supportBars.push({ name: 'TOP HOOD SUPPORT BAR (LEFT)', code: 'OZ-PKO-A82', len: supLen1, qty: topSupBase, coating: coatFrame(topSupBase) });
+                supportBars.push({ name: 'TOP HOOD SUPPORT BAR (RIGHT)', code: 'OZ-PKO-A82', len: supLen2, qty: topSupBase, coating: coatFrame(topSupBase) });
+            }
+            // 2. Uncoated Split: MOTOR BOX SUPPORT BAR + TOP HOOD SUPPORT BAR (No PC)
+            if (!isDualMotor) {
+                const motorLen = opSide === 'LEFT' ? supLen1 : supLen2;
+                const hoodLen = opSide === 'LEFT' ? supLen2 : supLen1;
+                const hoodSide = opSide === 'LEFT' ? 'RIGHT' : 'LEFT';
+                supportBars.push({ name: `MOTOR BOX SUPPORT BAR (${opSide})`, len: motorLen, qty: 1, coating: '' });
+                supportBars.push({ name: `TOP HOOD SUPPORT BAR (${hoodSide})`, code: 'OZ-PKO-A82', sub: 'No PC (Rear Line)', len: hoodLen, qty: 1, coating: '' });
+            } else {
+                if (supLen1 === supLen2) {
+                    supportBars.push({ name: 'MOTOR BOX SUPPORT BAR', len: supLen1, qty: 2, coating: '' });
+                } else {
+                    supportBars.push({ name: 'MOTOR BOX SUPPORT BAR (LEFT)', len: supLen1, qty: 1, coating: '' });
+                    supportBars.push({ name: 'MOTOR BOX SUPPORT BAR (RIGHT)', len: supLen2, qty: 1, coating: '' });
+                }
+            }
         } else {
-            // Triple: single motor in Middle; dual motor in Left & Right
-            supportBars.push({
-                name: isDualMotor ? 'MOTORBOX + TOP COVER SUPPORT BAR (LEFT)' : 'TOP COVER SUPPORT BAR (LEFT)',
-                len: supLen1,
-                qty: isDualMotor ? `${topSupBase}+1` : (topSupBase + 1),
-                numQty: topSupBase + 1,
-                coating: coatFrame(topSupBase + 1)
-            });
-            supportBars.push({
-                name: !isDualMotor ? 'MOTORBOX + TOP COVER SUPPORT BAR (MIDDLE)' : 'TOP COVER SUPPORT BAR (MIDDLE)',
-                len: supLen2,
-                qty: !isDualMotor ? `${topSupBase}+1` : (topSupBase + 1),
-                numQty: topSupBase + 1,
-                coating: coatFrame(topSupBase + 1)
-            });
-            supportBars.push({
-                name: isDualMotor ? 'MOTORBOX + TOP COVER SUPPORT BAR (RIGHT)' : 'TOP COVER SUPPORT BAR (RIGHT)',
-                len: supLen3,
-                qty: isDualMotor ? `${topSupBase}+1` : (topSupBase + 1),
-                numQty: topSupBase + 1,
-                coating: coatFrame(topSupBase + 1)
-            });
+            // Triple Module
+            // 1. Coated TOP HOOD SUPPORT BAR (OZ-PKO-A82)
+            if (supLen1 === supLen2 && supLen2 === supLen3) {
+                supportBars.push({ name: 'TOP HOOD SUPPORT BAR', code: 'OZ-PKO-A82', len: supLen1, qty: topSupBase * 3, coating: coatFrame(topSupBase * 3) });
+            } else {
+                supportBars.push({ name: 'TOP HOOD SUPPORT BAR (LEFT)', code: 'OZ-PKO-A82', len: supLen1, qty: topSupBase, coating: coatFrame(topSupBase) });
+                supportBars.push({ name: 'TOP HOOD SUPPORT BAR (MID)', code: 'OZ-PKO-A82', len: supLen2, qty: topSupBase, coating: coatFrame(topSupBase) });
+                supportBars.push({ name: 'TOP HOOD SUPPORT BAR (RIGHT)', code: 'OZ-PKO-A82', len: supLen3, qty: topSupBase, coating: coatFrame(topSupBase) });
+            }
+            // 2. Uncoated Split: Single Motor -> MOTOR 1 (MID) + TOP HOOD 2 (L & R); Dual Motor -> MOTOR 2 (L & R) + TOP HOOD 1 (MID) (No PC)
+            if (!isDualMotor) {
+                supportBars.push({ name: 'MOTOR BOX SUPPORT BAR (MID)', len: supLen2, qty: 1, coating: '' });
+                if (supLen1 === supLen3) {
+                    supportBars.push({ name: 'TOP HOOD SUPPORT BAR (L & R)', code: 'OZ-PKO-A82', sub: 'No PC (Rear Line)', len: supLen1, qty: 2, coating: '' });
+                } else {
+                    supportBars.push({ name: 'TOP HOOD SUPPORT BAR (LEFT)', code: 'OZ-PKO-A82', sub: 'No PC (Rear Line)', len: supLen1, qty: 1, coating: '' });
+                    supportBars.push({ name: 'TOP HOOD SUPPORT BAR (RIGHT)', code: 'OZ-PKO-A82', sub: 'No PC (Rear Line)', len: supLen3, qty: 1, coating: '' });
+                }
+            } else {
+                if (supLen1 === supLen3) {
+                    supportBars.push({ name: 'MOTOR BOX SUPPORT BAR (L & R)', len: supLen1, qty: 2, coating: '' });
+                } else {
+                    supportBars.push({ name: 'MOTOR BOX SUPPORT BAR (LEFT)', len: supLen1, qty: 1, coating: '' });
+                    supportBars.push({ name: 'MOTOR BOX SUPPORT BAR (RIGHT)', len: supLen3, qty: 1, coating: '' });
+                }
+                supportBars.push({ name: 'TOP HOOD SUPPORT BAR (MID)', code: 'OZ-PKO-A82', sub: 'No PC (Rear Line)', len: supLen2, qty: 1, coating: '' });
+            }
         }
 
         // Transmission Bars
@@ -2283,12 +2359,20 @@
             : ((midBarCount * 49) + 370 + 80 + (isFreestanding ? 100 : 0));
         const topCoverQty = isHalo ? Math.ceil(widthMm / 700) : Math.ceil(widthMm / 800);
         const topCoverScrewsQty = topCoverQty * 8;
-        const sideRafterLen = sideRafterQty > 0
+        const autoSideRafterLen = sideRafterQty > 0
             ? Math.round(isHarbour ? (projMm - 17 - 240) : (effProjMm - 17 - 120))
             : 0;
-        const sideRafterSupLen = sideRafterSupportQty > 0
+        const ovSideRftLen = parseOvNum(ov.otSideRafterLen);
+        const sideRafterLen = !isNaN(ovSideRftLen) && ovSideRftLen >= 0
+            ? Math.round(ovSideRftLen)
+            : autoSideRafterLen;
+        const autoSideRafterSupLen = sideRafterSupportQty > 0
             ? Math.round(isHarbour ? (frontHeightMm - 142 - 18) : (frontHeightMm - 140 - 17 + 7.5))
             : 0;
+        const ovSideRftSupLen = parseOvNum(ov.otSideRafterSupportLen);
+        const sideRafterSupLen = !isNaN(ovSideRftSupLen) && ovSideRftSupLen >= 0
+            ? Math.round(ovSideRftSupLen)
+            : autoSideRafterSupLen;
         const sideRafterConnQty = isHalo ? (sideRafterQty * 2) : (sideRafterQty * 2 + sideRafterSupportQty * 2);
         const couplingLen = couplingProfile === 'YES' ? Math.round(rafterLenRaw - topCoverSize + 50) : 0;
         const couplingQty = couplingProfile === 'YES' ? 1 : 0;
@@ -2387,6 +2471,7 @@
         // BUILD STRUCTURED PROFILES LIST (Page 2 — Left & Right columns)
         // =========================================================================
         const profilesAll = [];
+        const isTera80x125Rafter = !isHalo && !isHarbour && !isMuse && !isIzi && !isAristoRafter;
         profilesAll.push({
             name: isHalo
                 ? `CONVEYOR RAFTER BAR ${haloRafterType} (CURVED R=${radiusMm})`
@@ -2396,7 +2481,8 @@
                         ? 'CONVEYOR RAFTER BAR MUSE 80 X 125'
                         : (isIzi
                             ? 'CONVEYOR RAFTER BAR iZi'
-                            : (isAristoRafter ? 'CONVEYOR RAFTER BAR ARISTO 80 X 155' : 'CONVEYOR RAFTER BAR TERA 80 X 125')))),
+                            : (isAristoRafter ? 'CONVEYOR RAFTER BAR ARISTO 80 X 155' : 'TERA RAFTER')))),
+            code: (isTera80x125Rafter || (isHalo && haloRafterType === 'TERA') || (isHarbour && harbourRafterType === 'TERA')) ? 'OZ-PMA-A60' : '',
             sub: isHalo
                 ? `Height ${rafterHeightMm}mm · Drop ${rafterDropMm}mm · Rec BH ${recommendedBackHeight}mm`
                 : (isHarbour ? `Height ${rafterHeightMm}mm · Drop ${rafterDropMm}mm` : (isIzi ? `${iziProjectionType}${iziProjDeduct ? ` (${iziProjDeduct}mm)` : ''}` : '')),
@@ -2408,8 +2494,9 @@
             const haloGutterDim = moduleCount === 1 ? '160 X 145' : '160 X 160';
             profilesAll.push({
                 name: isHalo
-                    ? `FRONT RAFTER BAR 1 (GUTTER) ${haloGutterDim}`
-                    : ((isMuse || isHarbour) ? 'FRONT RAFTER BAR 1 (GUTTER) 160 X 160' : 'FRONT RAFTER BAR 1 (GUTTER)'),
+                    ? `GUTTER ${haloGutterDim}`
+                    : ((isMuse || isHarbour) ? 'GUTTER 160 X 160' : 'GUTTER'),
+                code: 'OZ-PMA-A63',
                 sub: isMuse ? 'MUSE Front Gutter Cap (80mm/Post)' : (isHarbour ? `Front + Rear Dual Gutter (${gutterType} · ${bracketType})` : `${gutterType} · ${effectiveConnectorBracketLabel}`),
                 len: gutter1Len,
                 qty: gutter1Qty,
@@ -2418,8 +2505,9 @@
             if (gutter2Qty > 0) {
                 profilesAll.push({
                     name: isHalo
-                        ? `FRONT RAFTER BAR 2 (GUTTER) ${haloGutterDim}`
-                        : (isHarbour ? 'FRONT RAFTER BAR 2 (GUTTER) 160 X 160' : 'FRONT RAFTER BAR 2 (GUTTER)'),
+                        ? `GUTTER 2 ${haloGutterDim}`
+                        : (isHarbour ? 'GUTTER 2 160 X 160' : 'GUTTER 2'),
+                    code: 'OZ-PMA-A63',
                     sub: isHarbour ? 'Split Dual Gutter (>10m)' : 'Split Gutter (>10m)',
                     len: gutter2Len,
                     qty: gutter2Qty,
@@ -2427,8 +2515,13 @@
                 });
             }
             profilesAll.push({
-                name: `${postBaseType} FRONT COLUMN PROFILE`,
-                sub: postSizeReduce > 0 || postQtyReduce > 0 ? `Len -${postSizeReduce}mm · Qty -${postQtyReduce}` : (isMuse ? 'MUSE Column (-160mm Cap)' : (isHarbour ? 'Front & Rear Columns (2× Rafters)' : '')),
+                name: 'FRONT POST',
+                code: 'OZ-PMA-A54',
+                sub: [
+                    `${postBaseType} Base`,
+                    postSizeReduce > 0 || postQtyReduce > 0 ? `Len -${postSizeReduce}mm · Qty -${postQtyReduce}` : '',
+                    isMuse ? 'MUSE Column (-160mm Cap)' : (isHarbour ? 'Front & Rear Columns (2× Rafters)' : '')
+                ].filter(Boolean).join(' · '),
                 len: frontPostLen,
                 qty: frontPostQty,
                 coating: coatFrame(frontPostQty)
@@ -2437,6 +2530,8 @@
         supportBars.forEach(sb => {
             profilesAll.push({
                 name: sb.name,
+                code: sb.code || '',
+                sub: sb.sub || '',
                 len: sb.len,
                 qty: sb.qty,
                 numQty: sb.numQty ?? sb.qty,
@@ -2577,16 +2672,16 @@
             const extraSupCoatSingle = isCantilever ? coatFabricSup(extraTopSupportLines) : coatFrame(extraTopSupportLines);
             const extraSupCoatMulti = (isCantilever || isMuse) ? coatFabricSup(extraTopSupportLines) : coatFrame(extraTopSupportLines);
             if (moduleCount === 1) {
-                profilesAll.push({ name: 'EXTRA TOP COVER SUPPORT BAR', len: (isHarbour || isHalo) ? supLen1 : (supLen1 + 8), qty: extraTopSupportLines, coating: extraSupCoatSingle });
+                profilesAll.push({ name: 'EXTRA TOP HOOD SUPPORT BAR', code: 'OZ-PKO-A82', len: (isHarbour || isHalo) ? supLen1 : (supLen1 + 8), qty: extraTopSupportLines, coating: extraSupCoatSingle });
             } else if (moduleCount === 2) {
                 const doubleExtraAdd = isMuse ? 8 : 0;
-                profilesAll.push({ name: 'EXTRA TOP COVER SUPPORT BAR (LEFT)', len: supLen1 + doubleExtraAdd, qty: extraTopSupportLines, coating: extraSupCoatMulti });
-                profilesAll.push({ name: 'EXTRA TOP COVER SUPPORT BAR (RIGHT)', len: supLen2 + doubleExtraAdd, qty: extraTopSupportLines, coating: extraSupCoatMulti });
+                profilesAll.push({ name: 'EXTRA TOP HOOD SUPPORT BAR (LEFT)', code: 'OZ-PKO-A82', len: supLen1 + doubleExtraAdd, qty: extraTopSupportLines, coating: extraSupCoatMulti });
+                profilesAll.push({ name: 'EXTRA TOP HOOD SUPPORT BAR (RIGHT)', code: 'OZ-PKO-A82', len: supLen2 + doubleExtraAdd, qty: extraTopSupportLines, coating: extraSupCoatMulti });
             } else {
                 const tripleExtraAdd = isCantilever ? 8 : 0;
-                profilesAll.push({ name: 'EXTRA TOP COVER SUPPORT BAR (LEFT)', len: supLen1 + tripleExtraAdd, qty: extraTopSupportLines, coating: extraSupCoatMulti });
-                profilesAll.push({ name: 'EXTRA TOP COVER SUPPORT BAR (MID)', len: supLen2 + tripleExtraAdd, qty: extraTopSupportLines, coating: extraSupCoatMulti });
-                profilesAll.push({ name: 'EXTRA TOP COVER SUPPORT BAR (RIGHT)', len: supLen3 + tripleExtraAdd, qty: extraTopSupportLines, coating: extraSupCoatMulti });
+                profilesAll.push({ name: 'EXTRA TOP HOOD SUPPORT BAR (LEFT)', code: 'OZ-PKO-A82', len: supLen1 + tripleExtraAdd, qty: extraTopSupportLines, coating: extraSupCoatMulti });
+                profilesAll.push({ name: 'EXTRA TOP HOOD SUPPORT BAR (MID)', code: 'OZ-PKO-A82', len: supLen2 + tripleExtraAdd, qty: extraTopSupportLines, coating: extraSupCoatMulti });
+                profilesAll.push({ name: 'EXTRA TOP HOOD SUPPORT BAR (RIGHT)', code: 'OZ-PKO-A82', len: supLen3 + tripleExtraAdd, qty: extraTopSupportLines, coating: extraSupCoatMulti });
             }
         }
 
@@ -2834,7 +2929,9 @@
             projMm,
             backHeightMm,
             frontHeightMm,
+            sideRafterLen,
             sideRafterQty,
+            sideRafterSupLen,
             sideRafterSupportQty,
             ledType,
             hasMidLed,
@@ -2957,6 +3054,10 @@
             titleBanner = `GRAND LOUVRE SINGLE MODULE`;
         } else if (isMillennium) {
             titleBanner = `MILLENNIUM ${isKit ? 'KIT' : 'COMPLETE'} WORK DIRECTION`;
+        } else if (isTitanOpen) {
+            titleBanner = `TITAN OPEN ${isKit ? 'KIT' : 'COMPLETE'} WORK DIRECTION`;
+        } else if (isTitanTrendy) {
+            titleBanner = `TITAN TRENDY ${isKit ? 'KIT' : 'COMPLETE'} WORK DIRECTION`;
         } else if (isFamilyBasic) {
             titleBanner = `FAMILY BASIC ${isKit ? 'KIT' : 'COMPLETE'} WORK DIRECTION`;
         } else if (isFamilyFlex) {
@@ -3008,14 +3109,30 @@
             motorBrand = motorBrand.replace(/\s*\(INCLUDED\)/i, '').replace(/^CHANGE TO\s+/i, '').trim() || 'SOMFY';
         }
 
-        const motorSubType = ov.motorSubType ?? (motorBrand.includes('SOMFY') ? 'RTS' : 'Normal');
-        const defaultMotorSize = isManual
-            ? (isFamilyBasic ? '0NM' : (isFamilyComplete ? '' : 'N/A'))
-            : ((isMillennium || isFamilyFlex || isFamilyComplete)
-                ? (projMm <= 2100 ? '30NM' : (projMm >= 3600 || widthMm > 5400 ? '50NM' : '40NM'))
-                : (widthMm > 5400 ? '50NM' : '40NM'));
+        const isTitanOpenOrTrendy = isTitanOpen || isTitanTrendy;
+        const usesFamilyArmTable = isFamilyComplete || isFamilyBasic || isKompakt || isFamilyFlex || isTitanOpenOrTrendy || isTitanSeries;
+        const armSpacing = (usesFamilyArmTable && typeof window !== 'undefined' && window.ERPFaaArmTable && typeof window.ERPFaaArmTable.lookup === 'function')
+            ? window.ERPFaaArmTable.lookup(widthMm, projMm)
+            : null;
+        const armCount = armSpacing ? armSpacing.armCount : (widthMm > 6000 ? 3 : 2);
+        const titanMotorSpec = (isTitanOpenOrTrendy && typeof window !== 'undefined' && window.ERPFaaArmTable && typeof window.ERPFaaArmTable.resolveTitanMotorAndTube === 'function')
+            ? window.ERPFaaArmTable.resolveTitanMotorAndTube(armCount, projMm, isManual)
+            : null;
+
+        const motorSubType = ov.motorSubType ?? (isTitanOpenOrTrendy ? (/override/i.test(rawMotorStr) ? 'Override' : 'Normal') : (motorBrand.includes('SOMFY') ? 'RTS' : 'Normal'));
+        const defaultMotorSize = isTitanOpenOrTrendy && titanMotorSpec
+            ? titanMotorSpec.motorSizeStr
+            : (isManual
+                ? (isFamilyBasic ? '0NM' : (isFamilyComplete ? '' : 'N/A'))
+                : ((isMillennium || isFamilyFlex || isFamilyComplete)
+                    ? (projMm <= 2100 ? '30NM' : (projMm >= 3600 || widthMm > 5400 ? '50NM' : '40NM'))
+                    : (widthMm > 5400 ? '50NM' : '40NM')));
         const motorSize = ov.motorSize ?? defaultMotorSize;
-        const rollerTubeDia = ov.rollerTubeDia ?? (prodCode === 'OZTECH' ? '85mm' : (prodCode === 'Louvre' ? 'N/A' : '78mm'));
+        const rollerTubeDia = ov.rollerTubeDia ?? (prodCode === 'OZTECH'
+            ? '85mm'
+            : (prodCode === 'Louvre'
+                ? 'N/A'
+                : (isTitanOpenOrTrendy && titanMotorSpec ? titanMotorSpec.rollerTubeDia : '78mm')));
 
         // LED indicators
         const ledRaw = String(spec.led_summary || job?.led_summary || ord.led_summary || '').toUpperCase();
@@ -3075,29 +3192,46 @@
         const stripePlain = ov.stripePlain ?? (isMillennium ? 'PLAIN' : '');
 
         const fabricRollWidth = prodCode === 'OZTECH' ? 3000 : 1200;
-        const tubeLengthMm = (isFamilyBasic || isFamilyComplete)
-            ? Math.max(100, widthMm - 149)
-            : (isMillennium
-                ? Math.max(100, widthMm - 148)
-                : (prodCode === 'FAA'
-                    ? Math.max(100, widthMm - 133)
-                    : (prodCode === 'TruScreen' || prodCode === 'Genius' || prodCode === 'WA'
-                        ? Math.max(100, widthMm - 68)
-                        : Math.max(100, widthMm - 40))));
+        // Titan Open / Trendy motor deduction from FOLDING ARM OPEN/TRENDY.xlsm (Y168:Z172 & U147: GSW Manual = KOREAN 55, SOMFY = 50, ALPHA/BECKER = 44)
+        const titanMotorDeduct = isManual ? 55 : (motorBrand.includes('SOMFY') ? 50 : 44);
+        const titanIsOverride = /override/i.test(String(motorSubType || ''));
+        const tubeLengthMm = isTitanOpenOrTrendy
+            ? (titanIsOverride ? Math.max(100, widthMm - 148) : Math.max(100, widthMm - 89 - titanMotorDeduct))
+            : (isFamilyComplete
+                ? Math.max(100, widthMm - 149)
+                : (isMillennium
+                    ? Math.max(100, widthMm - 148)
+                    : (isKompakt
+                        ? Math.max(100, widthMm - 139)
+                        : (isFamilyBasic
+                            ? Math.max(100, widthMm - 133)
+                            : (prodCode === 'FAA'
+                                ? Math.max(100, widthMm - 133)
+                                : (prodCode === 'TruScreen' || prodCode === 'Genius' || prodCode === 'WA'
+                                    ? Math.max(100, widthMm - 68)
+                                    : Math.max(100, widthMm - 40)))))));
 
         const skinWidthMm = isNoSkin
             ? 0
-            : (isFamilyBasic
-                ? Math.max(100, widthMm - 169)
+            : (isTitanOpenOrTrendy
+                ? Math.max(100, widthMm - 109 - titanMotorDeduct)
                 : (isMillennium
                     ? Math.max(100, widthMm - 168)
                     : (isFamilyComplete
                         ? Math.max(100, widthMm - 160)
-                        : (prodCode === 'FAA' ? Math.max(100, widthMm - 153) : Math.max(100, widthMm - 82)))));
-        const skinLengthMm = isNoSkin ? 0 : (projMm + 200);
+                        : (isKompakt
+                            ? Math.max(100, widthMm - 159)
+                            : (isFamilyBasic
+                                ? Math.max(100, widthMm - 153)
+                                : (prodCode === 'FAA' ? Math.max(100, widthMm - 153) : Math.max(100, widthMm - 82)))))));
+        const skinLengthMm = isNoSkin
+            ? 0
+            : (isTitanOpenOrTrendy ? (projMm === 4100 ? 4100 : (projMm + 200)) : (projMm + 200));
         const valNumMm = parseInt(String(valanceSize || '').replace(/\D/g, ''), 10) || 180;
         const valanceCutAdd = hasValance
-            ? (isFamilyComplete ? (valNumMm >= 200 ? valNumMm + 50 : 200) : ((isFamilyBasic || isFamilyFlex) ? 200 : 0))
+            ? ((isFamilyComplete || isTitanOpenOrTrendy)
+                ? (valNumMm === 180 ? 200 : valNumMm + 50)
+                : ((isFamilyBasic || isFamilyFlex) ? 200 : 0))
             : 0;
         const cutLengthMm = isNoSkin ? 0 : (skinLengthMm + 100 + valanceCutAdd);
 
@@ -3153,16 +3287,31 @@
         const dispatchType = ov.dispatchType ?? mappedDisp;
         const isFaaProd = prodCode.toUpperCase() === 'FAA';
         const defaultDispatchNote = (isFaaProd && dispatchType === 'Delivery')
-            ? (widthMm >= 6000 ? 'Cardboard + Timber base' : ((isMillennium || isFamilyBasic || isFamilyFlex || isFamilyComplete) ? 'Cardboard Only' : 'Cardboard'))
-            : (isFamilyComplete && dispatchType === 'Pick-up' ? 'Vinyl only' : '');
+            ? (widthMm >= 6000 ? 'Cardboard + Timber base' : ((isMillennium || isFamilyBasic || isFamilyFlex || isFamilyComplete || isTitanOpenOrTrendy) ? 'Cardboard Only' : 'Cardboard'))
+            : ((isFamilyComplete || isTitanOpenOrTrendy) && dispatchType === 'Pick-up' ? 'Vinyl only' : '');
         const dispatchNote = stripPriceInfo(ov.dispatchNote ?? defaultDispatchNote);
-        const armBracketPos = ov.armBracketPos ?? (isFamilyComplete ? '700MM' : ((isMillennium || isFamilyFlex) ? '800MM' : '200MM'));
+        const armBracketPos = ov.armBracketPos ?? (armSpacing
+            ? `${armSpacing.posC}MM`
+            : (isFamilyBasic ? '100MM' : (isFamilyComplete ? '700MM' : ((isMillennium || isFamilyFlex || isKompakt) ? '800MM' : '200MM'))));
 
         const stdBracketQty = Math.max(2, Math.ceil(widthMm / 1200));
         const basicTrayHoodQty = Math.max(2, Math.floor(widthMm / 1000));
         const flexTrayHoodQty = Math.max(2, Math.floor(widthMm / 1125));
         const familyTrayHoodQty = Math.max(2, Math.floor(widthMm / 1000));
         const millenniumDefaultWallBracketQty = Math.max(2, Math.ceil(widthMm / 1500));
+        // Titan Open / Trendy (FOLDING ARM OPEN/TRENDY.xlsm): TABLES!AA = ROUNDDOWN((widthBucket - 2000)/1220, 0) + 2; D176 = IF(W<=2800, 2, ROUNDUP(W/1500, 0) + 1)
+        const titanWidthBucket = Math.ceil(widthMm / 100) * 100;
+        const titanHoodBracketQty = Math.max(2, Math.floor((titanWidthBucket - 2000) / 1220) + 2);
+        const titanHoodSpacingMm = Math.round(titanWidthBucket / (titanHoodBracketQty + 1));
+        const titanDefaultWallBracketQty = widthMm <= 2800 ? 2 : (Math.ceil(widthMm / 1500) + 1);
+        const titanOpSideDist = titanMotorDeduct - 9; // ALPHA/BECKER: 35, SOMFY: 41, KOREAN: 46
+        const titanFabPosA = opSide === 'LEFT' ? String(titanOpSideDist) : '20';
+        const titanFabPosB = opSide === 'RIGHT' ? String(titanOpSideDist) : '20';
+        const titanWidthWarning = isTitanOpenOrTrendy
+            ? ((armCount === 3 && projMm === 4100)
+                ? 'WIDTH IS TOO WIDE FOR PROJECTION!!!'
+                : (titanMotorSpec && widthMm < titanMotorSpec.minWidthMm ? `WIDTH IS TOO NARROW FOR PROJECTION!!!!! (MIN ${titanMotorSpec.minWidthMm}MM)` : ''))
+            : '';
         const selectedBracketsArr = (Array.isArray(spec.selected_brackets) && spec.selected_brackets.length > 0)
             ? spec.selected_brackets
             : ((Array.isArray(job?.selected_brackets) && job.selected_brackets.length > 0)
@@ -3215,9 +3364,10 @@
             }
         });
 
-        const wallBracketQty = isMillennium
-            ? ((bracketQtyById.millennium_wall_bracket || bracketQtyById.wall_mount_bracket) || millenniumDefaultWallBracketQty)
-            : ((bracketQtyById.wall_mount_bracket || bracketQtyById.millennium_wall_bracket) || stdBracketQty);
+        const extraWallBracketQty = (Number(bracketQtyById.wall_mount_bracket) || 0) + (Number(bracketQtyById.millennium_wall_bracket) || 0);
+        const wallBracketQty = (isTitanOpenOrTrendy
+            ? titanDefaultWallBracketQty
+            : (isMillennium ? millenniumDefaultWallBracketQty : stdBracketQty)) + extraWallBracketQty;
         const defaultSpecialBracketLabel = matchedSpecialBrackets.length === 0
             ? 'No'
             : (matchedSpecialBrackets.length === 1
@@ -3232,11 +3382,11 @@
         const squareBarMm = isFamilyComplete ? Math.max(100, widthMm - 40) : Math.max(100, widthMm - 20);
         const frontProfileMm = isFamilyComplete
             ? Math.max(100, widthMm - 80)
-            : ((isFamilyBasic || isFamilyFlex)
+            : ((isFamilyBasic || isFamilyFlex || isTitanOpenOrTrendy)
                 ? Math.max(100, widthMm - 98)
                 : (isMillennium ? Math.max(100, widthMm - 75) : Math.max(100, widthMm - 88)));
         const hoodProfileMm = isMillennium ? Math.max(100, widthMm - 35) : Math.max(100, widthMm - 40);
-        const bottomProfileMm = (isFamilyBasic || isFamilyFlex || isFamilyComplete) ? 0 : (isMillennium ? Math.max(100, widthMm - 35) : Math.max(100, widthMm - 40));
+        const bottomProfileMm = (isFamilyBasic || isFamilyFlex || isFamilyComplete || isTitanOpenOrTrendy) ? 0 : (isMillennium ? Math.max(100, widthMm - 35) : Math.max(100, widthMm - 40));
         const trayProfileMm = isMillennium ? Math.max(100, widthMm - 35) : Math.max(100, widthMm - 40);
         const ledBarMm = Math.max(100, widthMm - 28);
         const kompaktSquareBar = isKompakt ? resolveKompaktSquareBarInfo(widthMm, pcColor, qty) : null;
@@ -3245,16 +3395,16 @@
         const kompaktBottomProfile = isKompakt ? resolveKompaktBottomProfileInfo(widthMm, pcColor, qty) : null;
         const kompaktTrayProfile = isKompakt ? resolveKompaktTrayProfileInfo(widthMm, pcColor, qty) : null;
 
-        // Family, Family-Basic & Family-Flex cutting profile matching:
-        // Square Bar: FA-PKO-A105 | Front Bar: FA-PKO-A1 | Hood: FA-PKO-A2 | Tray: FA-PKO-A3
-        const isNonKompaktFamily = isFamilyComplete || isFamilyBasic || isFamilyFlex;
+        // Family, Family-Basic, Family-Flex, Titan Open & Titan Trendy cutting profile matching:
+        // Square Bar: FA-PKO-A105 | Front Bar: FA-PKO-A1 | Hood: FA-PMA-A2 | Tray: FA-PMA-A3
+        const isNonKompaktFamily = isFamilyComplete || isFamilyBasic || isFamilyFlex || isTitanOpenOrTrendy;
         const familySquareBar = isNonKompaktFamily
             ? resolveFamilySquareBarInfo(widthMm, pcColor, qty, isFamilyComplete ? 40 : 20)
             : null;
         const familyFrontProfile = isNonKompaktFamily
             ? resolveFamilyFrontProfileInfo(widthMm, pcColor, qty, isFamilyComplete ? 80 : 98)
             : null;
-        const familyHoodProfile = (isFamilyBasic || isFamilyFlex || (isFamilyComplete && String(hoodOption || 'NO').toUpperCase() === 'YES'))
+        const familyHoodProfile = (isFamilyBasic || isFamilyFlex || isTitanOpenOrTrendy || (isFamilyComplete && String(hoodOption || 'NO').toUpperCase() === 'YES'))
             ? resolveFamilyHoodProfileInfo(widthMm, pcColor, qty)
             : null;
         const familyTrayExplicitCut = (isFamilyComplete && String(trayOption || 'DEFAULT').toUpperCase() === 'DEFAULT') ? 200 : null;
@@ -3267,7 +3417,6 @@
         const millenniumBottomProfile = isMillennium ? resolveMillenniumBottomProfileInfo(widthMm, pcColor, qty) : null;
         const millenniumHoodProfile = isMillennium ? resolveMillenniumHoodProfileInfo(widthMm, pcColor, qty) : null;
         const ledBarProfile = isMaxiLed ? resolveLedBarProfileInfo(widthMm, pcColor, qty) : null;
-        const armCount = widthMm > 6000 ? 3 : 2;
         const armLengthNum = prodCode === 'FAA' ? (spec.arm_length_mm || job?.arm_length_mm || Math.max(0, projMm - 100)) : projMm;
 
         // Folding Arm Part Code & Pair Deduction Rule:
@@ -3373,6 +3522,10 @@
         const flexPartsPcCount = (8 + armCount * 2 + flexTrayHoodQty * 2 + wallBracketQty) * qty;
         // Family Complete Page 5 PARTS count: verified against PDF (4000mm -> 2 arms, 4 tray, 4 wall = 24)
         const familyCompletePartsPcCount = (12 + armCount * 2 + familyTrayHoodQty + (hoodOption === 'YES' ? familyTrayHoodQty : 0) + wallBracketQty) * qty;
+        // Titan Open Page 5 PARTS count (arm bracket + front profile bracket + roller tube bracket 2 + hood bracket + wall bracket + open end cover 2)
+        const titanOpenPartsPcCount = (4 + armCount * 2 + titanHoodBracketQty + wallBracketQty) * qty;
+        // Titan Trendy Page 5 PARTS count (Excel H205: D181 + D182*3 + D184 + D187 + N184 + D190 = 4 + armCount*4 + hood + wall -> 5500mm = 21)
+        const titanTrendyPartsPcCount = (4 + armCount * 4 + titanHoodBracketQty + wallBracketQty) * qty;
 
         const customerPoRef = String(
             ov.orderRef !== undefined
@@ -3544,10 +3697,25 @@
             dispatchNote,
             tubeLengthMm,
             armBracketPos,
+            armSpacing,
+            armPosC: armSpacing ? armSpacing.posC : (parseInt(String(armBracketPos).match(/\d+/)?.[0] || '200', 10) || 200),
+            armPosD: armSpacing ? armSpacing.posD : 0,
+            armPosE: armSpacing ? armSpacing.posE : 0,
+            armPrimaryArrangement: armSpacing ? armSpacing.primaryArrangement : 'L-R',
+            armSecondaryArrangement: armSpacing ? armSpacing.secondaryArrangement : '',
+            armLookupKey: armSpacing ? armSpacing.key : '',
             stdBracketQty,
             basicTrayHoodQty,
             flexTrayHoodQty,
             familyTrayHoodQty,
+            titanHoodBracketQty,
+            titanHoodSpacingMm,
+            titanFabPosA,
+            titanFabPosB,
+            titanWidthWarning,
+            titanOpenPartsPcCount,
+            titanTrendyPartsPcCount,
+            isTitanOpenOrTrendy,
             wallBracketQty,
             specialBracketYesNo,
             specialBracketQty,
@@ -3624,64 +3792,111 @@
                 .gswd-remarks-area { width: 100%; min-height: 86px; border: none; background: transparent; resize: vertical; font-family: inherit; font-size: 13px; font-weight: 700; color: #000; outline: none; padding: 4px 6px; }
 
                 /* === OZTECH High-Readability Factory Production Sheet (.ozwd-*) === */
-                .ozwd-sheet { border: 1.5px solid #0f172a; border-radius: 6px; padding: 10px 12px; background: #ffffff; margin-bottom: 18px; page-break-after: always; font-family: 'Pretendard', 'Segoe UI', Arial, sans-serif; color: #0f172a; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+                .ozwd-sheet { border: 1.8px solid #0f172a; border-radius: 10px; padding: 12px 14px; background: #ffffff; margin-bottom: 18px; page-break-after: always; font-family: 'Pretendard', 'Segoe UI', Arial, sans-serif; color: #0f172a; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
                 .ozwd-sheet:last-child { margin-bottom: 0; page-break-after: auto; }
                 .ozwd-mono { font-family: 'JetBrains Mono', 'Consolas', 'Courier New', monospace; font-variant-numeric: tabular-nums; }
-                .ozwd-banner { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: #0f172a !important; color: #ffffff !important; padding: 7px 12px; border-radius: 5px; }
-                .ozwd-banner-title { font-size: 16.5px; font-weight: 900; letter-spacing: 0.3px; line-height: 1.15; }
-                .ozwd-banner-sub { font-size: 10px; font-weight: 700; color: #94a3b8; letter-spacing: 0.5px; text-transform: uppercase; margin-top: 2px; }
-                .ozwd-banner-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-                .ozwd-pill { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 4px; font-size: 10.5px; font-weight: 900; letter-spacing: 0.3px; }
+                .ozwd-banner { display: flex; justify-content: space-between; align-items: center; gap: 12px; background: #0f172a !important; color: #ffffff !important; padding: 10px 16px; border-radius: 8px; }
+                .ozwd-banner-title { font-size: 20px; font-weight: 900; letter-spacing: 0.4px; line-height: 1.15; text-transform: uppercase; }
+                .ozwd-banner-sub { font-size: 10.5px; font-weight: 700; color: #94a3b8; letter-spacing: 0.5px; text-transform: uppercase; margin-top: 2px; }
+                .ozwd-banner-right { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
+                .ozwd-banner-date { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+                .ozwd-banner-date-lbl { font-size: 9px; font-weight: 800; color: #94a3b8; letter-spacing: 0.5px; text-transform: uppercase; line-height: 1; }
+                .ozwd-banner-date-val { font-size: 13px; font-weight: 900; color: #ffffff; line-height: 1.15; }
+                .ozwd-due-pill { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 6px; border: 1.5px solid #2563eb; background: rgba(30, 58, 138, 0.45) !important; color: #60a5fa !important; font-size: 13px; font-weight: 900; line-height: 1.15; }
+                .ozwd-due-inp { width: 96px; border: none; background: transparent !important; color: #60a5fa !important; font-weight: 900; font-size: 13px; text-align: center; outline: none; padding: 0; }
+                .ozwd-due-inp:focus { color: #ffffff !important; }
+                .ozwd-pill { display: inline-flex; align-items: center; padding: 4px 11px; border-radius: 6px; font-size: 12px; font-weight: 900; letter-spacing: 0.3px; }
                 .ozwd-pill-sky { background: #e0f2fe !important; color: #075985 !important; }
                 .ozwd-pill-teal { background: #ccfbf1 !important; color: #115e59 !important; }
                 .ozwd-pill-indigo { background: #e0e7ff !important; color: #3730a3 !important; }
-                .ozwd-pill-amber { background: #fef3c7 !important; color: #92400e !important; border: 1px solid #f59e0b; }
-                .ozwd-pill-edit { background: #fef9c3 !important; color: #0f172a !important; border: 1px solid #eab308; padding: 1px 6px; }
-                .ozwd-meta-strip { display: grid; grid-template-columns: 2.35fr 1.25fr 0.95fr 1.05fr 1.65fr 1.25fr; border: 1.2px solid #cbd5e1; border-radius: 5px; margin-top: 6px; overflow: hidden; background: #f8fafc; }
-                .ozwd-meta-cell { padding: 4px 8px; border-right: 1px solid #cbd5e1; display: flex; flex-direction: column; justify-content: center; min-width: 0; }
-                .ozwd-meta-cell:last-child { border-right: none; align-items: center; background: #ffffff; padding: 2px 6px; }
-                .ozwd-meta-lbl { font-size: 8.8px; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 0.4px; line-height: 1.1; margin-bottom: 2px; }
-                .ozwd-meta-val { font-size: 12.5px; font-weight: 900; color: #0f172a; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-                .ozwd-alert-bar { margin-top: 6px; padding: 5px 10px; border: 1.5px solid #dc2626; border-left: 5px solid #dc2626; border-radius: 4px; background: #fef2f2 !important; color: #991b1b; font-weight: 900; font-size: 11px; display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
-                .ozwd-kpi-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; margin-top: 6px; }
-                .ozwd-kpi { border: 1.2px solid #cbd5e1; border-top-width: 3.5px; border-radius: 5px; padding: 5px 7px; background: #ffffff; min-width: 0; }
-                .ozwd-kpi-lbl { font-size: 8.5px; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 0.35px; }
-                .ozwd-kpi-val { font-size: 13.5px; font-weight: 900; color: #0f172a; line-height: 1.2; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-                .ozwd-kpi-sub { font-size: 9.5px; font-weight: 700; color: #475569; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-                .ozwd-cards-grid { display: grid; grid-template-columns: 1.45fr 1.05fr 0.85fr; gap: 7px; margin-top: 7px; }
-                .ozwd-card { border: 1.2px solid #94a3b8; border-radius: 5px; overflow: hidden; background: #ffffff; display: flex; flex-direction: column; }
-                .ozwd-card-hdr { background: #e2e8f0 !important; color: #0f172a; padding: 4px 8px; font-size: 9.8px; font-weight: 900; letter-spacing: 0.45px; text-transform: uppercase; border-bottom: 1.2px solid #94a3b8; display: flex; justify-content: space-between; align-items: center; }
-                .ozwd-card-body { padding: 4px 7px; display: flex; flex-direction: column; gap: 3px; flex: 1; }
-                .ozwd-kv { display: flex; justify-content: space-between; align-items: center; gap: 6px; min-height: 22px; border-bottom: 1px dashed #e2e8f0; padding-bottom: 2px; }
+                .ozwd-pill-amber { background: #fef3c7 !important; color: #92400e !important; border: 1.5px solid #f59e0b; }
+                .ozwd-pill-edit { background: #fef08a !important; color: #0f172a !important; border: 1.5px solid #eab308; padding: 2px 8px; border-radius: 6px; }
+                .ozwd-meta-strip { display: grid; grid-template-columns: 2.05fr 1.65fr 1.35fr 1.45fr; border: 1.4px solid #cbd5e1; border-radius: 8px; margin-top: 8px; overflow: hidden; background: #ffffff; }
+                .ozwd-meta-cell { padding: 7px 12px; border-right: 1.2px solid #cbd5e1; display: flex; flex-direction: column; justify-content: center; min-width: 0; }
+                .ozwd-meta-cell:last-child { border-right: none; align-items: center; background: #ffffff; padding: 4px 10px; }
+                .ozwd-meta-lbl { font-size: 10px; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 0.45px; line-height: 1.1; margin-bottom: 3px; }
+                .ozwd-meta-val { font-size: 18px; font-weight: 900; color: #0f172a; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+                .ozwd-alert-bar { margin-top: 8px; padding: 6px 12px; border: 1.5px solid #dc2626; border-left: 5px solid #dc2626; border-radius: 6px; background: #fef2f2 !important; color: #991b1b; font-weight: 900; font-size: 12px; display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+
+                /* 8-Card Hero KPI Strip */
+                .ozwd-kpi-grid { display: grid; grid-template-columns: 1.05fr 1.05fr 1.05fr 1.05fr 1.08fr 1.6fr 1.22fr 1.02fr; gap: 7px; margin-top: 8px; }
+                .ozwd-kpi { border: 1.3px solid #cbd5e1; border-top-width: 4px; border-radius: 8px; padding: 7px 9px; background: #ffffff; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; min-height: 68px; }
+                .ozwd-kpi-lbl { font-size: 10.5px; font-weight: 900; color: #475569; text-transform: uppercase; letter-spacing: 0.35px; line-height: 1.1; }
+                .ozwd-kpi-val { font-size: 18px; font-weight: 900; color: #0f172a; line-height: 1.15; margin-top: 4px; display: flex; align-items: baseline; gap: 4px; min-width: 0; }
+                .ozwd-kpi-unit { font-size: 12px; font-weight: 900; flex-shrink: 0; }
+                .ozwd-kpi-sub { font-size: 10.5px; font-weight: 800; color: #475569; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+                .ozwd-kpi-inp { width: 100%; min-width: 0; flex: 1; font-family: 'JetBrains Mono', 'Consolas', monospace; font-weight: 900; font-size: 16.5px; background: #fef08a !important; border: 1.5px solid #d97706; border-radius: 6px; padding: 2px 5px; text-align: center; height: 30px; outline: none; }
+                .ozwd-kpi-inp:focus { border-color: #2563eb; background: #ffffff !important; box-shadow: 0 0 0 2px rgba(37,99,235,0.22); }
+                .ozwd-kpi-ro { display: inline-flex; align-items: center; justify-content: center; flex: 1; font-family: 'JetBrains Mono', 'Consolas', monospace; font-weight: 900; font-size: 16.5px; background: #fef08a !important; border: 1.5px solid #d97706; border-radius: 6px; padding: 2px 6px; height: 30px; }
+                .ozwd-kpi-sel { font-family: 'Pretendard', 'Segoe UI', Arial, sans-serif; font-weight: 900; font-size: 16px; color: #0f172a; background: transparent !important; border: 1px dashed transparent; border-radius: 5px; padding: 1px 2px; cursor: pointer; outline: none; width: 100%; }
+                .ozwd-kpi-sel:hover, .ozwd-kpi-sel:focus { background: #ffffff !important; border-color: #9333ea; }
+
+                /* Middle 2-Column Row: Hardware Details (64.5%) + Powder Coat (34.3%) */
+                .ozwd-mid-grid { display: grid; grid-template-columns: 64.5% 34.3%; justify-content: space-between; align-items: stretch; margin-top: 9px; }
+                .ozwd-card { border: 1.4px solid #94a3b8; border-radius: 8px; overflow: hidden; background: #ffffff; display: flex; flex-direction: column; }
+                .ozwd-card-hdr { background: #dbeafe !important; color: #0f172a; padding: 6px 11px; font-size: 12px; font-weight: 900; letter-spacing: 0.45px; text-transform: uppercase; border-bottom: 1.4px solid #93c5fd; display: flex; justify-content: space-between; align-items: center; }
+                .ozwd-card-hdr-pink { background: #fce7f3 !important; color: #881337 !important; border-bottom-color: #f472b6 !important; }
+                .ozwd-card-body { padding: 7px 10px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
+
+                /* Hardware Details Mini Sub-Cards */
+                .ozwd-hw-row { display: flex; flex-wrap: nowrap; gap: 7px; align-items: stretch; }
+                .ozwd-hw-box { border: 1.3px solid #cbd5e1; border-top: 3.5px solid #334155; border-radius: 8px; background: #ffffff; padding: 6px 9px 7px; display: flex; align-items: center; gap: 8px; min-width: 0; }
+                .ozwd-hw-col { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+                .ozwd-hw-lbl { font-size: 10.5px; font-weight: 900; color: #475569; text-transform: uppercase; letter-spacing: 0.3px; white-space: nowrap; line-height: 1.1; }
+                .ozwd-hw-vsep { width: 1.5px; align-self: stretch; background: #cbd5e1; margin: 4px 1px; flex-shrink: 0; }
+                .ozwd-hw-slash { font-size: 16px; font-weight: 800; color: #64748b; padding-top: 14px; line-height: 1; }
+                .ozwd-hw-big { font-size: 19px; font-weight: 900; color: #0f172a; line-height: 1.15; padding: 3px 6px; }
+                .ozwd-hw-inp { font-family: 'JetBrains Mono', 'Consolas', monospace; font-weight: 900; font-size: 15px; color: #0f172a; background: #fef08a !important; border: 1.5px solid #d97706; border-radius: 6px; padding: 2px 6px; text-align: center; height: 30px; outline: none; }
+                .ozwd-hw-inp:focus { border-color: #2563eb; background: #ffffff !important; box-shadow: 0 0 0 2px rgba(37,99,235,0.2); }
+                .ozwd-hw-sel { font-family: 'Pretendard', 'Segoe UI', Arial, sans-serif; font-weight: 900; font-size: 13.5px; color: #0f172a; background: #fef08a !important; border: 1.5px solid #d97706; border-radius: 6px; padding: 2px 7px; text-align: center; height: 30px; cursor: pointer; outline: none; }
+                .ozwd-hw-sel:focus { border-color: #2563eb; background: #ffffff !important; }
+                .ozwd-hw-ro { display: inline-flex; align-items: center; justify-content: center; font-family: 'JetBrains Mono', 'Consolas', monospace; font-weight: 900; font-size: 14.5px; color: #0f172a; background: #fef08a !important; border: 1.5px solid #d97706; border-radius: 6px; padding: 2px 8px; height: 30px; white-space: nowrap; }
+
+                /* Powder Coat Prominent Colour Box */
+                .ozwd-pc-hero { border: 1.3px solid #cbd5e1; border-top: 3.5px solid #334155; border-radius: 8px; background: #ffffff; padding: 7px 11px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+                .ozwd-pc-hero-sub { font-size: 12px; font-weight: 800; color: #334155; line-height: 1.25; }
+                .ozwd-pc-hero-name { font-size: 21px; font-weight: 900; color: #0f172a; letter-spacing: 0.3px; text-transform: uppercase; text-align: right; line-height: 1.1; }
+
+                /* Secondary 4-Box Strip (Side Rafter, Support, Extra Sensor, Dispatch) */
+                .ozwd-sec-strip { display: grid; grid-template-columns: 1fr 1.06fr 1.62fr 0.94fr; gap: 8px; margin-bottom: 9px; }
+                .ozwd-sec-box { border: 1.3px solid #cbd5e1; border-radius: 8px; overflow: hidden; background: #ffffff; display: flex; flex-direction: column; }
+                .ozwd-sec-hdr { padding: 5px 8px; font-size: 11px; font-weight: 900; color: #ffffff !important; letter-spacing: 0.4px; text-transform: uppercase; text-align: center; }
+                .ozwd-sec-body { padding: 7px 8px; display: flex; align-items: center; justify-content: center; gap: 6px; flex: 1; background: #f8fafc; }
+
+                /* Fabric Prominent Green Pill */
+                .ozwd-fab-pill { display: inline-flex; align-items: center; justify-content: center; padding: 7px 18px; border-radius: 8px; background: #dcfce7 !important; border: 2px solid #4ade80; box-shadow: 0 2px 6px rgba(22, 163, 74, 0.14); font-size: 20px; font-weight: 900; color: #0f172a; letter-spacing: 0.2px; text-align: center; max-width: 100%; word-break: break-word; }
+
+                /* Key-Value Rows (Larger Typography) */
+                .ozwd-kv { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 28px; border-bottom: 1px dashed #e2e8f0; padding-bottom: 4px; }
                 .ozwd-kv:last-child { border-bottom: none; padding-bottom: 0; }
-                .ozwd-kv-k { font-size: 9.8px; font-weight: 800; color: #475569; white-space: nowrap; flex-shrink: 0; }
-                .ozwd-kv-v { font-size: 11.2px; font-weight: 900; color: #0f172a; text-align: right; min-width: 0; flex: 1; display: flex; justify-content: flex-end; align-items: center; gap: 3px; }
-                .ozwd-inp, .ozwd-sel { font-family: 'Pretendard', 'Segoe UI', Arial, sans-serif; font-weight: 900; font-size: 11px; color: #0f172a; background: #fef9c3 !important; border: 1px solid #d97706; border-radius: 3px; padding: 1px 4px; text-align: center; outline: none; max-width: 100%; height: 21px; }
+                .ozwd-kv-k { font-size: 11.5px; font-weight: 900; color: #475569; white-space: nowrap; flex-shrink: 0; text-transform: uppercase; }
+                .ozwd-kv-v { font-size: 14px; font-weight: 900; color: #0f172a; text-align: right; min-width: 0; flex: 1; display: flex; justify-content: flex-end; align-items: center; gap: 5px; }
+                .ozwd-inp, .ozwd-sel { font-family: 'Pretendard', 'Segoe UI', Arial, sans-serif; font-weight: 900; font-size: 12.5px; color: #0f172a; background: #fef08a !important; border: 1.4px solid #d97706; border-radius: 5px; padding: 2px 6px; text-align: center; outline: none; max-width: 100%; height: 26px; }
                 .ozwd-inp:focus, .ozwd-sel:focus { border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37,99,235,0.2); background: #ffffff !important; }
-                .ozwd-sel { cursor: pointer; padding: 0 3px; }
-                .ozwd-ro { display: inline-block; padding: 1px 5px; border-radius: 3px; background: #fef9c3 !important; border: 1px solid #e5c100; font-weight: 900; font-size: 11px; color: #0f172a; line-height: 1.25; }
-                .ozwd-ro-plain { font-weight: 900; font-size: 11.5px; color: #0f172a; }
-                .ozwd-badge-ok { background: #dcfce7 !important; color: #166534 !important; border: 1px solid #86efac; padding: 1px 6px; border-radius: 3px; font-weight: 900; font-size: 11px; }
-                .ozwd-badge-err { background: #fee2e2 !important; color: #b91c1c !important; border: 1px solid #fca5a5; padding: 1px 6px; border-radius: 3px; font-weight: 900; font-size: 11px; }
-                .ozwd-badge-info { background: #eff6ff !important; color: #1e40af !important; border: 1px solid #bfdbfe; padding: 1px 6px; border-radius: 3px; font-weight: 900; font-size: 11px; }
-                .ozwd-mod-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 6px; padding: 5px 10px; background: #f8fafc; border: 1.2px solid #94a3b8; border-radius: 5px; font-size: 11px; font-weight: 800; }
-                .ozwd-bottom-grid { display: grid; grid-template-columns: 62% 36.8%; justify-content: space-between; align-items: stretch; margin-top: 7px; }
+                .ozwd-sel { cursor: pointer; padding: 0 5px; }
+                .ozwd-ro { display: inline-block; padding: 2px 7px; border-radius: 5px; background: #fef08a !important; border: 1.4px solid #d97706; font-weight: 900; font-size: 12.5px; color: #0f172a; line-height: 1.25; }
+                .ozwd-ro-plain { font-weight: 900; font-size: 13px; color: #0f172a; }
+                .ozwd-badge-ok { background: #dcfce7 !important; color: #166534 !important; border: 1.2px solid #86efac; padding: 2px 8px; border-radius: 5px; font-weight: 900; font-size: 13px; }
+                .ozwd-badge-err { background: #fee2e2 !important; color: #b91c1c !important; border: 1.2px solid #fca5a5; padding: 2px 8px; border-radius: 5px; font-weight: 900; font-size: 13px; }
+                .ozwd-badge-info { background: #eff6ff !important; color: #1e40af !important; border: 1.2px solid #93c5fd; padding: 2px 9px; border-radius: 5px; font-weight: 900; font-size: 15px; }
+                .ozwd-mod-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 6px; padding: 6px 10px; background: #f8fafc; border: 1.2px solid #94a3b8; border-radius: 6px; font-size: 12px; font-weight: 800; }
+                .ozwd-bottom-grid { display: grid; grid-template-columns: 64.5% 34.3%; justify-content: space-between; align-items: stretch; margin-top: 9px; }
                 .ozwd-tbl { width: 100%; border-collapse: collapse; table-layout: fixed; }
-                .ozwd-tbl th { background: #1e293b !important; color: #ffffff !important; border: 1px solid #0f172a; padding: 5px 5px; font-size: 9.5px; font-weight: 800; letter-spacing: 0.35px; text-transform: uppercase; text-align: center; }
-                .ozwd-tbl td { border: 1px solid #cbd5e1; border-bottom-color: #94a3b8; padding: 4px 6px; text-align: center; vertical-align: middle; font-size: 11px; line-height: 1.2; word-break: break-word; }
+                .ozwd-tbl th { background: #1e293b !important; color: #ffffff !important; border: 1px solid #0f172a; padding: 6px 6px; font-size: 10.5px; font-weight: 800; letter-spacing: 0.35px; text-transform: uppercase; text-align: center; }
+                .ozwd-tbl td { border: 1px solid #cbd5e1; border-bottom-color: #94a3b8; padding: 5px 6px; text-align: center; vertical-align: middle; font-size: 12px; line-height: 1.22; word-break: break-word; }
                 .ozwd-tbl tr:nth-child(even) td { background: #f8fafc !important; }
                 .ozwd-tbl td.ozwd-col-sep, .ozwd-tbl th.ozwd-col-sep { border-left: 2.2px solid #0f172a !important; }
-                .ozwd-tbl td.ozwd-len-cell { font-family: 'JetBrains Mono', 'Consolas', monospace; font-size: 12.5px; font-weight: 900; color: #0f172a; text-align: right; padding-right: 8px; }
-                .ozwd-qty-pill { display: inline-block; min-width: 24px; padding: 1px 6px; border-radius: 4px; background: #0f172a !important; color: #ffffff !important; font-family: 'JetBrains Mono', 'Consolas', monospace; font-size: 11.5px; font-weight: 900; }
-                .ozwd-kit-pill { display: inline-block; min-width: 28px; padding: 1px 4px; border-radius: 3px; background: #e2e8f0 !important; color: #0f172a !important; font-family: 'JetBrains Mono', 'Consolas', monospace; font-size: 10px; font-weight: 900; border: 1px solid #94a3b8; }
-                .ozwd-pc-yes { display: inline-block; background: #dbeafe !important; color: #1e40af !important; border: 1px solid #60a5fa; padding: 1px 5px; border-radius: 3px; font-weight: 900; font-size: 9.2px; }
+                .ozwd-tbl td.ozwd-len-cell { font-family: 'JetBrains Mono', 'Consolas', monospace; font-size: 14px; font-weight: 900; color: #0f172a; text-align: right; padding-right: 8px; }
+                .ozwd-qty-pill { display: inline-block; min-width: 26px; padding: 2px 7px; border-radius: 5px; background: #0f172a !important; color: #ffffff !important; font-family: 'JetBrains Mono', 'Consolas', monospace; font-size: 12.5px; font-weight: 900; }
+                .ozwd-kit-pill { display: inline-block; min-width: 30px; padding: 2px 5px; border-radius: 4px; background: #e2e8f0 !important; color: #0f172a !important; font-family: 'JetBrains Mono', 'Consolas', monospace; font-size: 11px; font-weight: 900; border: 1px solid #94a3b8; }
+                .ozwd-pc-yes { display: inline-block; background: #dbeafe !important; color: #1e40af !important; border: 1px solid #60a5fa; padding: 2px 6px; border-radius: 4px; font-weight: 900; font-size: 10.5px; }
                 .ozwd-chk-box { display: inline-block; width: 13px; height: 13px; border: 1.5px solid #475569; border-radius: 2px; background: #ffffff; vertical-align: middle; }
                 .ozwd-muted { color: #94a3b8 !important; background: #f8fafc !important; font-weight: 600 !important; }
-                .ozwd-callout-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; margin: 7px 0; }
-                .ozwd-callout { border: 1.2px solid #cbd5e1; border-left: 4px solid #1d4ed8; border-radius: 4px; padding: 5px 8px; background: #f8fafc !important; }
-                .ozwd-callout-lbl { font-size: 8.8px; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 0.35px; }
-                .ozwd-callout-val { font-size: 12px; font-weight: 900; color: #0f172a; margin-top: 2px; }
-                .ozwd-callout-sub { font-size: 9.5px; font-weight: 700; color: #475569; margin-top: 1px; }
+                .ozwd-callout-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 8px 0; }
+                .ozwd-callout { border: 1.3px solid #cbd5e1; border-left: 4.5px solid #1d4ed8; border-radius: 6px; padding: 6px 10px; background: #f8fafc !important; }
+                .ozwd-callout-lbl { font-size: 9.5px; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 0.35px; }
+                .ozwd-callout-val { font-size: 14px; font-weight: 900; color: #0f172a; margin-top: 2px; }
+                .ozwd-callout-sub { font-size: 10.5px; font-weight: 700; color: #475569; margin-top: 2px; }
             </style>
         `;
     }
@@ -3722,6 +3937,11 @@
                 </table>
 
                 <!-- PRODUCT INFO + Right Detached LED Box (or Full-Width Family Complete 11-Col PRODUCT INFO) -->
+                ${d.titanWidthWarning ? `
+                <div style="margin:6px 0 2px; padding:5px 10px; background:#fef2f2; border:1.5px solid #dc2626; color:#b91c1c; font-weight:900; font-size:12.5px; text-align:center;">
+                    ⚠️ ${esc(d.titanWidthWarning)}
+                </div>
+                ` : ''}
                 ${d.isFamilyComplete ? `
                 <div style="margin-top:4px;">
                     <div class="gswd-sec-pill">PRODUCT INFO</div>
@@ -3834,7 +4054,7 @@
                             <td class="gswd-yellow">${renderField('pcLocation', d.pcLocation)}</td>
                         </tr>
                     </table>
-                    ${d.isFamilyFlex ? `
+                    ${(d.isFamilyFlex || d.isTitanOpenOrTrendy) ? `
                     <div>
                         <table class="gswd-tbl" style="margin-top:-1.2px;">
                             <tr>
@@ -3850,7 +4070,7 @@
                             </tr>
                         </table>
                         <div style="font-size:10.5px; color:#334155; text-align:right; padding-top:2px; font-weight:600;">
-                            Family Flex ${d.isKit ? 'KIT' : 'Complete'}${d.qty > 1 ? ` (×${d.qty})` : ''}
+                            ${d.isTitanTrendy ? 'Titan Trendy' : (d.isTitanOpen ? 'Titan Open' : 'Family Flex')} ${d.isKit ? 'KIT' : 'Complete'}${d.qty > 1 ? ` (×${d.qty})` : ''}
                         </div>
                     </div>
                     ` : `
@@ -3953,6 +4173,7 @@
                                 <td colspan="2" style="font-size:17px; font-weight:900;">${d.tubeLengthMm}MM</td>
                                 <td style="font-size:17px; font-weight:900;">
                                     ${renderField('armBracketPos', d.armBracketPos, '', 'font-size:17px; font-weight:900;')}
+                                    ${d.armCount > 2 ? `<div style="font-size:9.5px; font-weight:800; color:#1d4ed8; line-height:1.15; margin-top:1px;">${d.armCount} ARMS (${esc(d.armPrimaryArrangement)}) · D:${d.armPosD}MM${d.armCount > 4 ? ` · E:${d.armPosE}MM` : ''}</div>` : ''}
                                 </td>
                             </tr>
                             <tr style="height:24px;">
@@ -3984,6 +4205,7 @@
                                 <td style="font-size:17px; font-weight:900;">${d.tubeLengthMm}MM</td>
                                 <td style="font-size:17px; font-weight:900;">
                                     ${renderField('armBracketPos', d.armBracketPos, '', 'font-size:17px; font-weight:900;')}
+                                    ${d.armCount > 2 ? `<div style="font-size:9.5px; font-weight:800; color:#1d4ed8; line-height:1.15; margin-top:1px;">${d.armCount} ARMS (${esc(d.armPrimaryArrangement)}) · D:${d.armPosD}MM${d.armCount > 4 ? ` · E:${d.armPosE}MM` : ''}</div>` : ''}
                                 </td>
                             </tr>
                             ${d.isMillennium ? `
@@ -4007,12 +4229,12 @@
                             </tr>
                             ` : `
                             <tr style="height:24px;">
-                                <td style="background:#e2e8f0; font-weight:800; font-size:11.5px;">${d.isFamilyComplete ? 'Tray, Hood Bracket Qty' : 'T/B/Hood Bracket Qty'}</td>
+                                <td style="background:#e2e8f0; font-weight:800; font-size:11.5px;">${d.isTitanOpenOrTrendy ? 'HOOD' : (d.isFamilyComplete ? 'Tray, Hood Bracket Qty' : 'T/B/Hood Bracket Qty')}</td>
                                 <td style="background:#e2e8f0; font-weight:800; font-size:11.5px;">Wall-Bracket Qty</td>
                                 <td colspan="2" style="background:#e2e8f0; font-weight:800; font-size:11.5px;">Special Bracket</td>
                             </tr>
                             <tr style="height:36px;">
-                                <td style="font-size:16px; font-weight:900;">${d.isFamilyComplete ? d.familyTrayHoodQty : d.stdBracketQty}PCS</td>
+                                <td style="font-size:16px; font-weight:900;">${d.isTitanOpenOrTrendy ? d.titanHoodBracketQty : (d.isFamilyComplete ? d.familyTrayHoodQty : d.stdBracketQty)}PCS</td>
                                 <td style="font-size:16px; font-weight:900;">${d.wallBracketQty}PCS</td>
                                 <td style="width:33%; font-size:${sbFontSize}; font-weight:800;">
                                     ${renderField('specialBracketYesNo', d.specialBracketYesNo, '', `font-size:${sbFontSize}; font-weight:800;`)}
@@ -4076,12 +4298,87 @@
     }
 
     function renderPage2Html(d) {
-        const fabPosA = d.isFamilyComplete ? '29' : (d.isFamilyFlex ? '35' : (d.isFamilyBasic ? '20' : (d.isMillennium ? '54' : '40')));
-        const fabPosB = d.isFamilyComplete ? '60' : (d.isFamilyFlex ? '20' : (d.isFamilyBasic ? '51' : (d.isMillennium ? '39' : '25')));
-        const fabPosC = (d.isFamilyBasic || d.isFamilyFlex || d.isFamilyComplete) ? '' : (d.isMillennium ? '905MM' : '290MM');
+        const fabPosA = d.isTitanOpenOrTrendy ? (d.titanFabPosA || '20') : (d.isFamilyComplete ? '29' : (d.isFamilyFlex ? '35' : (d.isFamilyBasic ? '20' : (d.isMillennium ? '54' : '40'))));
+        const fabPosB = d.isTitanOpenOrTrendy ? (d.titanFabPosB || '35') : (d.isFamilyComplete ? '60' : (d.isFamilyFlex ? '20' : (d.isFamilyBasic ? '51' : (d.isMillennium ? '39' : '25'))));
+        const armPosMatch = String(d.armBracketPos || '').match(/\d+/);
+        const armPosNum = armPosMatch ? parseInt(armPosMatch[0], 10) : ((d.isMillennium || d.isKompakt) ? 800 : 200);
+        const fabPosC = (d.isFamilyBasic || d.isFamilyFlex || d.isFamilyComplete || d.isTitanOpenOrTrendy)
+            ? ''
+            : (d.isMillennium ? `${armPosNum + 105}MM` : `${armPosNum + 90}MM`);
+        const armCount = Math.max(2, Number(d.armCount) || 2);
+        const primaryArr = d.armPrimaryArrangement || (armCount === 5 ? 'L-L-L-R-R' : (armCount === 4 ? 'L-L-R-R' : (armCount === 3 ? 'L-L-R' : 'L-R')));
+        const secondaryArr = d.armSecondaryArrangement !== undefined
+            ? d.armSecondaryArrangement
+            : (armCount === 5 ? 'L-L-R-R-R' : (armCount === 3 ? 'L-R-R' : ''));
+        const posDStr = armCount > 2 && d.armPosD ? `${d.armPosD}MM` : '';
+        const posEStr = armCount > 4 && d.armPosE ? `${d.armPosE}MM` : '';
+        const arrSuffix = secondaryArr ? `${primaryArr} / ${secondaryArr}` : primaryArr;
         const topDiagramTitle = d.isMillennium
-            ? `MILLENNIUM CASSETTE &amp; ARM BRACKET POSITION DIAGRAM (TOTAL WIDTH: ${d.widthMm}MM)`
-            : `SQUARE BAR &amp; ARM BRACKET POSITION DIAGRAM (TOTAL WIDTH: ${d.widthMm}MM)`;
+            ? `MILLENNIUM CASSETTE &amp; ARM BRACKET POSITION DIAGRAM (TOTAL WIDTH: ${d.widthMm}MM · ${armCount} ARMS · ${esc(arrSuffix)})`
+            : `SQUARE BAR &amp; ARM BRACKET POSITION DIAGRAM (TOTAL WIDTH: ${d.widthMm}MM · ${armCount} ARMS · ${esc(arrSuffix)})`;
+
+        // Build dynamic arm bracket positions along the 640px bar (x=40..680)
+        // NOTE: C, D, E always measure from the outer bar end to the outer START EDGE of each arm bracket (not center).
+        let extraArmSvg = '';
+        if (armCount === 3) {
+            extraArmSvg = `
+                <line x1="40" y1="36" x2="343" y2="36" stroke="#1d4ed8" stroke-width="1" stroke-dasharray="3,2"/>
+                <polygon points="40,36 46,33.5 46,38.5" fill="#1d4ed8"/>
+                <polygon points="343,36 337,33.5 337,38.5" fill="#1d4ed8"/>
+                <line x1="343" y1="26" x2="343" y2="52" stroke="#1d4ed8" stroke-width="1"/>
+                <text x="270" y="32" font-size="11" font-weight="900" fill="#1d4ed8" text-anchor="middle">D (${esc(posDStr || '-')})</text>
+                <rect x="343" y="52" width="34" height="42" rx="3" fill="#93c5fd" stroke="#1e3a8a" stroke-width="1.2"/>
+                <text x="360" y="114" font-size="10.5" font-weight="900" fill="#1e3a8a" text-anchor="middle">MID (L/R)</text>
+            `;
+        } else if (armCount === 4) {
+            extraArmSvg = `
+                <line x1="40" y1="36" x2="242" y2="36" stroke="#1d4ed8" stroke-width="1" stroke-dasharray="3,2"/>
+                <polygon points="40,36 46,33.5 46,38.5" fill="#1d4ed8"/>
+                <polygon points="242,36 236,33.5 236,38.5" fill="#1d4ed8"/>
+                <line x1="242" y1="26" x2="242" y2="52" stroke="#1d4ed8" stroke-width="1"/>
+                <text x="195" y="32" font-size="10.5" font-weight="900" fill="#1d4ed8" text-anchor="middle">D (${esc(posDStr || '-')})</text>
+                <rect x="242" y="52" width="34" height="42" rx="3" fill="#93c5fd" stroke="#1e3a8a" stroke-width="1.2"/>
+                <text x="259" y="114" font-size="10.5" font-weight="900" fill="#1e3a8a" text-anchor="middle">LEFT 2</text>
+
+                <line x1="478" y1="36" x2="680" y2="36" stroke="#1d4ed8" stroke-width="1" stroke-dasharray="3,2"/>
+                <polygon points="478,36 484,33.5 484,38.5" fill="#1d4ed8"/>
+                <polygon points="680,36 674,33.5 674,38.5" fill="#1d4ed8"/>
+                <line x1="478" y1="26" x2="478" y2="52" stroke="#1d4ed8" stroke-width="1"/>
+                <text x="525" y="32" font-size="10.5" font-weight="900" fill="#1d4ed8" text-anchor="middle">D (${esc(posDStr || '-')})</text>
+                <rect x="444" y="52" width="34" height="42" rx="3" fill="#93c5fd" stroke="#1e3a8a" stroke-width="1.2"/>
+                <text x="461" y="114" font-size="10.5" font-weight="900" fill="#1e3a8a" text-anchor="middle">RIGHT 2</text>
+            `;
+        } else if (armCount >= 5) {
+            extraArmSvg = `
+                <line x1="224" y1="26" x2="224" y2="52" stroke="#1d4ed8" stroke-width="1"/>
+                <text x="224" y="22" font-size="10.5" font-weight="900" fill="#1d4ed8" text-anchor="middle">D (${esc(posDStr || '-')})</text>
+                <rect x="224" y="52" width="34" height="42" rx="3" fill="#93c5fd" stroke="#1e3a8a" stroke-width="1.2"/>
+                <text x="241" y="114" font-size="10" font-weight="900" fill="#1e3a8a" text-anchor="middle">LEFT 2</text>
+
+                <line x1="343" y1="26" x2="343" y2="52" stroke="#b45309" stroke-width="1"/>
+                <text x="343" y="22" font-size="10.5" font-weight="900" fill="#b45309" text-anchor="middle">E (${esc(posEStr || '-')})</text>
+                <rect x="343" y="52" width="34" height="42" rx="3" fill="#fde68a" stroke="#92400e" stroke-width="1.2"/>
+                <text x="360" y="114" font-size="10" font-weight="900" fill="#92400e" text-anchor="middle">CENTER</text>
+
+                <line x1="496" y1="26" x2="496" y2="52" stroke="#1d4ed8" stroke-width="1"/>
+                <text x="496" y="22" font-size="10.5" font-weight="900" fill="#1d4ed8" text-anchor="middle">D (${esc(posDStr || '-')})</text>
+                <rect x="462" y="52" width="34" height="42" rx="3" fill="#93c5fd" stroke="#1e3a8a" stroke-width="1.2"/>
+                <text x="479" y="114" font-size="10" font-weight="900" fill="#1e3a8a" text-anchor="middle">RIGHT 2</text>
+            `;
+        }
+
+        const renderBracketPosRows = () => `
+            <tr><td style="width:38%; font-weight:700;">A</td><td style="font-weight:800;">20MM</td></tr>
+            <tr><td style="font-weight:700;">B</td><td style="font-weight:800;">20MM</td></tr>
+            <tr><td style="font-weight:700;">C</td><td style="font-weight:800;">${esc(d.armBracketPos)}</td></tr>
+            ${posDStr
+                ? `<tr><td style="font-weight:700; color:#1d4ed8;">D</td><td style="font-weight:900; color:#1d4ed8;">${esc(posDStr)}</td></tr>`
+                : '<tr style="height:22px;"><td></td><td></td></tr>'}
+            ${posEStr
+                ? `<tr><td style="font-weight:700; color:#b45309;">E</td><td style="font-weight:900; color:#b45309;">${esc(posEStr)}</td></tr>`
+                : '<tr style="height:22px;"><td></td><td></td></tr>'}
+        `;
+
         return `
             <div class="gswd-sheet" data-gswd-page="2">
                 <div style="display:grid; grid-template-columns: 220px 1fr; gap:14px; align-items:start;">
@@ -4089,20 +4386,22 @@
                     <div>
                         <div class="gswd-sec-pill" style="margin-top:0;">BRACKET POSITION</div>
                         <table class="gswd-tbl">
-                            <tr><td colspan="2" class="gswd-hdr" style="font-size:12px;">L-R</td></tr>
-                            <tr><td style="width:38%; font-weight:700;">A</td><td style="font-weight:800;">20MM</td></tr>
-                            <tr><td style="font-weight:700;">B</td><td style="font-weight:800;">20MM</td></tr>
-                            <tr><td style="font-weight:700;">C</td><td style="font-weight:800;">${esc(d.armBracketPos)}</td></tr>
-                            <tr style="height:22px;"><td></td><td></td></tr>
-                            <tr style="height:22px;"><td></td><td></td></tr>
+                            <tr><td colspan="2" class="gswd-hdr" style="font-size:12px;">${esc(primaryArr)}</td></tr>
+                            ${renderBracketPosRows()}
                         </table>
+                        ${secondaryArr ? `
+                        <table class="gswd-tbl" style="margin-top:8px;">
+                            <tr><td colspan="2" class="gswd-hdr" style="font-size:12px;">${esc(secondaryArr)}</td></tr>
+                            ${renderBracketPosRows()}
+                        </table>
+                        ` : ''}
 
-                        <div class="gswd-sec-pill" style="margin-top:26px;">FABRIC POSITION</div>
+                        <div class="gswd-sec-pill" style="margin-top:${secondaryArr ? '16px' : '26px'};">FABRIC POSITION</div>
                         <table class="gswd-tbl">
-                            <tr><td colspan="2" class="gswd-hdr" style="font-size:12px;">L-R</td></tr>
+                            <tr><td colspan="2" class="gswd-hdr" style="font-size:12px;">${esc(primaryArr)}</td></tr>
                             <tr><td style="width:38%; font-weight:700;">A</td><td style="font-weight:800;">${fabPosA}MM</td></tr>
                             <tr><td style="font-weight:700;">B</td><td style="font-weight:800;">${fabPosB}MM</td></tr>
-                            ${(d.isFamilyBasic || d.isFamilyFlex || d.isFamilyComplete)
+                            ${(d.isFamilyBasic || d.isFamilyFlex || d.isFamilyComplete || d.isTitanOpenOrTrendy)
                                 ? '<tr style="height:22px;"><td></td><td></td></tr>'
                                 : `<tr><td style="font-weight:700;">C</td><td style="font-weight:800;">${fabPosC}</td></tr>`
                             }
@@ -4116,29 +4415,42 @@
                         <div style="border:1.2px solid #000; padding:14px 18px; background:#fff;">
                             <div style="font-size:11.5px; font-weight:800; color:#334155; margin-bottom:6px;">${topDiagramTitle}</div>
                             <svg viewBox="0 0 720 145" style="width:100%; height:135px; display:block;">
-                                <!-- Dimension C Left & Right -->
-                                <line x1="40" y1="22" x2="135" y2="22" stroke="#000" stroke-width="1"/>
-                                <line x1="40" y1="12" x2="40" y2="55" stroke="#64748b" stroke-width="0.8"/>
-                                <line x1="135" y1="12" x2="135" y2="55" stroke="#64748b" stroke-width="0.8"/>
-                                <text x="87" y="17" font-size="12" font-weight="800" text-anchor="middle">C (${esc(d.armBracketPos)})</text>
+                                <!-- Dimension C Left & Right (bar outer end to bracket START edge) -->
+                                <line x1="40" y1="22" x2="136" y2="22" stroke="#000" stroke-width="1"/>
+                                <polygon points="40,22 46,19.5 46,24.5" fill="#000"/>
+                                <polygon points="136,22 130,19.5 130,24.5" fill="#000"/>
+                                <line x1="40" y1="12" x2="40" y2="56" stroke="#475569" stroke-width="0.9"/>
+                                <line x1="136" y1="12" x2="136" y2="52" stroke="#475569" stroke-width="0.9"/>
+                                <text x="88" y="16" font-size="12" font-weight="800" text-anchor="middle">C (${esc(d.armBracketPos)})</text>
 
-                                <line x1="585" y1="22" x2="680" y2="22" stroke="#000" stroke-width="1"/>
-                                <line x1="585" y1="12" x2="585" y2="55" stroke="#64748b" stroke-width="0.8"/>
-                                <line x1="680" y1="12" x2="680" y2="55" stroke="#64748b" stroke-width="0.8"/>
-                                <text x="632" y="17" font-size="12" font-weight="800" text-anchor="middle">C (${esc(d.armBracketPos)})</text>
+                                <line x1="584" y1="22" x2="680" y2="22" stroke="#000" stroke-width="1"/>
+                                <polygon points="584,22 590,19.5 590,24.5" fill="#000"/>
+                                <polygon points="680,22 674,19.5 674,24.5" fill="#000"/>
+                                <line x1="584" y1="12" x2="584" y2="52" stroke="#475569" stroke-width="0.9"/>
+                                <line x1="680" y1="12" x2="680" y2="56" stroke="#475569" stroke-width="0.9"/>
+                                <text x="632" y="16" font-size="12" font-weight="800" text-anchor="middle">C (${esc(d.armBracketPos)})</text>
 
                                 <!-- Cassette / Square Bar -->
                                 <rect x="40" y="60" width="640" height="18" fill="#cbd5e1" stroke="#475569" stroke-width="1.2"/>
                                 <!-- End brackets A & B -->
-                                <rect x="48" y="38" width="10" height="44" fill="#94a3b8" stroke="#334155"/>
-                                <rect x="662" y="38" width="10" height="44" fill="#94a3b8" stroke="#334155"/>
-                                <!-- Left & Right Arm Brackets -->
-                                <rect x="120" y="52" width="34" height="42" rx="3" fill="#94a3b8" stroke="#1e293b" stroke-width="1.2"/>
-                                <rect x="566" y="52" width="34" height="42" rx="3" fill="#94a3b8" stroke="#1e293b" stroke-width="1.2"/>
-                                <text x="137" y="114" font-size="11" font-weight="900" text-anchor="middle">LEFT</text>
-                                <text x="583" y="114" font-size="11" font-weight="900" text-anchor="middle">RIGHT</text>
-                                <text x="46" y="114" font-size="11" font-weight="900" text-anchor="middle">A (20)</text>
-                                <text x="674" y="114" font-size="11" font-weight="900" text-anchor="middle">B (20)</text>
+                                <rect x="52" y="38" width="10" height="44" fill="#94a3b8" stroke="#334155"/>
+                                <rect x="658" y="38" width="10" height="44" fill="#94a3b8" stroke="#334155"/>
+                                <!-- A & B end gap witness lines -->
+                                <line x1="40" y1="84" x2="40" y2="104" stroke="#475569" stroke-width="0.8"/>
+                                <line x1="52" y1="84" x2="52" y2="104" stroke="#475569" stroke-width="0.8"/>
+                                <line x1="40" y1="98" x2="52" y2="98" stroke="#000" stroke-width="0.9"/>
+                                <line x1="668" y1="84" x2="668" y2="104" stroke="#475569" stroke-width="0.8"/>
+                                <line x1="680" y1="84" x2="680" y2="104" stroke="#475569" stroke-width="0.8"/>
+                                <line x1="668" y1="98" x2="680" y2="98" stroke="#000" stroke-width="0.9"/>
+
+                                <!-- Outer Left & Right Arm Brackets (start edges at x=136 and x=584) -->
+                                <rect x="136" y="52" width="34" height="42" rx="3" fill="#94a3b8" stroke="#1e293b" stroke-width="1.2"/>
+                                <rect x="550" y="52" width="34" height="42" rx="3" fill="#94a3b8" stroke="#1e293b" stroke-width="1.2"/>
+                                ${extraArmSvg}
+                                <text x="153" y="114" font-size="11" font-weight="900" text-anchor="middle">${armCount >= 4 ? 'LEFT 1' : 'LEFT'}</text>
+                                <text x="567" y="114" font-size="11" font-weight="900" text-anchor="middle">${armCount >= 4 ? 'RIGHT 1' : 'RIGHT'}</text>
+                                <text x="46" y="116" font-size="11" font-weight="900" text-anchor="middle">A (20)</text>
+                                <text x="674" y="116" font-size="11" font-weight="900" text-anchor="middle">B (20)</text>
                             </svg>
                         </div>
 
@@ -4277,6 +4589,95 @@
                             <td class="gswd-val-lg">${d.tubeLengthMm}MM</td>
                             <td>Galvanised</td>
                             <td style="font-size:11px; color:#475569;">Grooved Tube</td>
+                            <td style="color:#64748b;">-</td>
+                        </tr>
+                    </table>
+                </div>
+            `;
+        }
+
+        if (d.isTitanOpenOrTrendy) {
+            const sq = d.familySquareBar || resolveFamilySquareBarInfo(d.widthMm, d.pcColor, d.qty, 20);
+            const fp = d.familyFrontProfile || resolveFamilyFrontProfileInfo(d.widthMm, d.pcColor, d.qty, 98);
+            const hd = d.familyHoodProfile || resolveFamilyHoodProfileInfo(d.widthMm, d.pcColor, d.qty);
+            const tr = d.familyTrayProfile || resolveFamilyTrayProfileInfo(d.widthMm, d.pcColor, d.qty);
+            const unitQtyLabel = d.qty > 1 ? `${d.qty}EA (1EA×${d.qty})` : '1EA';
+            const pcLabel = (d.pcApplied === 'NO' || /part\s*only/i.test(d.pcType)) ? 'In stock' : (d.pcColor || 'YES');
+            const offcutStyle = (prof) => prof
+                ? `background:${prof.keepOffcut ? '#ecfdf5' : '#fef2f2'} !important; color:${prof.keepOffcut ? '#047857' : '#dc2626'}; font-weight:900; font-size:13px;`
+                : 'color:#64748b;';
+            return `
+                <div class="gswd-sheet" data-gswd-page="3">
+                    <div class="gswd-sec-pill" style="margin-top:0;">BRACKET INFO</div>
+                    <table class="gswd-tbl" style="width:65%; margin-bottom:14px;">
+                        <tr>
+                            <td class="gswd-hdr">TRAY BRACKET</td>
+                            <td class="gswd-hdr">HOOD BRACKET</td>
+                            <td class="gswd-hdr">BOTTOM BRACKET</td>
+                            <td class="gswd-hdr">BRACKET SPACING</td>
+                        </tr>
+                        <tr style="height:30px;">
+                            <td class="gswd-val-lg">${d.titanHoodBracketQty}PCS</td>
+                            <td class="gswd-val-lg">${d.titanHoodBracketQty}PCS</td>
+                            <td style="color:#64748b; font-weight:700;">-</td>
+                            <td class="gswd-val-lg">${d.titanHoodSpacingMm}MM</td>
+                        </tr>
+                    </table>
+
+                    <div class="gswd-sec-pill" style="margin-top:0;">PROFILE INFO</div>
+                    <table class="gswd-tbl">
+                        <tr>
+                            <td class="gswd-hdr" style="width:9%;">IMAGE</td>
+                            <td class="gswd-hdr" style="width:20%;">PROFILE NAME</td>
+                            <td class="gswd-hdr" style="width:8%;">QTY</td>
+                            <td class="gswd-hdr" style="width:12%;">LENGTH</td>
+                            <td class="gswd-hdr" style="width:16%;">POWDER COATING</td>
+                            <td class="gswd-hdr" style="width:18%;">STOCK CODE</td>
+                            <td class="gswd-hdr" style="width:17%;">REMAINING LENGTH</td>
+                        </tr>
+                        <tr style="height:44px;">
+                            ${renderProfileThumbTd(sq.sku, false, 'SQUARE BAR')}
+                            <td style="font-weight:900;">SQUARE BAR</td>
+                            <td style="font-weight:900; font-size:13px;">${esc(unitQtyLabel)}</td>
+                            <td class="gswd-val-lg">${d.squareBarMm}MM</td>
+                            <td style="font-weight:800;">${esc(pcLabel)}</td>
+                            <td class="gswd-yellow" style="font-family:'Consolas',monospace; font-size:13px; font-weight:900; letter-spacing:0.2px;">${esc(sq.sku)}</td>
+                            <td style="${offcutStyle(sq)}">${esc(sq.remainLabel)}</td>
+                        </tr>
+                        <tr style="height:44px;">
+                            ${renderProfileThumbTd(fp.sku, false, 'FRONT')}
+                            <td style="font-weight:900;">FRONT PROFILE</td>
+                            <td style="font-weight:900; font-size:13px;">${esc(unitQtyLabel)}</td>
+                            <td class="gswd-val-lg">${d.frontProfileMm}MM</td>
+                            <td style="font-weight:800;">${esc(pcLabel)}</td>
+                            <td class="gswd-yellow" style="font-family:'Consolas',monospace; font-size:13px; font-weight:900; letter-spacing:0.2px;">${esc(fp.sku)}</td>
+                            <td style="${offcutStyle(fp)}">${esc(fp.remainLabel)}</td>
+                        </tr>
+                        <tr style="height:44px;">
+                            ${renderProfileThumbTd(hd.sku, false, 'HOOD')}
+                            <td style="font-weight:900;">HOOD PROFILE</td>
+                            <td style="font-weight:900; font-size:13px;">${esc(unitQtyLabel)}</td>
+                            <td class="gswd-val-lg">${d.hoodProfileMm}MM</td>
+                            <td style="font-weight:800;">${esc(pcLabel)}</td>
+                            <td class="gswd-yellow" style="font-family:'Consolas',monospace; font-size:13px; font-weight:900; letter-spacing:0.2px;">${esc(hd.sku)}</td>
+                            <td style="${offcutStyle(hd)}">${esc(hd.remainLabel)}</td>
+                        </tr>
+                        <tr style="height:44px;">
+                            ${renderProfileThumbTd(tr.sku, false, 'TRAY')}
+                            <td style="font-weight:900;">TRAY PROFILE</td>
+                            <td style="font-weight:900; font-size:13px;">${esc(unitQtyLabel)}</td>
+                            <td class="gswd-val-lg">${d.trayProfileMm}MM</td>
+                            <td style="font-weight:800;">${esc(pcLabel)}</td>
+                            <td class="gswd-yellow" style="font-family:'Consolas',monospace; font-size:13px; font-weight:900; letter-spacing:0.2px;">${esc(tr.sku)}</td>
+                            <td style="${offcutStyle(tr)}">${esc(tr.remainLabel)}</td>
+                        </tr>
+                        <tr style="height:44px;">
+                            ${renderProfileThumbTd('', false, `ROLLER TUBE ${d.rollerTubeDia}`)}
+                            <td style="font-weight:800;">ROLLER TUBE ${esc(d.rollerTubeDia.toUpperCase())}</td>
+                            <td style="font-weight:700;">-</td>
+                            <td class="gswd-val-lg">${d.tubeLengthMm}MM</td>
+                            <td>Galvanised</td>
+                            <td style="font-size:11px; color:#475569;">Grooved Tube (${esc(d.rollerTubeDia.toUpperCase())})</td>
                             <td style="color:#64748b;">-</td>
                         </tr>
                     </table>
@@ -4789,19 +5190,97 @@
         const renderPartNameCell = (p) => p.code
             ? `${esc(p.name)}<div style="font-family:'Consolas',monospace; font-size:10.5px; color:#1d4ed8; font-weight:900; margin-top:1px;">${esc(p.code)}</div>`
             : esc(p.name);
+        if (d.isTitanOpenOrTrendy) {
+            const tubeDiaUpper = String(d.rollerTubeDia || '78mm').toUpperCase();
+            const isPartOnly = /part\s*only/i.test(d.pcType);
+            const isFullPc = d.pcApplied === 'YES' && !isPartOnly;
+            const pcTag = d.pcApplied === 'YES'
+                ? (isPartOnly ? 'P/C PART ONLY' : esc(d.pcColor || 'YES'))
+                : '';
+            const mfPcTag = pcTag || esc(d.pcColor || 'YES');
+            const leftParts = [
+                { name: 'TRENDY/OPEN FOLDING ARM', code: armRowCode, qty: armRowQty, pc: isFullPc && fiveColPc },
+                { name: 'TRENDY/OPEN ARM BRACKET', code: `FA-PCH-A4`, qty: `${d.armCount}PCS`, pc: true },
+                { name: 'TRENDY/OPEN FRONT PROFILE BRACKET', code: hw.frontPoleBar, qty: `${d.armCount}PCS`, pc: fiveColPc },
+                { name: 'O RING', qty: `${d.armCount}PCS`, pc: false },
+                { name: 'ROLLER TUBE BRACKET', code: hw.rollerTube, qty: '2PCS', pc: fiveColPc },
+                { name: 'NYLON BUSH', qty: '1PCS', pc: false },
+                { name: 'HOOD BRACKET', code: hw.hood, qty: `${d.titanHoodBracketQty}PCS`, pc: fiveColPc },
+                { name: `IDLE PLUG ${tubeDiaUpper}`, qty: '1PCS', pc: false },
+                { name: `DRIVE END PLUG ${tubeDiaUpper}`, qty: d.isManual ? '1PCS' : '', pc: false },
+                d.isTitanTrendy
+                    ? { name: 'END PLATE FOR HOOD', code: hw.endPlateHood, qty: '2PCS', pc: hw.endPlateHoodNeedsPc }
+                    : { name: 'OPEN END COVER', qty: '1 PAIR', pc: false },
+                { name: 'CRANK SHAFT', qty: `${d.crankHandleQty}PCS`, pcOverride: `${d.crankHandleLen}M` }
+            ];
+            const rightParts = [
+                ...(d.isTitanTrendy ? [{ name: 'COVER CAP FOR END PLATE', qty: '2PCS', pc: false }] : []),
+                { name: 'GEARBOX', qty: d.isManual ? '1PCS' : '', pc: false },
+                { name: 'END PLATE FOR FRONT PROFILE', qty: '2PCS', pc: false },
+                { name: 'COVER CAP FOR FRONT PROFILE', qty: '2PCS', pc: false },
+                { name: 'WALL BRACKET', code: hw.wallBracket, qty: `${d.wallBracketQty}PCS`, highlight: true, pc: hw.wallBracketNeedsPc },
+                { name: 'TOP MOUNT BRACKET', code: hw.topMount, qty: `${bMap.top_mounting_alu || 0}PCS`, highlight: (bMap.top_mounting_alu || 0) > 0, pc: (bMap.top_mounting_alu || 0) > 0, forceMfPc: true },
+                { name: '22 DEGREE RAFTER BRACKET', code: hw.rafter22, qty: `${bMap.fascia_rafter_22 || 0}PCS`, highlight: (bMap.fascia_rafter_22 || 0) > 0, pc: (bMap.fascia_rafter_22 || 0) > 0, forceMfPc: true },
+                { name: '10 DEGREE RAFTER BRACKET', code: hw.rafter10, qty: `${bMap.fascia_rafter_10 || 0}PCS`, highlight: (bMap.fascia_rafter_10 || 0) > 0, pc: (bMap.fascia_rafter_10 || 0) > 0, forceMfPc: true },
+                { name: 'UNDER EAVE MOUNTING RAFTER BRACKET', code: hw.underEave, qty: `${bMap.under_eave_rafter || 0}PCS`, highlight: (bMap.under_eave_rafter || 0) > 0, pc: (bMap.under_eave_rafter || 0) > 0, forceMfPc: true },
+                { name: 'ROOF TILE TOP MOUNTING RAFTER BRACKET', code: hw.roofTile, qty: `${bMap.roof_tile_rafter || 0}PCS`, highlight: (bMap.roof_tile_rafter || 0) > 0, pc: (bMap.roof_tile_rafter || 0) > 0, forceMfPc: true }
+            ];
+
+            return `
+                <div class="gswd-sheet" data-gswd-page="4">
+                    <div class="gswd-sec-pill" style="margin-top:0;">PARTS INFO</div>
+                    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:18px; align-items:start;">
+                        <table class="gswd-tbl">
+                            <tr>
+                                <td class="gswd-hdr" style="width:14%;">IMAGE</td>
+                                <td class="gswd-hdr" style="width:48%;">PART NAME</td>
+                                <td class="gswd-hdr" style="width:18%;">QUANTITY</td>
+                                <td class="gswd-hdr" style="width:20%;">POWDER COATING</td>
+                            </tr>
+                            ${leftParts.map(p => `
+                                <tr style="height:31px;">
+                                    ${renderPartThumbTd(p, d)}
+                                    <td style="font-weight:800; font-size:11.5px;">${renderPartNameCell(p)}</td>
+                                    <td style="font-weight:800;">${esc(p.qty)}</td>
+                                    <td style="font-weight:800;">${p.pcOverride ? esc(p.pcOverride) : (p.pc ? (p.forceMfPc ? mfPcTag : pcTag) : '')}</td>
+                                </tr>
+                            `).join('')}
+                        </table>
+
+                        <table class="gswd-tbl">
+                            <tr>
+                                <td class="gswd-hdr" style="width:14%;">IMAGE</td>
+                                <td class="gswd-hdr" style="width:48%;">PART NAME</td>
+                                <td class="gswd-hdr" style="width:18%;">QUANTITY</td>
+                                <td class="gswd-hdr" style="width:20%;">POWDER COATING</td>
+                            </tr>
+                            ${rightParts.map(p => `
+                                <tr style="height:31px;" class="${p.highlight ? 'gswd-yellow' : ''}">
+                                    ${renderPartThumbTd(p, d)}
+                                    <td style="font-weight:800; font-size:11px;">${renderPartNameCell(p)}</td>
+                                    <td style="font-weight:800;">${esc(p.qty)}</td>
+                                    <td style="font-weight:800;">${p.pc ? (p.forceMfPc ? mfPcTag : pcTag) : ''}</td>
+                                </tr>
+                            `).join('')}
+                        </table>
+                    </div>
+                </div>
+            `;
+        }
+
         if (d.isFamilyComplete) {
             const hasHood = String(d.hoodOption || 'NO').toUpperCase() === 'YES';
             const leftParts = [
                 { name: 'FOLDING ARM', code: armRowCode, qty: armRowQty, pc: fiveColPc },
                 { name: 'ARM BRACKET', qty: `${d.armCount}PCS`, pc: true },
                 { name: 'FRONT POLE BAR BRACKET', code: hw.frontPoleBar, qty: `${d.armCount}PCS`, pc: fiveColPc },
-                { name: 'O RING', qty: '2PCS', pc: false },
+                { name: 'O RING', qty: `${d.armCount}PCS`, pc: false },
                 { name: 'ROLLER TUBE BRACKET', code: hw.rollerTube, qty: '2PCS', pc: fiveColPc },
                 { name: 'NYLON BUSH', qty: '1PCS', pc: false },
                 { name: 'IDLE PLUG 78MM', qty: '1PCS', pc: false },
                 { name: 'DRIVE END PLUG 78MM', qty: '1PCS', pc: false },
                 ...(hasHood ? [{ name: 'HOOD BRACKET', code: hw.hood, qty: `${d.familyTrayHoodQty}PCS`, pc: fiveColPc }, { name: 'END PLATE FOR HOOD', code: hw.endPlateHood, qty: '2PCS', pc: hw.endPlateHoodNeedsPc }] : []),
-                { name: 'GUIDE', qty: '2PCS', pc: true },
+                { name: 'GUIDE', qty: `${d.armCount}PCS`, pc: true },
                 { name: 'TRAY BRACKET', code: hw.tray, qty: `${d.familyTrayHoodQty}PCS`, pc: fiveColPc }
             ];
             const rightParts = [
@@ -4864,7 +5343,7 @@
                 { name: 'FOLDING ARM', code: armRowCode, qty: armRowQty, pc: fiveColPc },
                 { name: 'ARM BRACKET', qty: `${d.armCount}PCS`, pc: true },
                 { name: 'FRONT POLE BAR BRACKET', code: hw.frontPoleBar, qty: `${d.armCount}PCS`, pc: fiveColPc },
-                { name: 'O RING', qty: '2PCS', pc: false },
+                { name: 'O RING', qty: `${d.armCount}PCS`, pc: false },
                 { name: 'ROLLER TUBE BRACKET', code: hw.rollerTube, qty: '2PCS', pc: fiveColPc },
                 { name: 'NYLON BUSH', qty: '1PCS', pc: false },
                 { name: 'TRAY BRACKET', code: hw.tray, qty: `${d.flexTrayHoodQty}PCS`, pc: fiveColPc },
@@ -4940,7 +5419,7 @@
                 { name: 'FOLDING ARM', code: armRowCode, qty: armRowQty, pc: isFullPc && fiveColPc },
                 { name: 'ARM BRACKET', qty: `${d.armCount}PCS`, pc: true },
                 { name: 'FRONT POLE BAR BRACKET', code: hw.frontPoleBar, qty: `${d.armCount}PCS`, pc: fiveColPc },
-                { name: 'O RING', qty: '2PCS', pc: false },
+                { name: 'O RING', qty: `${d.armCount}PCS`, pc: false },
                 { name: 'ROLLER TUBE BRACKET', code: hw.rollerTube, qty: '2PCS', pc: fiveColPc },
                 { name: 'NYLON BUSH', qty: '1PCS', pc: false },
                 { name: 'TRAY BRACKET', code: hw.tray, qty: `${d.basicTrayHoodQty}PCS`, pc: fiveColPc },
@@ -4961,7 +5440,7 @@
                 { name: '10 DEGREE RAFTER BRACKET', code: hw.rafter10, qty: `${bMap.fascia_rafter_10 || 0}PCS`, pc: (bMap.fascia_rafter_10 || 0) > 0, forceMfPc: true },
                 { name: 'UNDER EAVE MOUNTING RAFTER BRACKET', code: hw.underEave, qty: `${bMap.under_eave_rafter || 0}PCS`, pc: (bMap.under_eave_rafter || 0) > 0, forceMfPc: true },
                 { name: 'ROOF MOUNTING RAFTER BRACKET', code: hw.roofTile, qty: `${bMap.roof_tile_rafter || 0}PCS`, pc: (bMap.roof_tile_rafter || 0) > 0, forceMfPc: true },
-                { name: 'GUIDE', qty: '2PCS', pc: true },
+                { name: 'GUIDE', qty: `${d.armCount}PCS`, pc: true },
                 { name: 'LED END COVER', qty: d.isMaxiLed ? '2PCS' : '0PCS', pc: false }
             ];
 
@@ -5080,7 +5559,7 @@
             { name: 'FOLDING ARM', code: armRowCode, qty: armRowQty, pc: fiveColPc },
             { name: 'ARM BRACKET', qty: `${d.armCount}PCS`, pc: true },
             { name: 'FRONT POLE BAR BRACKET', code: hw.frontPoleBar, qty: `${d.armCount}PCS`, pc: fiveColPc },
-            { name: 'O RING', qty: '2PCS', pc: false },
+            { name: 'O RING', qty: `${d.armCount}PCS`, pc: false },
             { name: 'ROLLER TUBE BRACKET', code: hw.rollerTube, qty: '2PCS', pc: fiveColPc },
             { name: 'NYLON BUSH', qty: '1PCS', pc: false },
             { name: 'TRAY BRACKET', code: hw.tray, qty: `${d.stdBracketQty}PCS`, pc: fiveColPc },
@@ -5168,6 +5647,39 @@
                 : [];
             rightRows = [8, 9, 10, 11, 12, 13, 14].map((rowNo, idx) => {
                 const sp = famSpecialRows[idx];
+                return sp ? { no: rowNo, item: sp.item, len: sp.len, qty: sp.qty } : { no: rowNo, item: '', len: '', qty: '' };
+            });
+        } else if (d.isTitanOpenOrTrendy) {
+            const qtyMult = Math.max(1, Number(d.qty) || 1);
+            const isPcYes = String(d.pcApplied || '').toUpperCase() === 'YES';
+            const pcColUpper = String(d.pcColor || '').trim().toUpperCase();
+            const isFourStdColor = !/^OTHERS\b/i.test(pcColUpper) && (
+                /\bWHITE\b/i.test(pcColUpper) && !/OFF[\s-]*WHITE|SURFMIST/i.test(pcColUpper)
+                || /\bBLACK\b/i.test(pcColUpper)
+                || /\bCHARCOAL\b/i.test(pcColUpper)
+                || /WOODLAND\s*GR[EA]Y/i.test(pcColUpper)
+            );
+            const isWhiteColor = !/^OTHERS\b/i.test(pcColUpper) && /\bWHITE\b/i.test(pcColUpper) && !/OFF[\s-]*WHITE|SURFMIST/i.test(pcColUpper);
+            const profQtyStr = isPcYes ? (isFourStdColor ? '0' : String(qtyMult)) : 'X';
+            const sqQtyStr = isPcYes ? String(qtyMult) : 'X';
+            const armPcQtyStr = isWhiteColor ? '0' : String(d.armCount * qtyMult);
+            const titanPartsCount = d.isTitanTrendy
+                ? (d.titanTrendyPartsPcCount || ((4 + d.armCount * 4 + d.titanHoodBracketQty + d.wallBracketQty) * qtyMult))
+                : (d.titanOpenPartsPcCount || ((4 + d.armCount * 2 + d.titanHoodBracketQty + d.wallBracketQty) * qtyMult));
+            leftRows = [
+                { no: 1, item: 'SQUARE BAR', len: `${d.squareBarMm}MM`, qty: sqQtyStr },
+                { no: 2, item: 'FRONT PROFILE', len: `${d.frontProfileMm}MM`, qty: profQtyStr },
+                { no: 3, item: 'HOOD PROFILE', len: `${d.hoodProfileMm}MM`, qty: profQtyStr },
+                { no: 4, item: '', len: '', qty: '' },
+                { no: 5, item: 'TRENDY/OPEN FOLDING ARM', len: `${d.armLengthNum}MM`, qty: armPcQtyStr },
+                { no: 6, item: 'PARTS', len: '', qty: String(titanPartsCount) },
+                { no: 7, item: '', len: '', qty: '' }
+            ];
+            const titanSpecialRows = (Array.isArray(d.matchedSpecialBrackets) && d.matchedSpecialBrackets.length > 0)
+                ? d.matchedSpecialBrackets.slice(0, 7).map(m => ({ item: m.label, len: '', qty: String(m.qty * qtyMult) }))
+                : [{ item: d.specialBracketYesNo || 'No', len: '', qty: String(d.specialBracketQty || 0) }];
+            rightRows = [8, 9, 10, 11, 12, 13, 14].map((rowNo, idx) => {
+                const sp = titanSpecialRows[idx];
                 return sp ? { no: rowNo, item: sp.item, len: sp.len, qty: sp.qty } : { no: rowNo, item: '', len: '', qty: '' };
             });
         } else if (d.isFamilyFlex) {
@@ -6754,9 +7266,40 @@
         `;
     }
 
+    function splitOztechPcColorDisplay(rawColorStr) {
+        const clean = String(rawColorStr || '').trim();
+        if (!clean) return { prefix: 'Powder Coat', mainColor: '-' };
+        // e.g. "Frame Only / Duralloy (White - Pearl White)" or "Frame Only / Duralloy (Pearl White)"
+        const parenMatch = clean.match(/^(.+?)\s*\(([^)]+)\)\s*$/);
+        if (parenMatch) {
+            const prefix = parenMatch[1].trim();
+            const inner = parenMatch[2].trim();
+            const dashParts = inner.split(/\s*[-–—:]\s*/).map(s => s.trim()).filter(Boolean);
+            const mainColor = (dashParts.length > 1 ? dashParts[dashParts.length - 1] : inner).toUpperCase();
+            return { prefix, mainColor };
+        }
+        // e.g. "Frame Only / Duralloy - Pearl White"
+        const dashSplit = clean.split(/\s+[-–—]\s+/).map(s => s.trim()).filter(Boolean);
+        if (dashSplit.length >= 2) {
+            return {
+                prefix: dashSplit.slice(0, -1).join(' / '),
+                mainColor: dashSplit[dashSplit.length - 1].toUpperCase()
+            };
+        }
+        // e.g. "Frame Only / Pearl White"
+        const slashSplit = clean.split(/\s*\/\s*/).map(s => s.trim()).filter(Boolean);
+        if (slashSplit.length >= 2) {
+            return {
+                prefix: slashSplit.slice(0, -1).join(' / '),
+                mainColor: slashSplit[slashSplit.length - 1].toUpperCase()
+            };
+        }
+        return { prefix: 'Standard Finish', mainColor: clean.toUpperCase() };
+    }
+
     function renderOztechTeraPage1Html(d, canEdit = false) {
         const ot = d.oztechTera;
-        const barcodeSvg = renderCode39BarcodeSvg(d.jobNo, 30);
+        const barcodeSvg = renderCode39BarcodeSvg(d.jobNo, 38);
         const fmtN = (n) => Number(n || 0).toLocaleString();
         const renderField = (field, val, extraCls = '', extraStyle = '', placeholder = '') => {
             if (!canEdit) {
@@ -6764,12 +7307,28 @@
             }
             return `<input type="text" class="ozwd-inp ozwd-mono ${extraCls}" style="${extraStyle}" data-wd-field="${field}" ${placeholder ? `placeholder="${esc(placeholder)}"` : ''} value="${esc(val)}">`;
         };
-        const renderSelect = (field, curVal, options, extraStyle = '') => {
+        const renderKpiField = (field, val, extraStyle = '') => {
             if (!canEdit) {
-                return `<span class="ozwd-ro" style="${extraStyle}">${esc(curVal)}</span>`;
+                return `<span class="ozwd-kpi-ro" style="${extraStyle}">${esc(val)}</span>`;
             }
-            return `<select class="ozwd-sel" style="${extraStyle}" data-wd-field="${field}">
-                ${options.map(opt => `<option value="${esc(opt)}" ${String(curVal).toUpperCase() === String(opt).toUpperCase() ? 'selected' : ''}>${esc(opt)}</option>`).join('')}
+            return `<input type="text" class="ozwd-kpi-inp" style="${extraStyle}" data-wd-field="${field}" value="${esc(val)}">`;
+        };
+        const renderHwField = (field, val, extraStyle = '', placeholder = '') => {
+            if (!canEdit) {
+                return `<span class="ozwd-hw-ro" style="${extraStyle}">${esc(val)}</span>`;
+            }
+            return `<input type="text" class="ozwd-hw-inp" style="${extraStyle}" data-wd-field="${field}" ${placeholder ? `placeholder="${esc(placeholder)}"` : ''} value="${esc(val)}">`;
+        };
+        const renderSelect = (field, curVal, options, extraStyle = '', extraCls = 'ozwd-sel') => {
+            const normOpts = options.map(opt => (typeof opt === 'object' ? opt : { value: opt, label: opt }));
+            if (!canEdit) {
+                const matched = normOpts.find(o => String(o.value).toUpperCase() === String(curVal).toUpperCase());
+                const disp = matched ? matched.label : curVal;
+                const roCls = extraCls.includes('ozwd-hw-sel') ? 'ozwd-hw-ro' : (extraCls.includes('ozwd-kpi-sel') ? '' : 'ozwd-ro');
+                return `<span class="${roCls}" style="${extraStyle}">${esc(disp)}</span>`;
+            }
+            return `<select class="${extraCls}" style="${extraStyle}" data-wd-field="${field}">
+                ${normOpts.map(opt => `<option value="${esc(opt.value)}" ${String(curVal).toUpperCase() === String(opt.value).toUpperCase() ? 'selected' : ''}>${esc(opt.label)}</option>`).join('')}
             </select>`;
         };
 
@@ -6789,12 +7348,6 @@
         if (ot.moduleSumMismatch) alertPills.push('⚠ MODULE WIDTH SUM ≠ TOTAL WIDTH');
         if (ot.midLedDriverWarn480) alertPills.push('⚠ ≥480W MAXI LED DRIVER: MAKE BOTH LED WIRES IN FABRIC');
 
-        const rafterLabelShort = ot.isHalo
-            ? `HALO ${ot.haloRafterType} (R=${ot.radiusMm})`
-            : (ot.isHarbour
-                ? `HARBOUR ${ot.harbourRafterType} (R=${ot.radiusMm})`
-                : (ot.isMuse ? 'MUSE 80×125' : (ot.isIzi ? 'iZi' : (ot.isAristoRafter ? 'ARISTO 80×155' : 'TERA 80×125'))));
-
         const structBadgeHtml = ot.isHalo
             ? `<span class="ozwd-pill ozwd-pill-sky">CURVED (${esc(ot.haloRafterType)})</span>`
             : (ot.isHarbour
@@ -6802,45 +7355,59 @@
                 : (ot.isMuse
                     ? `<span class="ozwd-pill ozwd-pill-indigo">MUSE 80×125</span>`
                     : (ot.isIzi
-                        ? `<span class="ozwd-pill ozwd-pill-edit">${renderSelect('otIziProjType', ot.iziProjectionType, ['WALL BRACKET', 'GENERAL'], 'height:20px; font-size:10px; border:none;')}</span>`
-                        : `<span class="ozwd-pill ozwd-pill-edit">${renderSelect('otStructureType', ot.structureType, ['STANDARD', 'FREESTANDING', 'CANTILEVER'], 'height:20px; font-size:10px; border:none;')}</span>`)));
+                        ? `<span class="ozwd-pill-edit">${renderSelect('otIziProjType', ot.iziProjectionType, ['WALL BRACKET', 'GENERAL'], 'height:28px; font-size:12.5px; border:none; background:transparent !important;')}</span>`
+                        : `<span class="ozwd-pill-edit">${renderSelect('otStructureType', ot.structureType, ['STANDARD', 'FREESTANDING', 'CANTILEVER'], 'height:28px; font-size:12.5px; border:none; background:transparent !important;')}</span>`)));
+
+        const pcHero = splitOztechPcColorDisplay(d.pcColor);
+        const ledTypeOptions = (ot.isIzi || ot.isCantilever)
+            ? ['None', 'Uni LED', 'Maxi LED']
+            : ['None', 'Uni LED', 'Maxi LED', 'Gutter LED Only', 'Uni + Gutter', 'Maxi + Gutter'];
+        const extraSensorCombined = [d.lfExtraSensor, d.lfRemoteController].filter(Boolean).join(' · ');
+
+        // Module Split values for Row 2 (Single shows 0 / 0 like mockup; Double shows W1 / W2; Triple shows W1 / W2 / W3)
+        const isUnevenMod = ot.moduleCount > 1 && ot.moduleEven === 'NO';
+        const modLeftVal = ot.moduleCount === 1 ? '0' : String(ot.w1Disp);
+        const modMidVal = ot.moduleCount === 3 ? String(ot.w2Disp) : '';
+        const modRightVal = ot.moduleCount === 1 ? '0' : String(ot.moduleCount === 3 ? ot.w3Disp : ot.w2Disp);
 
         return `
             <div class="ozwd-sheet" data-gswd-page="1">
-                <!-- TOP DARK BANNER -->
+                <!-- 1. TOP DARK NAVY BANNER -->
                 <div class="ozwd-banner">
-                    <div>
-                        <div class="ozwd-banner-title">${esc(ot.systemTitle)} — WORK DIRECTION</div>
-                        <div class="ozwd-banner-sub">GS WORLD PRODUCTION SPECIFICATION · PAGE 1 OF 4 (OVERVIEW &amp; FABRIC)</div>
-                    </div>
+                    <div class="ozwd-banner-title">${esc(ot.systemTitle)} — WORK DIRECTION</div>
                     <div class="ozwd-banner-right">
+                        <div class="ozwd-banner-date">
+                            <span class="ozwd-banner-date-lbl">ISSUE DATE</span>
+                            <span class="ozwd-banner-date-val ozwd-mono">${esc(d.dateStr)}</span>
+                        </div>
+                        <div class="ozwd-banner-date">
+                            <span class="ozwd-banner-date-lbl">DUE DATE (+3 WKS)</span>
+                            <span class="ozwd-due-pill ozwd-mono">
+                                ${canEdit
+                                    ? `<input type="text" class="ozwd-due-inp ozwd-mono" data-wd-field="dueDate" value="${esc(d.dueDateStr)}">`
+                                    : esc(d.dueDateStr)}
+                            </span>
+                        </div>
                         ${structBadgeHtml}
-                        <span class="ozwd-pill ozwd-pill-edit">${renderSelect('otModule', ot.moduleLabel, ['SINGLE', 'DOUBLE', 'TRIPLE'], 'height:20px; font-size:10.5px; border:none;')}</span>
+                        <span class="ozwd-pill-edit">${renderSelect('otModule', ot.moduleLabel, ['SINGLE', 'DOUBLE', 'TRIPLE'], 'height:28px; font-size:12.5px; border:none; background:transparent !important;')}</span>
                     </div>
                 </div>
 
-                <!-- JOB METADATA & BARCODE STRIP -->
+                <!-- 2. CUSTOMER / PO REF / WORK DIRECTION NO / BARCODE STRIP -->
                 <div class="ozwd-meta-strip">
                     <div class="ozwd-meta-cell">
                         <div class="ozwd-meta-lbl">CUSTOMER</div>
-                        <div class="ozwd-meta-val" style="font-size:14.5px;">${esc(d.customerName)}</div>
+                        <div class="ozwd-meta-val">${esc(d.customerName)}</div>
                     </div>
                     <div class="ozwd-meta-cell">
                         <div class="ozwd-meta-lbl">ORDER / PO REF</div>
                         <div class="ozwd-meta-val">${esc(d.orderRef)}</div>
                     </div>
                     <div class="ozwd-meta-cell">
-                        <div class="ozwd-meta-lbl">ISSUE DATE</div>
-                        <div class="ozwd-meta-val ozwd-mono">${esc(d.dateStr)}</div>
-                    </div>
-                    <div class="ozwd-meta-cell">
-                        <div class="ozwd-meta-lbl">DUE DATE (+3 WKS)</div>
-                        <div class="ozwd-meta-val ozwd-mono" style="color:#b91c1c;">${renderField('dueDate', d.dueDateStr, '', 'width:94px; color:#b91c1c; font-size:11.5px;')}</div>
-                    </div>
-                    <div class="ozwd-meta-cell" style="background:#ffffff;">
                         <div class="ozwd-meta-lbl">WORK DIRECTION NO</div>
-                        <div class="ozwd-meta-val ozwd-mono" style="font-size:14.5px; color:#0f172a;">
-                            ${esc(d.jobNo)}${d.revisionCount > 0 ? ` <span class="ozwd-pill ozwd-pill-amber" style="padding:1px 5px; font-size:9.5px; vertical-align:middle;">REV ${d.revisionCount}</span>` : ''}
+                        <div class="ozwd-meta-val ozwd-mono" style="display:flex; align-items:center; gap:7px;">
+                            <span>${esc(d.jobNo)}</span>
+                            ${d.revisionCount > 0 ? `<span class="ozwd-pill ozwd-pill-amber" style="padding:2px 8px; font-size:11.5px;">REV ${d.revisionCount}</span>` : ''}
                         </div>
                     </div>
                     <div class="ozwd-meta-cell">${barcodeSvg}</div>
@@ -6852,291 +7419,394 @@
                     </div>
                 ` : ''}
 
-                <!-- 7-CARD KPI HERO STRIP (EDITABLE WIDTH, PROJECTION, FRONT H, BACK H + ANGLE, MOTOR & LED, COLOUR) -->
+                <!-- 3. 8-CARD HERO KPI STRIP (HIGH-CONTRAST LARGE VALUES) -->
                 <div class="ozwd-kpi-grid">
+                    <!-- 1. TOTAL WIDTH -->
                     <div class="ozwd-kpi" style="border-top-color:#16a34a; background:#f0fdf4;">
                         <div class="ozwd-kpi-lbl">TOTAL WIDTH</div>
-                        <div class="ozwd-kpi-val ozwd-mono" style="color:#166534; display:flex; align-items:center; gap:3px;">${renderField('otWidth', String(ot.widthMm), '', 'width:74px; font-size:13px; color:#166534; height:22px;')} <span style="font-size:9.5px;">MM</span></div>
-                        <div class="ozwd-kpi-sub">${ot.moduleLabel} · ${ot.overhangYesNo === 'YES' ? `O.H ${ot.overhangLeftMm}/${ot.overhangRightMm}` : 'NO O.H'}</div>
+                        <div class="ozwd-kpi-val" style="color:#166534;">
+                            ${renderKpiField('otWidth', String(ot.widthMm), 'color:#166534;')}
+                            <span class="ozwd-kpi-unit">MM</span>
+                        </div>
                     </div>
+                    <!-- 2. PROJECTION -->
                     <div class="ozwd-kpi" style="border-top-color:#16a34a; background:#f0fdf4;">
                         <div class="ozwd-kpi-lbl">PROJECTION</div>
-                        <div class="ozwd-kpi-val ozwd-mono" style="color:#166534; display:flex; align-items:center; gap:3px;">${renderField('otProj', String(ot.projMm), '', 'width:74px; font-size:13px; color:#166534; height:22px;')} <span style="font-size:9.5px;">MM</span></div>
-                        <div class="ozwd-kpi-sub">${ot.isHarbour ? `ARCH R=${ot.radiusMm}` : (ot.isHalo ? `CURVE R=${ot.radiusMm}` : `EFF ${fmtN(ot.effProjMm)}MM`)}</div>
+                        <div class="ozwd-kpi-val" style="color:#166534;">
+                            ${renderKpiField('otProj', String(ot.projMm), 'color:#166534;')}
+                            <span class="ozwd-kpi-unit">MM</span>
+                        </div>
                     </div>
+                    <!-- 3. FRONT HEIGHT -->
                     <div class="ozwd-kpi" style="border-top-color:#2563eb; background:#eff6ff;">
                         <div class="ozwd-kpi-lbl">${ot.isHarbour ? 'POST HEIGHT' : 'FRONT HEIGHT'}</div>
-                        <div class="ozwd-kpi-val ozwd-mono" style="color:#1e40af; display:flex; align-items:center; gap:3px;">${renderField('otFrontHeight', String(ot.frontHeightMm), '', 'width:74px; font-size:13px; color:#1e40af; height:22px;')} <span style="font-size:9.5px;">MM</span></div>
-                        <div class="ozwd-kpi-sub">${(ot.isCantilever || ot.isIzi) ? 'NO FRONT POSTS' : `POST ${fmtN(ot.frontPostLen)}×${ot.frontPostQty}`}</div>
+                        <div class="ozwd-kpi-val" style="color:#1e40af;">
+                            ${renderKpiField('otFrontHeight', String(ot.frontHeightMm), 'color:#1e40af;')}
+                            <span class="ozwd-kpi-unit">MM</span>
+                        </div>
                     </div>
-                    <div class="ozwd-kpi" style="border-top-color:#4f46e5; background:#eef2ff;">
+                    <!-- 4. BACK HEIGHT -->
+                    <div class="ozwd-kpi" style="border-top-color:#2563eb; background:#eff6ff;">
                         <div class="ozwd-kpi-lbl">${ot.isHarbour ? 'TOP HEIGHT' : 'BACK HEIGHT'}</div>
-                        <div class="ozwd-kpi-val ozwd-mono" style="color:#3730a3; display:flex; align-items:center; gap:3px;">${ot.isHarbour ? `${fmtN(ot.topHeightMm)}` : renderField('otBackHeight', String(ot.backHeightMm), '', 'width:74px; font-size:13px; color:#3730a3; height:22px;')} <span style="font-size:9.5px;">MM</span></div>
-                        <div class="ozwd-kpi-sub">${ot.isHarbour ? `DROP ${ot.rafterDropMm}MM` : (ot.isHalo ? `REC ${fmtN(ot.recommendedBackHeight)}MM` : `DROP ${Math.max(0, ot.backHeightMm - ot.frontHeightMm)}MM`)}</div>
+                        <div class="ozwd-kpi-val" style="color:#1e40af;">
+                            ${ot.isHarbour ? `<span class="ozwd-kpi-ro" style="color:#1e40af;">${fmtN(ot.topHeightMm)}</span>` : renderKpiField('otBackHeight', String(ot.backHeightMm), 'color:#1e40af;')}
+                            <span class="ozwd-kpi-unit">MM</span>
+                        </div>
                     </div>
+                    <!-- 5. ANGLE -->
                     <div class="ozwd-kpi" style="border-top-color:${ot.checkAngleWarn ? '#dc2626' : '#0284c7'}; background:${ot.checkAngleWarn ? '#fef2f2' : '#f0f9ff'};">
-                        <div class="ozwd-kpi-lbl">${ot.isHarbour ? 'ARCH / ANGLE' : 'SLOPE ANGLE'}</div>
-                        <div class="ozwd-kpi-val ozwd-mono" style="color:${ot.checkAngleWarn ? '#b91c1c' : '#0369a1'};">${ot.isHarbour ? `R=${fmtN(ot.radiusMm)}` : `${ot.angleDeg}°`}</div>
-                        <div class="ozwd-kpi-sub">${ot.isHarbour ? `RAFTER H ${ot.rafterHeightMm}MM` : (ot.isHalo ? `H ${ot.rafterHeightMm} · DROP ${ot.rafterDropMm}` : (ot.isIzi ? `INCL ${ot.inclPct}%` : `REC ${ot.recommendedAngle}° · ${ot.inclPct}%`))}</div>
+                        <div class="ozwd-kpi-lbl">${ot.isHarbour ? 'ARCH RADIUS' : 'ANGLE'}</div>
+                        <div class="ozwd-kpi-val ozwd-mono" style="justify-content:space-between; align-items:baseline;">
+                            <span style="font-size:20px; color:${ot.checkAngleWarn ? '#b91c1c' : '#0284c7'};">${ot.isHarbour ? `R${fmtN(ot.radiusMm)}` : `${ot.angleDeg}°`}</span>
+                            <span style="font-size:11px; font-weight:800; color:#475569; white-space:nowrap;">${ot.isHarbour ? `H${ot.rafterHeightMm}` : (ot.isHalo ? `REC ${ot.recommendedBackHeight}` : (ot.isIzi ? `${ot.inclPct}%` : `REC ${ot.recommendedAngle}°`))}</span>
+                        </div>
                     </div>
+                    <!-- 6. MOTOR -->
                     <div class="ozwd-kpi" style="border-top-color:#d97706; background:#fffbeb;">
-                        <div class="ozwd-kpi-lbl">MOTOR &amp; LED</div>
-                        <div class="ozwd-kpi-val ozwd-mono" style="color:#92400e;">${esc(ot.motorBrand)} ${esc(ot.motorSize)}NM</div>
-                        <div class="ozwd-kpi-sub">${esc(ot.opSide)} · ${esc(ot.ledType)}${ot.hasMidLed ? ` (${ot.ledLines}L)` : ''}</div>
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                            <div class="ozwd-kpi-lbl">MOTOR</div>
+                            ${canEdit
+                                ? renderSelect('otOpSide', ot.opSide, ['LEFT', 'RIGHT'], 'width:auto; font-size:11.5px; color:#0f172a; font-weight:900; background:#fef3c7 !important; border:1px solid #f59e0b; border-radius:4px; padding:1px 5px; height:21px;', 'ozwd-kpi-sel')
+                                : `<span style="font-size:11.5px; font-weight:900; color:#0f172a; background:#fef3c7; border:1px solid #f59e0b; border-radius:4px; padding:1px 6px;">${esc(ot.opSide)}</span>`}
+                        </div>
+                        <div class="ozwd-kpi-val" style="align-items:center; gap:4px; margin-top:4px;">
+                            ${canEdit
+                                ? `${renderSelect('otMotorBrand', ot.motorBrand, ['SOMFY', 'BECKER', 'ACE', 'OTHER'], 'width:auto; font-size:15.5px; color:#92400e; padding:0 2px;', 'ozwd-kpi-sel')}
+                                   <input type="text" class="ozwd-mono" data-wd-field="motorSize" value="${esc(ot.motorSize)}" style="width:52px; font-size:15.5px; font-weight:900; color:#92400e; background:#fef08a; border:1.4px solid #d97706; border-radius:5px; text-align:center; padding:1px 3px; height:28px;">
+                                   <span style="font-size:13.5px; font-weight:900; color:#92400e;">NM</span>`
+                                : `<span class="ozwd-mono" style="font-size:16.5px; color:#92400e; white-space:nowrap;">${esc(ot.motorBrand)} ${esc(ot.motorSize)}NM</span>`}
+                        </div>
                     </div>
-                    <div class="ozwd-kpi" style="border-top-color:#334155; background:#f8fafc;">
-                        <div class="ozwd-kpi-lbl">COLOUR &amp; DISPATCH</div>
-                        <div class="ozwd-kpi-val" style="font-size:12.5px;">${esc(d.pcColor)}</div>
-                        <div class="ozwd-kpi-sub">PC ${esc(d.pcApplied)} (${esc(ot.pcScope)}) · ${esc(d.dispatchType)}</div>
+                    <!-- 7. LED -->
+                    <div class="ozwd-kpi" style="border-top-color:#c026d3; background:#fdf4ff;">
+                        <div class="ozwd-kpi-lbl">LED</div>
+                        <div class="ozwd-kpi-val" style="font-size:17px;">
+                            ${canEdit
+                                ? renderSelect('otLedType', ot.ledType, ledTypeOptions.map(v => ({ value: v, label: v.toUpperCase() })), 'font-size:16px; color:#0f172a; font-weight:900;', 'ozwd-kpi-sel')
+                                : `<span style="font-size:17px; text-transform:uppercase;">${esc(ot.ledType)}</span>`}
+                        </div>
+                    </div>
+                    <!-- 8. LED CONTROL -->
+                    <div class="ozwd-kpi" style="border-top-color:#c026d3; background:#fdf4ff;">
+                        <div class="ozwd-kpi-lbl">LED CONTROL</div>
+                        <div class="ozwd-kpi-val" style="font-size:17px;">
+                            ${canEdit
+                                ? renderSelect('otDimmerMode', ot.dimmerMode, ['ON-OFF', 'DIMMER'], 'font-size:16px; color:#0f172a; font-weight:900;', 'ozwd-kpi-sel')
+                                : `<span style="font-size:17px;">${esc(ot.hasAnyLed ? ot.dimmerMode : '-')}</span>`}
+                        </div>
                     </div>
                 </div>
 
-                <!-- 3 GROUPED SPECIFICATION CARDS -->
-                <div class="ozwd-cards-grid">
-                    <!-- CARD 1: FRAME, HARDWARE & POWDER COAT -->
-                    <div class="ozwd-card">
-                        <div class="ozwd-card-hdr">
-                            <span>1. FRAME &amp; HARDWARE</span>
-                            <span style="color:#475569;">${ot.isCantilever ? 'NO POST' : (ot.isIzi ? 'INSERT' : 'POSTS')}</span>
+                <!-- 4. MIDDLE 2-COLUMN ROW: HARDWARE DETAILS (Left 64.5%) + POWDER COAT (Right 34.3%) -->
+                <div class="ozwd-mid-grid">
+                    <!-- LEFT: HARDWARE DETAILS CARD -->
+                    <div class="ozwd-card" style="border-color:#f472b6;">
+                        <div class="ozwd-card-hdr ozwd-card-hdr-pink">
+                            <span>HARDWARE DETAILS</span>
+                            <span style="font-size:10.5px; font-weight:800; color:#9d174d;">${ot.isCantilever ? 'CANTILEVER (NO POST)' : (ot.isIzi ? 'iZi INSERT' : (ot.isFreestanding ? 'FREESTANDING' : 'STANDARD FRAME'))}</span>
                         </div>
-                        <div class="ozwd-card-body">
-                            <div class="ozwd-kv">
-                                <span class="ozwd-kv-k">MID BARS / GAP</span>
-                                <span class="ozwd-kv-v"><span class="ozwd-badge-info ozwd-mono">${ot.midBarCount} BARS · ${ot.midBarGap}MM</span></span>
-                            </div>
-                            ${(ot.isHarbour || ot.isHalo) ? `
-                                <div class="ozwd-kv">
-                                    <span class="ozwd-kv-k">CURVE RADIUS</span>
-                                    <span class="ozwd-kv-v">${renderSelect('otRadius', String(ot.radiusMm), ['10058', '15634', '35193'], 'width:96px;')}</span>
-                                </div>
-                            ` : ''}
-                            ${ot.isIzi ? `
-                                <div class="ozwd-kv">
-                                    <span class="ozwd-kv-k">MOUNT TYPE</span>
-                                    <span class="ozwd-kv-v"><span class="ozwd-badge-info">${esc(ot.iziProjectionType)}</span></span>
-                                </div>
-                                <div class="ozwd-kv">
-                                    <span class="ozwd-kv-k">HANG KIT QTY</span>
-                                    <span class="ozwd-kv-v">${renderField('otHangKitQty', String(ot.hangKitQty), '', 'width:62px;')}</span>
-                                </div>
-                                <div class="ozwd-kv">
-                                    <span class="ozwd-kv-k">INSTALL BRK</span>
-                                    <span class="ozwd-kv-v ozwd-mono">×${ot.iziInstallBrkQty}</span>
-                                </div>
-                            ` : (ot.isCantilever ? `
-                                <div class="ozwd-kv">
-                                    <span class="ozwd-kv-k">CANTILEVER ROD</span>
-                                    <span class="ozwd-kv-v">${renderSelect('otCantileverRodSize', String(ot.cantileverRodSize), ['2000', '3000', '4000'], 'width:76px;')} <span style="font-size:9px; color:#64748b;">MM</span></span>
-                                </div>
-                                <div class="ozwd-kv">
-                                    <span class="ozwd-kv-k">RODS / TOP / BOT</span>
-                                    <span class="ozwd-kv-v ozwd-mono" style="color:#5b21b6;">${ot.cantileverBarQty} / ${ot.cantileverTopBrkQty} / ${ot.cantileverBotBrkQty}</span>
-                                </div>
-                            ` : `
-                                ${!ot.isMuse ? `
-                                    <div class="ozwd-kv">
-                                        <span class="ozwd-kv-k">GUTTER TYPE</span>
-                                        <span class="ozwd-kv-v">${renderSelect('otGutterType', ot.gutterType, ['LED GUTTER', 'K Type'], 'width:128px; font-size:10px;')}</span>
+                        <div class="ozwd-card-body" style="gap:8px; padding:8px 10px;">
+                            <!-- HARDWARE ROW 1: OVERHANG | ADD MIDDLE | MID QTY | GUTTER | RAFTER BRACKET -->
+                            <div class="ozwd-hw-row">
+                                <!-- Overhang Box -->
+                                <div class="ozwd-hw-box" style="flex: 1.55;">
+                                    <div class="ozwd-hw-col">
+                                        <span class="ozwd-hw-lbl">OVER HANG(L/R)</span>
+                                        ${renderSelect('otOverhang', ot.overhangYesNo, ['NO', 'YES'], 'width:68px;', 'ozwd-hw-sel')}
                                     </div>
-                                    <div class="ozwd-kv">
-                                        <span class="ozwd-kv-k">BRACKET TYPE</span>
-                                        <span class="ozwd-kv-v">${renderSelect('otBracketType', ot.bracketType, (ot.isHarbour || ot.isHalo) ? ['U Bracket', 'L Bracket'] : ['U Bracket', 'Special Bracket', 'Large U Bracket', 'L Bracket'], 'width:128px; font-size:10px;')}</span>
+                                    <div class="ozwd-hw-vsep"></div>
+                                    <div class="ozwd-hw-col" style="flex:1;">
+                                        <span class="ozwd-hw-lbl">LEFT</span>
+                                        ${renderHwField('otOverhangLeft', String(ot.overhangLeftMm), 'width:64px;')}
+                                    </div>
+                                    <span class="ozwd-hw-slash">/</span>
+                                    <div class="ozwd-hw-col" style="flex:1;">
+                                        <span class="ozwd-hw-lbl">RIGHT</span>
+                                        ${renderHwField('otOverhangRight', String(ot.overhangRightMm), 'width:64px;')}
+                                    </div>
+                                </div>
+
+                                <!-- Add Middle Box -->
+                                ${!ot.isHarbour ? `
+                                    <div class="ozwd-hw-box" style="flex: 0.62; justify-content:center;">
+                                        <div class="ozwd-hw-col">
+                                            <span class="ozwd-hw-lbl">ADD MIDDLE</span>
+                                            ${renderSelect('otAddMiddleBar', ot.addMiddleBar, ['NO', 'YES'], 'width:66px;', 'ozwd-hw-sel')}
+                                        </div>
                                     </div>
                                 ` : `
-                                    <div class="ozwd-kv">
-                                        <span class="ozwd-kv-k">GUTTER CAP 160×160</span>
-                                        <span class="ozwd-kv-v ozwd-mono" style="color:#3730a3;">${ot.gutter1Len}MM × ${ot.gutter1Qty}</span>
+                                    <div class="ozwd-hw-box" style="flex: 0.72; justify-content:center;">
+                                        <div class="ozwd-hw-col">
+                                            <span class="ozwd-hw-lbl">RADIUS</span>
+                                            ${renderSelect('otRadius', String(ot.radiusMm), ['10058', '15634', '35193'], 'width:82px; font-size:12.5px;', 'ozwd-hw-sel')}
+                                        </div>
                                     </div>
                                 `}
-                                <div class="ozwd-kv">
-                                    <span class="ozwd-kv-k">SIDE RFT Q / SUP</span>
-                                    <span class="ozwd-kv-v">
-                                        ${renderField('otSideRafterQty', String(ot.sideRafterQty), '', 'width:40px;')}
-                                        <span style="color:#94a3b8;">/</span>
-                                        ${renderField('otSideRafterSupportQty', String(ot.sideRafterSupportQty), '', 'width:40px;')}
-                                    </span>
+
+                                <!-- Mid Qty Box -->
+                                <div class="ozwd-hw-box" style="flex: 0.44; justify-content:center;">
+                                    <div class="ozwd-hw-col">
+                                        <span class="ozwd-hw-lbl">MID QTY</span>
+                                        <span class="ozwd-hw-big ozwd-mono">${ot.midBarCount}</span>
+                                    </div>
                                 </div>
-                                ${(ot.isHarbour || ot.isHalo) ? `
-                                    <div class="ozwd-kv">
-                                        <span class="ozwd-kv-k">SIDE RFT BASE</span>
-                                        <span class="ozwd-kv-v">${renderSelect('otSideRafterBase', ot.harbourSideRafterBase, ['SIDE RAFTER BRACKET', "'U' SIDE RAFTER BRACKET"], 'width:144px; font-size:9px;')}</span>
+
+                                <!-- Gutter Box (or Model-Specific Equivalent) -->
+                                <div class="ozwd-hw-box" style="flex: 0.96; justify-content:center;">
+                                    <div class="ozwd-hw-col" style="width:100%;">
+                                        ${ot.isIzi ? `
+                                            <span class="ozwd-hw-lbl">HANG KIT</span>
+                                            ${renderHwField('otHangKitQty', String(ot.hangKitQty), 'width:76px;')}
+                                        ` : (ot.isCantilever ? `
+                                            <span class="ozwd-hw-lbl">CANTILEVER ROD</span>
+                                            ${renderSelect('otCantileverRodSize', String(ot.cantileverRodSize), ['2000', '3000', '4000'], 'width:94px;', 'ozwd-hw-sel')}
+                                        ` : (ot.isMuse ? `
+                                            <span class="ozwd-hw-lbl">GUTTER CAP</span>
+                                            <span class="ozwd-hw-big ozwd-mono" style="font-size:13.5px;">${ot.gutter1Len}×${ot.gutter1Qty}</span>
+                                        ` : `
+                                            <span class="ozwd-hw-lbl">GUTTER</span>
+                                            ${renderSelect('otGutterType', ot.gutterType, ['LED GUTTER', 'K Type'].map(v => ({ value: v, label: v.toUpperCase() })), 'width:100%; min-width:112px;', 'ozwd-hw-sel')}
+                                        `))}
+                                    </div>
+                                </div>
+
+                                <!-- Rafter Bracket Box -->
+                                <div class="ozwd-hw-box" style="flex: 1.0; justify-content:center;">
+                                    <div class="ozwd-hw-col" style="width:100%;">
+                                        ${ot.isIzi ? `
+                                            <span class="ozwd-hw-lbl">INSTALL BRK</span>
+                                            <span class="ozwd-hw-big ozwd-mono">×${ot.iziInstallBrkQty}</span>
+                                        ` : (ot.isCantilever ? `
+                                            <span class="ozwd-hw-lbl">RODS / TOP / BOT</span>
+                                            <span class="ozwd-hw-big ozwd-mono" style="font-size:14px; color:#5b21b6;">${ot.cantileverBarQty}/${ot.cantileverTopBrkQty}/${ot.cantileverBotBrkQty}</span>
+                                        ` : `
+                                            <span class="ozwd-hw-lbl">RAFTER BRACKET</span>
+                                            ${renderSelect('otBracketType', ot.bracketType, ((ot.isHarbour || ot.isHalo) ? ['U Bracket', 'L Bracket'] : ['U Bracket', 'Special Bracket', 'Large U Bracket', 'L Bracket']).map(v => ({ value: v, label: v.toUpperCase() })), 'width:100%; min-width:116px;', 'ozwd-hw-sel')}
+                                        `)}
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- HARDWARE ROW 2: MODULE SPLIT (Double/Triple only) | POST BASE (LENGTH / QTY) -->
+                            <div class="ozwd-hw-row">
+                                ${ot.moduleCount > 1 ? `
+                                    <!-- Module Split Box (Double / Triple only) -->
+                                    <div class="ozwd-hw-box" style="flex: 1.15;">
+                                        <div class="ozwd-hw-col">
+                                            <span class="ozwd-hw-lbl">MODULE SPLIT</span>
+                                            ${renderSelect('otModuleEven', ot.moduleEven, [{ value: 'YES', label: 'EVEN' }, { value: 'NO', label: 'UNEVEN' }], 'width:94px;', 'ozwd-hw-sel')}
+                                        </div>
+                                        <div class="ozwd-hw-vsep"></div>
+                                        <div class="ozwd-hw-col" style="flex:1;">
+                                            <span class="ozwd-hw-lbl">LEFT</span>
+                                            ${isUnevenMod
+                                                ? renderHwField('otLeftModuleMm', modLeftVal, 'width:76px;')
+                                                : `<span class="ozwd-hw-ro" style="width:76px;">${esc(modLeftVal)}</span>`}
+                                        </div>
+                                        ${ot.moduleCount === 3 ? `
+                                            <span class="ozwd-hw-slash">/</span>
+                                            <div class="ozwd-hw-col" style="flex:1;">
+                                                <span class="ozwd-hw-lbl">MID</span>
+                                                ${isUnevenMod
+                                                    ? renderHwField('otMidModuleMm', modMidVal, 'width:72px;')
+                                                    : `<span class="ozwd-hw-ro" style="width:72px;">${esc(modMidVal)}</span>`}
+                                            </div>
+                                        ` : ''}
+                                        <span class="ozwd-hw-slash">/</span>
+                                        <div class="ozwd-hw-col" style="flex:1;">
+                                            <span class="ozwd-hw-lbl">RIGHT</span>
+                                            ${isUnevenMod
+                                                ? renderHwField('otRightModuleMm', modRightVal, 'width:76px;')
+                                                : `<span class="ozwd-hw-ro" style="width:76px;">${esc(modRightVal)}</span>`}
+                                        </div>
                                     </div>
                                 ` : ''}
-                                <div class="ozwd-kv">
-                                    <span class="ozwd-kv-k">POST BASE / -LEN / -Q</span>
-                                    <span class="ozwd-kv-v">
-                                        ${renderSelect('otPostBaseType', ot.postBaseType, ['CASTING', 'FLAT'], 'width:70px; font-size:9.5px;')}
-                                        ${renderField('otPostSizeReduce', String(ot.postSizeReduce), '', 'width:44px; font-size:10px;')}
-                                        ${renderField('otPostQtyReduce', String(ot.postQtyReduce), '', 'width:30px; font-size:10px;')}
-                                    </span>
+
+                                <!-- Post Base Box -->
+                                <div class="ozwd-hw-box" style="${ot.moduleCount > 1 ? 'flex: 1.0;' : 'flex: 0 1 48%; min-width: 310px;'}">
+                                    ${(ot.isIzi || ot.isCantilever) ? `
+                                        <div class="ozwd-hw-col" style="flex:1;">
+                                            <span class="ozwd-hw-lbl">FRONT POSTS</span>
+                                            <span class="ozwd-hw-big" style="font-size:14px; color:#64748b;">NONE (OVERHEAD)</span>
+                                        </div>
+                                    ` : `
+                                        <div class="ozwd-hw-col">
+                                            <span class="ozwd-hw-lbl">POST BASE</span>
+                                            ${renderSelect('otPostBaseType', ot.postBaseType, ['CASTING', 'FLAT'], 'width:98px;', 'ozwd-hw-sel')}
+                                        </div>
+                                        <div class="ozwd-hw-vsep"></div>
+                                        <div class="ozwd-hw-col" style="flex:1;">
+                                            <span class="ozwd-hw-lbl" title="Post Length Reduce (mm)">LENGTH</span>
+                                            ${renderHwField('otPostSizeReduce', String(ot.postSizeReduce), 'width:72px;')}
+                                        </div>
+                                        <span class="ozwd-hw-slash">/</span>
+                                        <div class="ozwd-hw-col" style="flex:1;">
+                                            <span class="ozwd-hw-lbl" title="Exclude Post Qty">QTY</span>
+                                            ${renderHwField('otPostQtyReduce', String(ot.postQtyReduce), 'width:62px;')}
+                                        </div>
+                                    `}
                                 </div>
-                            `)}
-                            <div class="ozwd-kv">
-                                <span class="ozwd-kv-k">DBL HANG / COUPLING</span>
-                                <span class="ozwd-kv-v">
-                                    ${renderField('otDoubleHangQty', String(ot.doubleHangBracketQty), '', 'width:42px;')}
-                                    ${renderSelect('otCouplingProfile', ot.couplingProfile, ['NO', 'YES'], 'width:52px; font-size:10px;')}
-                                </span>
                             </div>
-                            <div class="ozwd-kv">
-                                <span class="ozwd-kv-k">${ot.isHarbour ? 'BACK FLAP / EXT SUP' : 'ADD MID / EXT SUP / FLAP'}</span>
-                                <span class="ozwd-kv-v">
-                                    ${!ot.isHarbour ? renderSelect('otAddMiddleBar', ot.addMiddleBar, ['NO', 'YES'], 'width:46px; font-size:9.8px;') : ''}
-                                    ${!ot.isIzi ? renderSelect('otExtraTopSup', String(ot.extraTopSupportLines), ['0', '1', '2'], 'width:38px; font-size:10px;') : ''}
-                                    ${renderSelect('otBackFlapRemove', ot.backFlapRemove, ['NO', 'YES'], 'width:46px; font-size:9.8px;')}
-                                </span>
+                        </div>
+                    </div>
+
+                    <!-- RIGHT: POWDER COAT CARD -->
+                    <div class="ozwd-card" style="border-color:#93c5fd;">
+                        <div class="ozwd-card-hdr">
+                            <span>POWDER COAT</span>
+                            <span style="font-size:10.5px; color:#1e40af;">${esc(d.pcApplied === 'YES' ? ot.pcScope : 'NO PC')}</span>
+                        </div>
+                        <div class="ozwd-card-body" style="gap:7px; padding:8px 10px;">
+                            <!-- Prominent Colour Display Box -->
+                            <div class="ozwd-pc-hero">
+                                <div style="min-width:0;">
+                                    <div style="font-size:9.5px; font-weight:800; color:#64748b; text-transform:uppercase; letter-spacing:0.4px;">COLOUR</div>
+                                    <div class="ozwd-pc-hero-sub">${esc(pcHero.prefix)}</div>
+                                </div>
+                                <div class="ozwd-pc-hero-name">${esc(pcHero.mainColor)}</div>
                             </div>
+
                             <div class="ozwd-kv">
                                 <span class="ozwd-kv-k">POWDER COAT</span>
                                 <span class="ozwd-kv-v">
-                                    ${renderSelect('pcApplied', d.pcApplied, ['YES', 'NO'], 'width:48px; font-size:10px;')}
-                                    ${renderSelect('otPcScope', ot.pcScope, ['FULL', 'FRAME', 'FABRIC SUPPORT'], 'width:98px; font-size:9.5px;')}
+                                    ${renderSelect('pcApplied', d.pcApplied, ['YES', 'NO'], 'width:62px; height:27px; font-size:12.5px;')}
+                                    ${renderSelect('otPcScope', ot.pcScope, ['FULL', 'FRAME', 'FABRIC SUPPORT'], 'width:118px; height:27px; font-size:12px;')}
                                 </span>
                             </div>
                             <div class="ozwd-kv">
                                 <span class="ozwd-kv-k">PC COLOUR</span>
-                                <span class="ozwd-kv-v">${renderField('pcColor', d.pcColor, '', 'width:150px; font-size:10.5px;')}</span>
+                                <span class="ozwd-kv-v">${renderField('pcColor', d.pcColor, '', 'width:100%; max-width:196px; height:27px; font-size:12px;')}</span>
                             </div>
                             <div class="ozwd-kv">
                                 <span class="ozwd-kv-k">PC LOCATION</span>
-                                <span class="ozwd-kv-v">${renderField('pcLocation', d.pcLocation, '', 'width:138px; font-size:10.5px;')}</span>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- CARD 2: MOTOR, OVERHANG & LED -->
-                    <div class="ozwd-card">
-                        <div class="ozwd-card-hdr">
-                            <span>2. MOTOR, O.H &amp; LED</span>
-                            <span style="color:#b45309;">${ot.hasAnyLed ? 'LED ON' : 'NO LED'}</span>
-                        </div>
-                        <div class="ozwd-card-body">
-                            <div class="ozwd-kv">
-                                <span class="ozwd-kv-k">MOTOR BRAND / NM</span>
-                                <span class="ozwd-kv-v">
-                                    ${renderSelect('otMotorBrand', ot.motorBrand, ['SOMFY', 'BECKER', 'ACE', 'OTHER'], 'width:76px; font-size:10px;')}
-                                    ${renderField('motorSize', ot.motorSize, '', 'width:54px;')}
-                                </span>
-                            </div>
-                            <div class="ozwd-kv">
-                                <span class="ozwd-kv-k">OPERATION SIDE</span>
-                                <span class="ozwd-kv-v">${renderSelect('otOpSide', ot.opSide, ['LEFT', 'RIGHT'], 'width:76px;')}</span>
-                            </div>
-                            <div class="ozwd-kv">
-                                <span class="ozwd-kv-k">OVERHANG (L / R)</span>
-                                <span class="ozwd-kv-v">
-                                    ${renderSelect('otOverhang', ot.overhangYesNo, ['NO', 'YES'], 'width:48px; font-size:9.8px;')}
-                                    ${renderField('otOverhangLeft', String(ot.overhangLeftMm), '', 'width:44px; font-size:10px;')}
-                                    <span style="color:#94a3b8;">/</span>
-                                    ${renderField('otOverhangRight', String(ot.overhangRightMm), '', 'width:44px; font-size:10px;')}
-                                </span>
-                            </div>
-                            <div class="ozwd-kv">
-                                <span class="ozwd-kv-k">LED TYPE</span>
-                                <span class="ozwd-kv-v">${renderSelect('otLedType', ot.ledType, (ot.isIzi || ot.isCantilever) ? ['None', 'Uni LED', 'Maxi LED'] : ['None', 'Uni LED', 'Maxi LED', 'Gutter LED Only', 'Uni + Gutter', 'Maxi + Gutter'], 'width:128px; font-size:10px;')}</span>
-                            </div>
-                            <div class="ozwd-kv">
-                                <span class="ozwd-kv-k">LED CTRL${ot.isUniMid ? ' / UNI' : ''}</span>
-                                <span class="ozwd-kv-v">
-                                    ${renderSelect('otDimmerMode', ot.dimmerMode, ['ON-OFF', 'DIMMER'], 'width:74px; font-size:9.8px;')}
-                                    ${ot.isUniMid ? renderSelect('otUniLedMode', ot.uniLedMode, ['Normal', 'Extra'], 'width:62px; font-size:9.8px;') : ''}
-                                </span>
-                            </div>
-                            <div class="ozwd-kv">
-                                <span class="ozwd-kv-k">LED DRIVER</span>
-                                <span class="ozwd-kv-v ozwd-mono" style="font-size:10.5px; color:#b45309;">${esc(ot.midLedDriverSpec || ot.gutterLedDriverSpec || 'NONE')}</span>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- CARD 3: FABRIC & DISPATCH -->
-                    <div class="ozwd-card">
-                        <div class="ozwd-card-hdr">
-                            <span>3. FABRIC &amp; DISPATCH</span>
-                            <span style="color:#166534;">${esc(d.dispatchType.toUpperCase())}</span>
-                        </div>
-                        <div class="ozwd-card-body">
-                            <div class="ozwd-kv">
-                                <span class="ozwd-kv-k">FABRIC SPEC</span>
-                                <span class="ozwd-kv-v"><span class="ozwd-badge-ok" style="font-size:10px; max-width:136px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(d.cleanFabricName)}</span></span>
-                            </div>
-                            <div class="ozwd-kv">
-                                <span class="ozwd-kv-k">DISPATCH</span>
-                                <span class="ozwd-kv-v">${renderSelect('dispatchType', d.dispatchType, ['Pick-up', 'Delivery'], 'width:96px; font-size:10.5px;')}</span>
-                            </div>
-                            <div class="ozwd-kv">
-                                <span class="ozwd-kv-k">DISPATCH NOTE</span>
-                                <span class="ozwd-kv-v">${renderField('dispatchNote', d.dispatchNote, '', 'width:118px; font-size:10px; color:#dc2626;', 'Packing note...')}</span>
-                            </div>
-                            <div class="ozwd-kv">
-                                <span class="ozwd-kv-k">SENSORS</span>
-                                <span class="ozwd-kv-v" style="font-size:9.8px; color:#475569; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc([d.lfExtraSensor, d.lfRemoteController].filter(Boolean).join(' · ') || '-')}</span>
+                                <span class="ozwd-kv-v">${renderField('pcLocation', d.pcLocation, '', 'width:100%; max-width:180px; height:27px; font-size:12.5px;')}</span>
                             </div>
                         </div>
                     </div>
                 </div>
 
-                ${ot.moduleCount > 1 ? `
-                    <!-- MODULE WIDTH SPLIT BAR (DOUBLE / TRIPLE — RAFTER-TO-RAFTER WIDTHS) -->
-                    <div class="ozwd-mod-strip">
-                        <span style="color:#475569; font-size:10px; text-transform:uppercase;">MODULE SPLIT:</span>
-                        <span>EVEN? ${renderSelect('otModuleEven', ot.moduleEven, ['YES', 'NO'], 'width:54px;')}</span>
-                        <span style="font-size:9.5px; font-weight:900; padding:1px 7px; border-radius:999px; ${ot.moduleEven === 'NO' ? 'background:#fef3c7; color:#b45309; border:1px solid #f59e0b;' : 'background:#dcfce7; color:#15803d; border:1px solid #86efac;'}">${ot.moduleEven === 'NO' ? 'UNEVEN' : 'EVEN'}</span>
-                        ${ot.overhangYesNo === 'YES' && (ot.overhangLeftMm > 0 || ot.overhangRightMm > 0) ? `<span style="font-size:9.5px; font-weight:800; color:#0369a1; background:#eff6ff; border:1px solid #bfdbfe; padding:1px 6px; border-radius:4px;">RAFTER W: ${ot.sysWidth}MM</span>` : ''}
-                        <span style="color:#cbd5e1;">|</span>
-                        <span>W1 (LEFT): ${ot.moduleEven === 'NO' ? renderField('otLeftModuleMm', String(ot.w1Disp), '', 'width:72px;') : `<strong class="ozwd-mono">${ot.w1Disp}MM</strong>`}</span>
-                        ${ot.moduleCount === 3 ? `
-                            <span>W2 (MID): ${ot.moduleEven === 'NO' ? renderField('otMidModuleMm', String(ot.w2Disp), '', 'width:72px;') : `<strong class="ozwd-mono">${ot.w2Disp}MM</strong>`}</span>
-                        ` : ''}
-                        <span>W${ot.moduleCount} (RIGHT): ${ot.moduleEven === 'NO' ? renderField('otRightModuleMm', String(ot.moduleCount === 3 ? ot.w3Disp : ot.w2Disp), '', 'width:72px;') : `<strong class="ozwd-mono">${ot.moduleCount === 3 ? ot.w3Disp : ot.w2Disp}MM</strong>`}</span>
-                        ${ot.moduleSumMismatch ? `<span style="font-size:9.5px; font-weight:900; color:#dc2626; background:#fee2e2; border:1px solid #fca5a5; padding:1px 7px; border-radius:4px;">⚠️ SUM MISMATCH (RAFTER W=${ot.sysWidth}MM)</span>` : ''}
-                    </div>
-                ` : ''}
-
-                <!-- BOTTOM VISUAL ROW: PLAN & FABRIC CUT DIAGRAM (Left) + WELDING & REMARKS (Right) -->
+                <!-- 5. LOWER 2-COLUMN SECTION: [4-BOX STRIP + PLAN VIEW SVG] (Left 64.5%) + [FABRIC SPEC + REMARKS] (Right 34.3%) -->
                 <div class="ozwd-bottom-grid">
-                    <div class="ozwd-card">
-                        <div class="ozwd-card-hdr">
-                            <span>PLAN VIEW, MODULE BAYS &amp; FABRIC CUTTING DIAGRAM</span>
-                            <span class="ozwd-mono" style="color:#1d4ed8;">W ${ot.widthMm} × P ${ot.projMm}</span>
+                    <!-- LEFT COLUMN -->
+                    <div style="display:flex; flex-direction:column;">
+                        <!-- 4-BOX SECONDARY HARDWARE & DISPATCH STRIP -->
+                        <div class="ozwd-sec-strip">
+                            <!-- 1. SIDE RAFTER -->
+                            <div class="ozwd-sec-box">
+                                <div class="ozwd-sec-hdr" style="background:#1e293b !important;">SIDE RAFTER</div>
+                                <div class="ozwd-sec-body">
+                                    <div class="ozwd-hw-col">
+                                        <span class="ozwd-hw-lbl" style="font-size:9.5px;">LENGTH</span>
+                                        ${renderHwField('otSideRafterLen', String(ot.sideRafterLen), 'width:62px; height:28px; font-size:14px;')}
+                                    </div>
+                                    <span class="ozwd-hw-slash" style="padding-top:12px;">/</span>
+                                    <div class="ozwd-hw-col">
+                                        <span class="ozwd-hw-lbl" style="font-size:9.5px;">QTY</span>
+                                        ${renderHwField('otSideRafterQty', String(ot.sideRafterQty), 'width:46px; height:28px; font-size:14px;')}
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- 2. SIDE RAFTER SUPPORT -->
+                            <div class="ozwd-sec-box">
+                                <div class="ozwd-sec-hdr" style="background:#0f766e !important;">SIDE RAFTER SUPPORT</div>
+                                <div class="ozwd-sec-body">
+                                    <div class="ozwd-hw-col">
+                                        <span class="ozwd-hw-lbl" style="font-size:9.5px;">LENGTH</span>
+                                        ${renderHwField('otSideRafterSupportLen', String(ot.sideRafterSupLen), 'width:62px; height:28px; font-size:14px;')}
+                                    </div>
+                                    <span class="ozwd-hw-slash" style="padding-top:12px;">/</span>
+                                    <div class="ozwd-hw-col">
+                                        <span class="ozwd-hw-lbl" style="font-size:9.5px;">QTY</span>
+                                        ${renderHwField('otSideRafterSupportQty', String(ot.sideRafterSupportQty), 'width:46px; height:28px; font-size:14px;')}
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- 3. EXTRA SENSOR -->
+                            <div class="ozwd-sec-box">
+                                <div class="ozwd-sec-hdr" style="background:#1e3a8a !important;">EXTRA SENSOR</div>
+                                <div class="ozwd-sec-body" style="background:#eff6ff; padding:6px 10px;">
+                                    ${canEdit
+                                        ? `<input type="text" data-wd-field="lfExtraSensor" value="${esc(extraSensorCombined)}" placeholder="-" style="width:100%; border:1px dashed transparent; background:transparent; text-align:center; font-family:inherit; font-size:13.5px; font-weight:900; color:#1e3a8a; outline:none; padding:4px;">`
+                                        : `<span style="font-size:13.5px; font-weight:900; color:#1e3a8a; text-align:center;">${esc(extraSensorCombined || '')}</span>`}
+                                </div>
+                            </div>
+
+                            <!-- 4. DISPATCH -->
+                            <div class="ozwd-sec-box">
+                                <div class="ozwd-sec-hdr" style="background:#0f766e !important;">DISPATCH</div>
+                                <div class="ozwd-sec-body" style="background:#f0fdfa;">
+                                    ${renderSelect('dispatchType', d.dispatchType, ['Pick-up', 'Delivery'], 'width:100%; max-width:112px; height:30px; font-size:14px;', 'ozwd-hw-sel')}
+                                </div>
+                            </div>
                         </div>
-                        <div style="padding:4px 6px; background:#ffffff; flex:1; display:flex; align-items:center;">
-                            ${renderOztechTeraPlanSvg(d)}
+
+                        <!-- PLAN VIEW, MODULE BAYS & FABRIC CUTTING DIAGRAM -->
+                        <div class="ozwd-card" style="flex:1; border-color:#93c5fd;">
+                            <div class="ozwd-card-hdr">
+                                <span>PLAN VIEW, MODULE BAYS &amp; FABRIC CUTTING DIAGRAM</span>
+                                <span class="ozwd-mono" style="color:#1d4ed8; font-size:13px;">W ${ot.widthMm} × P ${ot.projMm}</span>
+                            </div>
+                            <div style="padding:6px 8px; background:#ffffff; flex:1; display:flex; align-items:center;">
+                                ${renderOztechTeraPlanSvg(d)}
+                            </div>
+                        </div>
+
+                        <!-- ALWAYS-VISIBLE EXTRA HARDWARE OPTIONS BAR (Below Plan View) -->
+                        <div style="display:flex; flex-wrap:wrap; align-items:center; gap:14px; margin-top:8px; padding:7px 12px; background:#f8fafc; border:1.3px solid #cbd5e1; border-radius:8px; font-size:12px; font-weight:900; color:#334155;">
+                            ${ot.isHalo ? `<span style="display:inline-flex; align-items:center; gap:5px;">RADIUS: ${renderSelect('otRadius', String(ot.radiusMm), ['10058', '15634', '35193'], 'width:82px; height:27px; font-size:12.5px;')}</span>` : ''}
+                            ${(ot.isHarbour || ot.isHalo) ? `<span style="display:inline-flex; align-items:center; gap:5px;">SIDE RFT BASE: ${renderSelect('otSideRafterBase', ot.harbourSideRafterBase, ['SIDE RAFTER BRACKET', "'U' SIDE RAFTER BRACKET"], 'width:168px; height:27px; font-size:11.5px;')}</span>` : ''}
+                            <span style="display:inline-flex; align-items:center; gap:5px;">DBL HANG: ${renderField('otDoubleHangQty', String(ot.doubleHangBracketQty), '', 'width:48px; height:27px; font-size:13px;')}</span>
+                            <span style="display:inline-flex; align-items:center; gap:5px;">COUPLING: ${renderSelect('otCouplingProfile', ot.couplingProfile, ['NO', 'YES'], 'width:60px; height:27px; font-size:13px;')}</span>
+                            ${!ot.isIzi ? `<span style="display:inline-flex; align-items:center; gap:5px;">EXT TOP SUP: ${renderSelect('otExtraTopSup', String(ot.extraTopSupportLines), ['0', '1', '2'], 'width:50px; height:27px; font-size:13px;')}</span>` : ''}
+                            <span style="display:inline-flex; align-items:center; gap:5px;">SPECIAL STOPPER: ${renderSelect('otBackFlapRemove', ot.backFlapRemove, ['NO', 'YES'], 'width:60px; height:27px; font-size:13px;')}</span>
                         </div>
                     </div>
-                    <div style="display:flex; flex-direction:column; gap:7px;">
-                        <div class="ozwd-card">
+
+                    <!-- RIGHT COLUMN: FABRIC WELDING & LED SPEC + FACTORY / SITE REMARKS -->
+                    <div style="display:flex; flex-direction:column; gap:9px;">
+                        <div class="ozwd-card" style="border-color:#93c5fd;">
                             <div class="ozwd-card-hdr">
                                 <span>FABRIC WELDING &amp; LED SPEC</span>
-                                <span class="ozwd-mono" style="color:#3730a3;">${ot.midBarCount} BARS</span>
+                                <span class="ozwd-mono" style="color:#1d4ed8; font-size:12.5px;">${ot.midBarCount} BARS</span>
                             </div>
-                            <div class="ozwd-card-body">
+                            <div class="ozwd-card-body" style="gap:6px; padding:8px 11px;">
+                                <!-- Prominent Fabric Green Pill -->
+                                <div style="display:flex; flex-direction:column; gap:5px; padding-bottom:7px; border-bottom:1px dashed #cbd5e1;">
+                                    <span class="ozwd-kv-k" style="font-size:10.5px;">FABRIC</span>
+                                    <div style="display:flex; justify-content:center; padding:2px 0;">
+                                        <span class="ozwd-fab-pill">${esc(d.cleanFabricName)}</span>
+                                    </div>
+                                </div>
+
                                 <div class="ozwd-kv">
                                     <span class="ozwd-kv-k">FABRIC WIDTH</span>
-                                    <span class="ozwd-kv-v"><span class="ozwd-badge-info ozwd-mono" style="font-size:12px;">${ot.fabricWidth} MM</span></span>
+                                    <span class="ozwd-kv-v"><span class="ozwd-badge-info ozwd-mono">${ot.fabricWidth} MM</span></span>
                                 </div>
                                 <div class="ozwd-kv">
                                     <span class="ozwd-kv-k">FABRIC LENGTH</span>
-                                    <span class="ozwd-kv-v"><span class="ozwd-badge-info ozwd-mono" style="font-size:12px;">${ot.fabricLength} MM</span></span>
+                                    <span class="ozwd-kv-v"><span class="ozwd-badge-info ozwd-mono">${ot.fabricLength} MM</span></span>
                                 </div>
                                 <div class="ozwd-kv">
                                     <span class="ozwd-kv-k">${ot.isHarbour ? 'CREST / GAPS' : 'TOP / MID / BOT GAP'}</span>
-                                    <span class="ozwd-kv-v ozwd-mono" style="font-size:${ot.isHarbour ? '9.5px' : '11.5px'};">${ot.isHarbour ? `${ot.fabGapTop} / ${ot.fabGapMid} · [${esc(ot.harbourCenterPattern)}]` : `${ot.fabGapTop} / ${ot.fabGapMid} / ${ot.fabGapBottom} MM`}</span>
+                                    <span class="ozwd-kv-v ozwd-mono" style="font-size:${ot.isHarbour ? '11px' : '14.5px'};">${ot.isHarbour ? `${ot.fabGapTop} / ${ot.fabGapMid} · [${esc(ot.harbourCenterPattern)}]` : `${ot.fabGapTop} / ${ot.fabGapMid} / ${ot.fabGapBottom} MM`}</span>
                                 </div>
                                 <div class="ozwd-kv">
                                     <span class="ozwd-kv-k">LED POSITIONS</span>
-                                    <span class="ozwd-kv-v ozwd-mono" style="color:#b45309; font-size:10.5px;">${esc(ot.ledPosText)}</span>
+                                    <span class="ozwd-kv-v ozwd-mono" style="color:#c2410c; font-size:15px;">${esc(ot.ledPosText)}</span>
                                 </div>
                             </div>
                         </div>
-                        <div class="ozwd-card" style="flex:1; border-color:#d97706;">
+
+                        <div class="ozwd-card" style="flex:1; border-color:#f59e0b;">
                             <div class="ozwd-card-hdr" style="background:#fef3c7 !important; border-bottom-color:#f59e0b;">
                                 <span>FACTORY / SITE REMARKS</span>
                             </div>
-                            <div style="background:#fefce8; flex:1; padding:4px 7px; display:flex;">
+                            <div style="background:#fefce8; flex:1; padding:6px 10px; display:flex;">
                                 ${canEdit
-                                    ? `<textarea class="gswd-remarks-area" style="min-height:78px; font-size:11.5px; color:#0f172a;" data-wd-field="remarks" placeholder="Enter factory / installation remarks...">${esc(d.remarks)}</textarea>`
-                                    : `<div class="gswd-remarks-area" style="min-height:78px; white-space:pre-wrap; text-align:left; font-size:11.5px; color:#0f172a;">${esc(d.remarks)}</div>`
+                                    ? `<textarea class="gswd-remarks-area" style="min-height:100px; font-size:14px; font-weight:800; color:#0f172a; line-height:1.4;" data-wd-field="remarks" placeholder="Enter factory / installation remarks...">${esc(d.remarks)}</textarea>`
+                                    : `<div class="gswd-remarks-area" style="min-height:100px; white-space:pre-wrap; text-align:left; font-size:14px; font-weight:800; color:#0f172a; line-height:1.4;">${esc(d.remarks)}</div>`
                                 }
                             </div>
                         </div>
@@ -7144,7 +7814,7 @@
                 </div>
 
                 ${(Array.isArray(d.revisions) && d.revisions.length > 0) ? `
-                    <div class="ozwd-card" style="margin-top:7px; border-color:#f59e0b;">
+                    <div class="ozwd-card" style="margin-top:8px; border-color:#f59e0b;">
                         <div class="ozwd-card-hdr" style="background:#fef3c7 !important; color:#92400e; border-bottom-color:#f59e0b;">
                             <span>REVISION HISTORY (MODIFIED AFTER ISSUE)</span>
                             <span>${d.revisions.length} REVISION${d.revisions.length > 1 ? 'S' : ''}</span>
@@ -7159,9 +7829,9 @@
                             ${d.revisions.map(rv => `
                                 <tr>
                                     <td class="ozwd-mono" style="font-weight:900; color:#b45309;">REV ${esc(rv.rev_no)}</td>
-                                    <td class="ozwd-mono" style="font-size:10px;">${esc(rv.revised_at || '-')}</td>
+                                    <td class="ozwd-mono" style="font-size:11px;">${esc(rv.revised_at || '-')}</td>
                                     <td style="font-weight:800;">${esc(rv.revised_by || '-')}</td>
-                                    <td style="text-align:left; font-size:10.5px; padding-left:8px;">${esc((rv.changes || []).join(' · ') || '-')}</td>
+                                    <td style="text-align:left; font-size:11.5px; padding-left:8px;">${esc((rv.changes || []).join(' · ') || '-')}</td>
                                 </tr>
                             `).join('')}
                         </table>
@@ -7196,17 +7866,21 @@
                 ? `<span class="ozwd-pc-yes">PC</span>`
                 : `<span style="color:#cbd5e1; font-weight:700; font-size:9.5px;">-</span>`;
             const mutedCls = isZero ? 'ozwd-muted' : '';
+            const subLineParts = [
+                it.code ? `<span class="ozwd-mono" style="color:#475569;">${esc(it.code)}</span>` : '',
+                (it.sub && !isZero) ? `<span>${esc(it.sub)}</span>` : ''
+            ].filter(Boolean);
             return `
                 <td class="${sepCls} ozwd-mono ${mutedCls}" style="font-weight:800; font-size:10px; color:#64748b;">${idxNum}</td>
+                ${renderOztechItemThumbTd(it, 'PROFILE', isZero)}
                 <td class="${mutedCls}" style="text-align:left; padding-left:6px; font-weight:800; font-size:10.5px;">
-                    ${esc(it.name)}${it.sub && !isZero ? `<div style="font-size:8.8px; font-weight:700; color:#2563eb; margin-top:1px;">${esc(it.sub)}</div>` : ''}
+                    ${esc(it.name)}${subLineParts.length > 0 ? `<div style="font-size:8.6px; font-weight:700; color:#2563eb; margin-top:1px;">${subLineParts.join(' · ')}</div>` : ''}
                 </td>
                 <td class="${isZero ? mutedCls : 'ozwd-len-cell'}">${esc(dispLen)}</td>
                 <td class="${mutedCls}">
                     ${isZero ? `<span style="color:#cbd5e1; font-size:10px;">0</span>` : `<span class="ozwd-qty-pill">${esc(dispQty)}</span>`}
                 </td>
                 <td class="${mutedCls}">${coatBadge}</td>
-                <td class="${mutedCls}">${isZero ? '' : '<span class="ozwd-chk-box"></span>'}</td>
             `;
         };
 
@@ -7286,21 +7960,21 @@
                     </div>
                 </div>
 
-                <!-- 2-COLUMN CUTTING TABLE WITH CUT CHECKBOX -->
+                <!-- 2-COLUMN CUTTING TABLE WITH PROFILE THUMBNAIL IMAGE -->
                 <table class="ozwd-tbl">
                     <tr>
-                        <th style="width:3%;">NO</th>
-                        <th style="width:24%; text-align:left; padding-left:6px;">PROFILE DESCRIPTION</th>
+                        <th style="width:2.8%;">NO</th>
+                        <th style="width:5.2%;">IMAGE</th>
+                        <th style="width:22.5%; text-align:left; padding-left:6px;">PROFILE DESCRIPTION</th>
                         <th style="width:9.5%; text-align:right; padding-right:8px;">CUT (MM)</th>
                         <th style="width:5.5%;">QTY</th>
                         <th style="width:4.5%;">PC</th>
-                        <th style="width:3.5%;">CHK</th>
-                        <th class="ozwd-col-sep" style="width:3%;">NO</th>
-                        <th style="width:24%; text-align:left; padding-left:6px;">PROFILE DESCRIPTION</th>
+                        <th class="ozwd-col-sep" style="width:2.8%;">NO</th>
+                        <th style="width:5.2%;">IMAGE</th>
+                        <th style="width:22.5%; text-align:left; padding-left:6px;">PROFILE DESCRIPTION</th>
                         <th style="width:9.5%; text-align:right; padding-right:8px;">CUT (MM)</th>
                         <th style="width:5.5%;">QTY</th>
                         <th style="width:4.5%;">PC</th>
-                        <th style="width:3.5%;">CHK</th>
                     </tr>
                     ${rowsHtml}
                 </table>
@@ -7324,7 +7998,7 @@
 
         const renderPartGroup = (it, isRightCol = false) => {
             const sepCls = isRightCol ? 'ozwd-col-sep' : '';
-            if (!it) return `<td class="${sepCls}"></td><td></td><td></td><td></td><td></td><td></td>`;
+            if (!it) return `<td class="${sepCls}"></td><td></td><td></td><td></td><td></td>`;
             const rawQty = it.qty;
             const isZero = rawQty === 0 || rawQty === '0' || rawQty === '';
             const dispQty = (typeof rawQty === 'number' && !isZero)
@@ -7335,16 +8009,13 @@
                 : `<span style="color:#cbd5e1; font-weight:700; font-size:9.5px;">-</span>`;
             const mutedCls = isZero ? 'ozwd-muted' : '';
             return `
-                <td class="${sepCls} ${mutedCls}">
-                    ${isZero ? `<span style="font-size:9.5px; color:#cbd5e1;">${esc(it.kit || '-')}</span>` : `<span class="ozwd-kit-pill">${esc(it.kit || '-')}</span>`}
-                </td>
-                <td class="${mutedCls}" style="text-align:left; padding-left:6px; font-weight:800; font-size:10.2px;">${esc(it.name)}</td>
-                <td class="ozwd-mono ${mutedCls}" style="font-weight:800; font-size:9.8px; color:#1e40af;">${esc(it.size || '')}</td>
+                ${renderOztechItemThumbTd(it, 'PART', isZero, sepCls)}
+                <td class="${mutedCls}" style="text-align:left; padding-left:6px; font-weight:800; font-size:11px;">${esc(it.name)}</td>
+                <td class="ozwd-mono ${mutedCls}" style="font-weight:800; font-size:10.5px; color:#1e40af;">${esc(it.size || '')}</td>
                 <td class="${mutedCls}">
-                    ${isZero ? `<span style="color:#cbd5e1; font-size:10px;">0</span>` : `<span class="ozwd-qty-pill">${esc(dispQty)}</span>`}
+                    ${isZero ? `<span style="color:#cbd5e1; font-size:10.5px;">0</span>` : `<span class="ozwd-qty-pill">${esc(dispQty)}</span>`}
                 </td>
                 <td class="${mutedCls}">${coatBadge}</td>
-                <td class="${mutedCls}">${isZero ? '' : '<span class="ozwd-chk-box"></span>'}</td>
             `;
         };
 
@@ -7402,21 +8073,19 @@
                     </div>
                 ` : ''}
 
-                <!-- 2-COLUMN KIT PACKING TABLE WITH CHECKBOX -->
+                <!-- 2-COLUMN PARTS PACKING TABLE WITH PART THUMBNAIL IMAGE -->
                 <table class="ozwd-tbl">
                     <tr>
-                        <th style="width:5%;">KIT</th>
-                        <th style="width:21.5%; text-align:left; padding-left:6px;">ACCESSORY / HARDWARE</th>
+                        <th style="width:5.5%;">IMAGE</th>
+                        <th style="width:24.5%; text-align:left; padding-left:6px;">ACCESSORY / HARDWARE</th>
                         <th style="width:10.5%;">SIZE / SPEC</th>
                         <th style="width:5.5%;">QTY</th>
                         <th style="width:4%;">PC</th>
-                        <th style="width:3.5%;">CHK</th>
-                        <th class="ozwd-col-sep" style="width:5%;">KIT</th>
-                        <th style="width:21.5%; text-align:left; padding-left:6px;">ACCESSORY / HARDWARE</th>
+                        <th class="ozwd-col-sep" style="width:5.5%;">IMAGE</th>
+                        <th style="width:24.5%; text-align:left; padding-left:6px;">ACCESSORY / HARDWARE</th>
                         <th style="width:10.5%;">SIZE / SPEC</th>
                         <th style="width:5.5%;">QTY</th>
                         <th style="width:4%;">PC</th>
-                        <th style="width:3.5%;">CHK</th>
                     </tr>
                     ${rowsHtml}
                 </table>
@@ -7735,19 +8404,19 @@
         let activeTab = 'all';
 
         const RECALC_ON_CHANGE_FIELDS = new Set([
-            'dispatchType', 'pcApplied', 'motorSize',
+            'dispatchType', 'pcApplied', 'motorSize', 'motorSubType', 'armBracketPos',
             'lfModule', 'lfFrontHeight', 'lfPostLenReduce', 'lfPostQtyReduce',
             'lfPostBaseType', 'lfAngleBar100x150', 'lfGutterLighting', 'lfDimmer',
             'lfW1', 'lfW2', 'lfW3',
             'glFrontHeight', 'glPostLenReduce', 'glPostQtyReduce',
             'glPostBaseType', 'glGutterLighting', 'glDimmer', 'glMotorType', 'glMotorBrand',
-            'otWidth', 'otProj', 'otModule', 'otStructureType', 'otRadius', 'otSideRafterBase', 'otIziProjType', 'otHangKitQty', 'otCantileverRodSize', 'otBackHeight', 'otFrontHeight', 'otSideRafterQty', 'otSideRafterSupportQty',
+            'otWidth', 'otProj', 'otModule', 'otStructureType', 'otRadius', 'otSideRafterBase', 'otIziProjType', 'otHangKitQty', 'otCantileverRodSize', 'otBackHeight', 'otFrontHeight', 'otSideRafterLen', 'otSideRafterQty', 'otSideRafterSupportLen', 'otSideRafterSupportQty',
             'otLedType', 'otDimmerMode', 'otUniLedMode', 'otGutterType', 'otBracketType',
             'otAddMiddleBar', 'otExtraTopSup', 'otBackFlapRemove',
             'otOverhang', 'otOverhangLeft', 'otOverhangRight',
             'otModuleEven', 'otLeftModuleMm', 'otMidModuleMm', 'otRightModuleMm',
             'otPostSizeReduce', 'otPostQtyReduce', 'otDoubleHangQty', 'otCouplingProfile', 'otPostBaseType',
-            'otPcScope', 'otOpSide', 'otMotorBrand'
+            'otPcScope', 'otOpSide', 'otMotorBrand', 'pcColor'
         ]);
 
         const renderView = () => {
@@ -7847,7 +8516,7 @@
                     const saveAndMaybeRerender = () => {
                         const field = inp.getAttribute('data-wd-field');
                         saveOnly();
-                        if (field && field !== 'dispatchType' && isFourPageLouvre && RECALC_ON_CHANGE_FIELDS.has(field)) {
+                        if (field && field !== 'dispatchType' && (isFourPageLouvre || field === 'armBracketPos' || field === 'motorSubType') && RECALC_ON_CHANGE_FIELDS.has(field)) {
                             renderView();
                         }
                     };
@@ -7943,6 +8612,7 @@
         if (job && job.item_index !== undefined && job.item_index !== null && job.item_index !== '') {
             q.set('item', String(job.item_index));
         }
+        q.set('v', '150');
 
         const targetUrl = `work-direction.html?${q.toString()}`;
         const opened = window.open(targetUrl, '_blank');

@@ -2719,6 +2719,7 @@ window.PRICE_CALC_DB = DB;
                         motors: dbToSave.motors || {},
                         sensorAndRemotes: dbToSave.sensorAndRemotes || {},
                         powderCoatOptions: dbToSave.powderCoatOptions || {},
+                        oztechFullPowderCoat: dbToSave.oztechFullPowderCoat || {},
                         ledLighting: dbToSave.ledLighting || {}
                     },
                     updated_at: nowIso
@@ -2805,6 +2806,18 @@ window.PRICE_CALC_DB = DB;
         pullOrSeedPriceDbFromSupabase,
         resetToDefaultAndSync
     };
+
+    // Keep open tabs/iframes (Orders, Portal, Settings) in sync when Price/Fabric DB changes
+    window.addEventListener('storage', (e) => {
+        if (!e || e.key !== STORAGE_KEY_PRICE_DB || !e.newValue) return;
+        try {
+            const parsed = JSON.parse(e.newValue);
+            if (parsed && typeof parsed === 'object') {
+                applyDbObjectInPlace(parsed);
+                window.dispatchEvent(new CustomEvent('erp-data-changed', { detail: { source: 'price-db-storage-sync' } }));
+            }
+        } catch (_) {}
+    });
 
     // Automatically sync/seed Awning Full Set pricing with Supabase on startup
     if (document.readyState === 'loading') {

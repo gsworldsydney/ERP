@@ -183,11 +183,38 @@
         }
     }
 
+    let allLoadedContactsCache = [];
+
+    function isPortalCustomerContact(c) {
+        if (!c || !c.card_id) return false;
+        const cat = String(c.category || '').trim().toLowerCase();
+        const cardIdUpper = String(c.card_id || '').trim().toUpperCase();
+        // Strictly block internal Employee / Supplier / Others accounts from Customer Online Order Portal
+        if (cat === 'employee' || cat === 'supplier' || cat === 'others' || cardIdUpper.startsWith('EM')) {
+            return false;
+        }
+        return cat === 'customer' || (!cat && cardIdUpper.startsWith('CF'));
+    }
+
+    function isInternalEmployeeContact(c) {
+        if (!c) return false;
+        const cat = String(c.category || '').trim().toLowerCase();
+        const cardIdUpper = String(c.card_id || '').trim().toUpperCase();
+        return cat === 'employee' || (!cat && cardIdUpper.startsWith('EM'));
+    }
+
     function mergeCloudCustomers(cloudCustomers) {
+        const allMap = new Map();
+        (allLoadedContactsCache || []).forEach(c => { if (c && c.card_id) allMap.set(c.card_id, c); });
+        cloudCustomers.forEach(c => { if (c && c.card_id) allMap.set(c.card_id, c); });
+        allLoadedContactsCache = Array.from(allMap.values());
+
         const map = new Map();
-        customerContacts.forEach(c => map.set(c.card_id, c));
+        customerContacts.forEach(c => {
+            if (isPortalCustomerContact(c)) map.set(c.card_id, c);
+        });
         cloudCustomers.forEach(c => {
-            if (c && c.card_id && (c.category === 'Customer' || String(c.card_id || '').startsWith('CF') || String(c.login_id || '').trim())) {
+            if (isPortalCustomerContact(c)) {
                 map.set(c.card_id, normalizeCustomerDiscounts(c));
             }
         });
@@ -248,8 +275,11 @@
             } catch (_) {}
         }
 
-        customerContacts = (allContacts || [])
-            .filter(c => c && (c.category === 'Customer' || String(c.card_id || '').startsWith('CF') || String(c.login_id || '').trim()))
+        allLoadedContactsCache = Array.isArray(allContacts) ? allContacts : [];
+
+        // Strictly Customer contacts ONLY — Employee ERP credentials are never permitted on Customer Portal
+        customerContacts = allLoadedContactsCache
+            .filter(isPortalCustomerContact)
             .map(normalizeCustomerDiscounts);
 
         populateQuickCustomerSelector();
@@ -377,10 +407,24 @@
         });
 
         if (!matchedContact) {
+            const matchedEmployee = (allLoadedContactsCache || []).find(c => {
+                if (!isInternalEmployeeContact(c)) return false;
+                const cLoginId = String(c.login_id || '').trim().toLowerCase();
+                const cCardId = String(c.card_id || '').trim().toLowerCase();
+                const cEmail = String(c.email || '').trim().toLowerCase();
+                return (cLoginId && cLoginId === lowerId) || (cCardId && cCardId === lowerId) || (cEmail && cEmail === lowerId);
+            });
+            if (matchedEmployee) {
+                return {
+                    ok: false,
+                    errorEn: `ID "${cleanId}" is an internal Staff ERP account. Please use a Customer Online Order Portal account.`,
+                    errorKo: `입력하신 ID("${cleanId}")는 내부 직원용 ERP 계정입니다. 고객사(Customer) 온라인 오더 포탈 계정으로 로그인해주세요.`
+                };
+            }
             return {
                 ok: false,
-                errorEn: `Portal Login ID "${cleanId}" was not found. Please check the ID registered in your Contact Card.`,
-                errorKo: `입력하신 ID("${cleanId}")로 등록된 Contact Card를 찾을 수 없습니다. [1. Contacts]의 ID를 확인해주세요.`
+                errorEn: `Customer Portal ID "${cleanId}" was not found. Please check the Customer Contact Card ID.`,
+                errorKo: `입력하신 ID("${cleanId}")로 등록된 고객사(Customer) 계정을 찾을 수 없습니다. [1. Contacts > Customer]의 Portal ID를 확인해주세요.`
             };
         }
 

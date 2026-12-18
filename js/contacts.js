@@ -165,19 +165,26 @@ function notifyContactsChanged() {
     window.dispatchEvent(new CustomEvent('erp-data-changed', { detail: { source: 'contacts' } }));
 }
 
+function stripNonSchemaContactFields(contactData) {
+    const clean = { ...(contactData || {}) };
+    delete clean.start_date;
+    return clean;
+}
+
 async function saveContact(contactData, editId) {
+    const cloudPayload = stripNonSchemaContactFields(contactData);
     if (isCloudMode && supabaseClient) {
         try {
             if (editId && !String(editId).startsWith('sample-') && !String(editId).startsWith('local-')) {
                 const { error } = await supabaseClient
                     .from('contacts')
-                    .update({ ...contactData, updated_at: new Date().toISOString() })
+                    .update({ ...cloudPayload, updated_at: new Date().toISOString() })
                     .eq('id', editId);
                 if (error) throw error;
             } else {
                 const { error } = await supabaseClient
                     .from('contacts')
-                    .insert([contactData]);
+                    .insert([cloudPayload]);
                 if (error) throw error;
             }
         } catch (cloudErr) {
@@ -316,10 +323,157 @@ function resolveEmployeeLevelFromItem(item) {
     return 'Level C';
 }
 
+function normalizeEmployeeStartDate(raw) {
+    const text = String(raw || '').trim();
+    if (!text) return '';
+    // Match YYYY-MM-DD (or ISO prefix)
+    const isoMatch = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (isoMatch) {
+        const y = parseInt(isoMatch[1], 10);
+        const m = parseInt(isoMatch[2], 10);
+        const d = parseInt(isoMatch[3], 10);
+        if (y >= 1950 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+            return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        }
+    }
+    // Match DD/MM/YYYY or D/M/YYYY (AU format)
+    const auMatch = text.match(/^(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})$/);
+    if (auMatch) {
+        const d = parseInt(auMatch[1], 10);
+        const m = parseInt(auMatch[2], 10);
+        const y = parseInt(auMatch[3], 10);
+        if (y >= 1950 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+            return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        }
+    }
+    return '';
+}
+
+function getEmployeeStartDate(item) {
+    if (!item || typeof item !== 'object') return '';
+    const direct = normalizeEmployeeStartDate(item.start_date);
+    if (direct) return direct;
+    if (item.discounts && typeof item.discounts === 'object') {
+        const stored = normalizeEmployeeStartDate(item.discounts._emp_start_date);
+        if (stored) return stored;
+    }
+    return '';
+}
+
+function calculateEmploymentTenure(startDateStr, referenceDate = new Date()) {
+    const clean = normalizeEmployeeStartDate(startDateStr);
+    if (!clean) return null;
+    const [sy, sm, sd] = clean.split('-').map(Number);
+    const ref = referenceDate instanceof Date ? referenceDate : new Date(referenceDate);
+    let years = ref.getFullYear() - sy;
+    let months = ref.getMonth() - (sm - 1);
+    if (ref.getDate() < sd) {
+        months -= 1;
+    }
+    if (months < 0) {
+        years -= 1;
+        months += 12;
+    }
+    if (years < 0) {
+        return {
+            valid: true,
+            future: true,
+            years: 0,
+            months: 0,
+            textEn: 'Starts soon',
+            textKo: '입사 예정'
+        };
+    }
+    if (years === 0 && months === 0) {
+        return {
+            valid: true,
+            future: false,
+            years: 0,
+            months: 0,
+            textEn: 'Under 1 mo',
+            textKo: '1개월 미만'
+        };
+    }
+    const enParts = [];
+    if (years > 0) enParts.push(`${years} ${years === 1 ? 'yr' : 'yrs'}`);
+    if (months > 0) enParts.push(`${months} ${months === 1 ? 'mo' : 'mos'}`);
+    const koParts = [];
+    if (years > 0) koParts.push(`${years}년`);
+    if (months > 0) koParts.push(`${months}개월`);
+    return {
+        valid: true,
+        future: false,
+        years,
+        months,
+        textEn: enParts.join(' '),
+        textKo: koParts.join(' ')
+    };
+}
+
+function formatEmploymentTenure(startDateStr, referenceDate = new Date()) {
+    const tenure = calculateEmploymentTenure(startDateStr, referenceDate);
+    if (!tenure) return '-';
+    return tContacts(tenure.textEn, tenure.textKo);
+}
+
+function updateModalEmploymentTenure() {
+    const startEl = document.getElementById('empStartDate');
+    const tenureEl = document.getElementById('empTenureDisplay');
+    if (!startEl || !tenureEl) return;
+    const val = normalizeEmployeeStartDate(startEl.value);
+    tenureEl.value = val ? formatEmploymentTenure(val) : '';
+}
+
+function updateContactsTableHeaders(isEmployeeView) {
+    const th7 = document.getElementById('thContactCol7');
+    const th8 = document.getElementById('thContactCol8');
+    const th9 = document.getElementById('thContactCol9');
+    if (isEmployeeView) {
+        if (th7) {
+            th7.className = 'text-center';
+            th7.setAttribute('data-en', 'Start Date');
+            th7.setAttribute('data-ko', '근무시작일');
+            th7.textContent = tContacts('Start Date', '근무시작일');
+        }
+        if (th8) {
+            th8.className = 'text-center';
+            th8.setAttribute('data-en', 'Service Period');
+            th8.setAttribute('data-ko', '근무년월');
+            th8.textContent = tContacts('Service Period', '근무년월');
+        }
+        if (th9) {
+            th9.style.display = 'none';
+        }
+    } else {
+        if (th7) {
+            th7.className = 'text-right';
+            th7.setAttribute('data-en', 'A/R Balance');
+            th7.setAttribute('data-ko', '미수금 잔액');
+            th7.textContent = tContacts('A/R Balance', '미수금 잔액');
+        }
+        if (th8) {
+            th8.className = 'text-center';
+            th8.setAttribute('data-en', 'Credit Term');
+            th8.setAttribute('data-ko', '결제 기한');
+            th8.textContent = tContacts('Credit Term', '결제 기한');
+        }
+        if (th9) {
+            th9.style.display = '';
+            th9.className = 'text-right';
+            th9.setAttribute('data-en', 'Credit Limit');
+            th9.setAttribute('data-ko', '여신 한도');
+            th9.textContent = tContacts('Credit Limit', '여신 한도');
+        }
+    }
+}
+
 function renderContactsTable() {
     const contactsTableBody = document.getElementById('contactsTableBody');
     const emptyState = document.getElementById('emptyState');
     if (!contactsTableBody) return;
+
+    const isEmployeeTab = selectedCategory === 'Employee';
+    updateContactsTableHeaders(isEmployeeTab);
 
     const filtered = getFilteredContacts();
     contactsTableBody.innerHTML = '';
@@ -340,6 +494,25 @@ function renderContactsTable() {
             ? `<span class="badge" style="background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;margin-left:4px;font-weight:700;">${escapeHtml(resolveEmployeeLevelFromItem(item))}</span>`
             : '';
 
+        let trailingColsHtml = '';
+        if (isEmployeeTab) {
+            const empStartDate = getEmployeeStartDate(item);
+            const empTenureText = formatEmploymentTenure(empStartDate);
+            const tenureBadgeStyle = empStartDate
+                ? 'background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;font-weight:700;'
+                : 'background:#f1f5f9;color:#64748b;border:1px solid #e2e8f0;font-weight:600;';
+            trailingColsHtml = `
+                <td class="text-center" style="font-weight:600;color:${empStartDate ? '#0f172a' : '#94a3b8'};">${escapeHtml(empStartDate || '-')}</td>
+                <td class="text-center"><span class="badge" style="${tenureBadgeStyle}">${escapeHtml(empTenureText)}</span></td>
+            `;
+        } else {
+            trailingColsHtml = `
+                <td class="text-right money-val" style="color:${Number(item.ar_balance) > 0 ? '#dc2626' : '#0f172a'};">$${formatDecimal4(item.ar_balance)}</td>
+                <td class="text-center">${Number(item.credit_term || 0)} ${tContacts('days', '일')}</td>
+                <td class="text-right money-val">$${formatDecimal4(item.credit_limit)}</td>
+            `;
+        }
+
         tr.innerHTML = `
             <td>
                 <span class="badge ${badgeClass}">${escapeHtml(item.category)}</span>${empLevelBadge}
@@ -359,9 +532,7 @@ function renderContactsTable() {
             <td class="primary-cell">
                 <span>${escapeHtml(item.email || '-')}</span>
             </td>
-            <td class="text-right money-val" style="color:${Number(item.ar_balance) > 0 ? '#dc2626' : '#0f172a'};">$${formatDecimal4(item.ar_balance)}</td>
-            <td class="text-center">${Number(item.credit_term || 0)} ${tContacts('days', '일')}</td>
-            <td class="text-right money-val">$${formatDecimal4(item.credit_limit)}</td>
+            ${trailingColsHtml}
             <td class="text-right">
                 <div class="row-actions">
                     <button class="btn-row edit" data-id="${item.id}" title="Open Card Form">
@@ -527,6 +698,12 @@ function bindContactsEvents() {
         inp.addEventListener('change', () => updateDiscountInputHighlight(inp));
     });
 
+    const empStartDateInput = document.getElementById('empStartDate');
+    if (empStartDateInput) {
+        empStartDateInput.addEventListener('input', updateModalEmploymentTenure);
+        empStartDateInput.addEventListener('change', updateModalEmploymentTenure);
+    }
+
     const searchSuburb = document.getElementById('searchSuburb');
     if (searchSuburb) {
         searchSuburb.addEventListener('input', (e) => {
@@ -597,6 +774,16 @@ function bindContactsEvents() {
             const selectedEmpLevel = empLevelEl ? empLevelEl.value : 'Level C';
             const discountsMap = getModalDiscountsMap();
             const isEmp = catVal === 'Employee';
+            const isCust = catVal === 'Customer';
+            const empStartDate = isEmp
+                ? normalizeEmployeeStartDate(document.getElementById('empStartDate')?.value)
+                : '';
+
+            // Persist Employee Start Date inside existing Supabase `discounts` JSONB column
+            // so cloud sync works seamlessly without requiring a schema migration.
+            const persistedDiscounts = isEmp
+                ? (empStartDate ? { _emp_start_date: empStartDate } : {})
+                : discountsMap;
 
             const payload = {
                 card_id: document.getElementById('cardId').value.trim(),
@@ -605,16 +792,16 @@ function bindContactsEvents() {
                 name: nameVal,
                 phone: document.getElementById('phone').value.trim(),
                 fax: document.getElementById('fax').value.trim(),
-                login_id: document.getElementById('loginId').value.trim(),
-                login_password: document.getElementById('loginPassword').value,
-                is_admin: isEmp ? (selectedEmpLevel === 'Level A') : Boolean(document.getElementById('isAdmin')?.checked),
+                login_id: (isEmp || isCust) ? document.getElementById('loginId').value.trim() : '',
+                login_password: (isEmp || isCust) ? document.getElementById('loginPassword').value : '',
+                is_admin: isEmp ? (selectedEmpLevel === 'Level A') : false,
                 role: isEmp ? selectedEmpLevel : catVal,
-                discounts: discountsMap,
-                discount_rate: isEmp ? 0 : (discountsMap.FAA || 0),
+                discounts: persistedDiscounts,
+                discount_rate: isCust ? (discountsMap.FAA || 0) : 0,
                 discount_note: isEmp
                     ? selectedEmpLevel
                     : Object.entries(discountsMap)
-                        .filter(([, v]) => Number(v) > 0)
+                        .filter(([k, v]) => !String(k).startsWith('_') && Number(v) > 0)
                         .map(([k, v]) => `${k}:${v}%`)
                         .join(', '),
                 address_type: document.getElementById('addressType').value,
@@ -623,10 +810,10 @@ function bindContactsEvents() {
                 state: document.getElementById('state').value.trim().toUpperCase(),
                 postcode: document.getElementById('postcode').value.trim(),
                 remark: document.getElementById('remark').value.trim(),
-                ar_balance: parseFloat(document.getElementById('arBalance').value) || 0,
-                credit_term: parseInt(document.getElementById('creditTerm').value, 10) || 0,
-                credit_limit: parseFloat(document.getElementById('creditLimit').value) || 0,
-                credit: parseFloat(document.getElementById('credit').value) || 0,
+                ar_balance: isEmp ? 0 : (parseFloat(document.getElementById('arBalance').value) || 0),
+                credit_term: isEmp ? 0 : (parseInt(document.getElementById('creditTerm').value, 10) || 0),
+                credit_limit: isEmp ? 0 : (parseFloat(document.getElementById('creditLimit').value) || 0),
+                credit: isEmp ? 0 : (parseFloat(document.getElementById('credit').value) || 0),
                 abn: document.getElementById('abn').value.trim(),
                 contact_name: document.getElementById('contactName').value.trim(),
                 contact_phone: document.getElementById('contactPhone').value.trim(),
@@ -794,6 +981,11 @@ function openContactModal(item = null) {
         document.getElementById('creditTerm').value = item.credit_term ?? 0;
         document.getElementById('creditLimit').value = formatDecimal4(item.credit_limit);
         document.getElementById('credit').value = formatDecimal4(item.credit);
+        const empStartDateEl = document.getElementById('empStartDate');
+        if (empStartDateEl) {
+            empStartDateEl.value = getEmployeeStartDate(item);
+            updateModalEmploymentTenure();
+        }
 
         document.getElementById('abn').value = item.abn || '';
         document.getElementById('contactName').value = item.contact_name || '';
@@ -819,6 +1011,11 @@ function openContactModal(item = null) {
         document.getElementById('creditTerm').value = '0';
         document.getElementById('creditLimit').value = '0.0000';
         document.getElementById('credit').value = '0.0000';
+        const empStartDateEl = document.getElementById('empStartDate');
+        if (empStartDateEl) {
+            empStartDateEl.value = '';
+            updateModalEmploymentTenure();
+        }
         const empLevelSelect = document.getElementById('employeeLevel');
         if (empLevelSelect) empLevelSelect.value = 'Level C';
         setModalDiscountsMap({});
@@ -834,15 +1031,79 @@ function updateCategoryDependentFields(categoryVal) {
     const isCustomer = categoryVal === 'Customer';
     const isEmployee = categoryVal === 'Employee';
     const discPanel = document.querySelector('.discount-panel-always');
+    const discRow = document.getElementById('contactDiscountRow');
+    const loginSection = document.getElementById('contactLoginSection');
+    const loginScopeBanner = document.getElementById('contactLoginScopeBanner');
+    const loginScopeText = document.getElementById('contactLoginScopeText');
+    const lblLoginId = document.getElementById('lblContactLoginId');
+    const lblLoginPw = document.getElementById('lblContactLoginPw');
     const loginIdInput = document.getElementById('loginId');
     const loginPwInput = document.getElementById('loginPassword');
     const empLevelSelect = document.getElementById('employeeLevel');
+    const accountingSection = document.getElementById('contactAccountingSection');
+    const accountingDivider = document.getElementById('contactAccountingDivider');
+    const employmentSection = document.getElementById('contactEmploymentSection');
 
+    // Accounting vs Employment section visibility (set both class & inline display so CSS never overrides)
+    if (accountingSection) {
+        accountingSection.classList.toggle('hidden', isEmployee);
+        accountingSection.style.display = isEmployee ? 'none' : '';
+    }
+    if (accountingDivider) {
+        accountingDivider.classList.toggle('hidden', isEmployee);
+        accountingDivider.style.display = isEmployee ? 'none' : '';
+    }
+    if (employmentSection) {
+        employmentSection.classList.toggle('hidden', !isEmployee);
+        employmentSection.style.display = isEmployee ? 'block' : 'none';
+    }
+    if (isEmployee) {
+        updateModalEmploymentTenure();
+    }
+
+    // Login section: strictly separated by role
+    // - Employee -> Internal ERP Login ONLY
+    // - Customer -> Online Order Portal Login ONLY
+    // - Supplier / Others -> Hidden (not applicable)
+    if (loginSection) {
+        loginSection.classList.toggle('hidden', !isEmployee && !isCustomer);
+        loginSection.style.display = (isEmployee || isCustomer) ? '' : 'none';
+    }
     if (empLevelSelect) {
         empLevelSelect.style.display = isEmployee ? 'inline-block' : 'none';
         empLevelSelect.disabled = !isEmployee;
     }
+    if (loginScopeBanner && loginScopeText) {
+        if (isEmployee) {
+            loginScopeBanner.style.background = '#eff6ff';
+            loginScopeBanner.style.color = '#1d4ed8';
+            loginScopeBanner.style.borderColor = '#bfdbfe';
+            loginScopeText.textContent = tContacts(
+                'ERP Login Only — Used exclusively for internal staff ERP sign-in',
+                '내부 ERP 접속 전용 — 직원 ERP 로그인에만 사용됩니다'
+            );
+        } else if (isCustomer) {
+            loginScopeBanner.style.background = '#ecfdf5';
+            loginScopeBanner.style.color = '#047857';
+            loginScopeBanner.style.borderColor = '#a7f3d0';
+            loginScopeText.textContent = tContacts(
+                'Online Order Portal Login — Used for Customer Online Order System access',
+                '온라인 오더 포탈 전용 — 고객 온라인 오더 시스템 접속용'
+            );
+        }
+    }
+    if (lblLoginId) {
+        lblLoginId.textContent = isEmployee ? 'ERP ID' : 'Portal ID';
+    }
+    if (lblLoginPw) {
+        lblLoginPw.textContent = isEmployee ? 'ERP Password' : 'Portal Password';
+    }
 
+    // Discount row: Customer only
+    if (discRow) {
+        discRow.classList.toggle('hidden', !isCustomer);
+        discRow.style.display = isCustomer ? '' : 'none';
+    }
     document.querySelectorAll('.disc-val-input').forEach(inp => {
         inp.disabled = !isCustomer;
         if (!isCustomer) {
@@ -860,12 +1121,12 @@ function updateCategoryDependentFields(categoryVal) {
     if (loginIdInput) {
         loginIdInput.placeholder = isEmployee
             ? tContacts('Internal ERP Login ID (e.g. admin)', '내부 ERP 시스템 접속 ID (예: admin)')
-            : tContacts('Portal Login ID (e.g. JUN)', '포탈 시스템 로그인 ID (예: JUN)');
+            : tContacts('Online Order Portal ID (e.g. customer01)', '온라인 오더 포탈 로그인 ID (예: customer01)');
     }
     if (loginPwInput) {
         loginPwInput.placeholder = isEmployee
             ? tContacts('Internal ERP Login Password', '내부 ERP 시스템 접속 비밀번호')
-            : tContacts('Portal Login Password', '포탈 시스템 로그인 비밀번호');
+            : tContacts('Online Order Portal Password', '온라인 오더 포탈 로그인 비밀번호');
     }
 }
 
@@ -901,7 +1162,7 @@ function updateDiscountInputHighlight(inp) {
 
 function formatDiscountBadges(discountsObj) {
     if (!discountsObj || typeof discountsObj !== 'object') return '<small style="color:#94a3b8;">-</small>';
-    const activeEntries = Object.entries(discountsObj).filter(([, val]) => Number(val) > 0);
+    const activeEntries = Object.entries(discountsObj).filter(([k, val]) => !String(k).startsWith('_') && Number(val) > 0);
     if (activeEntries.length === 0) return '<small style="color:#94a3b8;">0%</small>';
 
     return `<div class="disc-badges-wrap">` +
@@ -939,18 +1200,35 @@ function exportToCsv() {
         alert(tContacts('No data available to export.', '내보낼 데이터가 없습니다.'));
         return;
     }
-    const headers = [
-        'Card ID', 'Category', 'Card Type', 'Name', 'Phone', 'Fax', 'ID', 'Admin',
-        'Discounts', 'Address Type', 'Street', 'Suburb', 'State', 'Post Code', 'Remark',
-        'A/R Balance', 'Credit Term', 'Credit Limit', 'Credit',
-        'ABN', 'Contact Name', 'Contact Phone', 'E-Mail', 'Web', 'Status'
-    ];
-    const rows = filtered.map(c => [
-        c.card_id, c.category, c.card_type, c.name, c.phone, c.fax, c.login_id, c.is_admin ? 'Y' : 'N',
-        c.discount_note || '', c.address_type, c.street, c.suburb, c.state, c.postcode, c.remark,
-        formatDecimal4(c.ar_balance), c.credit_term, formatDecimal4(c.credit_limit), formatDecimal4(c.credit),
-        c.abn, c.contact_name, c.contact_phone, c.email, c.web, c.status
-    ]);
+    const isEmpExport = selectedCategory === 'Employee';
+    const headers = isEmpExport
+        ? [
+            'Card ID', 'Category', 'Card Type', 'Name', 'Phone', 'Fax', 'ERP ID', 'Permission Level',
+            'Start Date', 'Service Period', 'Address Type', 'Street', 'Suburb', 'State', 'Post Code', 'Remark',
+            'Contact Name', 'Contact Phone', 'E-Mail', 'Status'
+        ]
+        : [
+            'Card ID', 'Category', 'Card Type', 'Name', 'Phone', 'Fax', 'Portal ID',
+            'Discounts', 'Address Type', 'Street', 'Suburb', 'State', 'Post Code', 'Remark',
+            'A/R Balance', 'Credit Term', 'Credit Limit', 'Credit',
+            'ABN', 'Contact Name', 'Contact Phone', 'E-Mail', 'Web', 'Status'
+        ];
+    const rows = filtered.map(c => {
+        if (isEmpExport) {
+            const sd = getEmployeeStartDate(c);
+            return [
+                c.card_id, c.category, c.card_type, c.name, c.phone, c.fax, c.login_id, resolveEmployeeLevelFromItem(c),
+                sd, formatEmploymentTenure(sd), c.address_type, c.street, c.suburb, c.state, c.postcode, c.remark,
+                c.contact_name, c.contact_phone, c.email, c.status
+            ];
+        }
+        return [
+            c.card_id, c.category, c.card_type, c.name, c.phone, c.fax, c.login_id,
+            c.discount_note || '', c.address_type, c.street, c.suburb, c.state, c.postcode, c.remark,
+            formatDecimal4(c.ar_balance), c.credit_term, formatDecimal4(c.credit_limit), formatDecimal4(c.credit),
+            c.abn, c.contact_name, c.contact_phone, c.email, c.web, c.status
+        ];
+    });
 
     const csvContent = '\uFEFF' + [headers, ...rows]
         .map(row => row.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','))
@@ -1082,8 +1360,13 @@ function normalizeImportedContactRow(row, defaultCategory = 'Customer', seqOffse
     const isAdmin = rawAdmin === 'Y' || rawAdmin === 'YES' || rawAdmin === 'TRUE' || rawAdmin === '1';
 
     const discountNote = pickContactCol(row, ['Discounts', 'Discount Note', 'Discount', '할인율'], '');
-    const discountsMap = category === 'Customer' ? parseDiscountsNoteToMap(discountNote) : {};
-    const empLevelRaw = pickContactCol(row, ['Employee Level', 'Level', 'Role', '권한'], '');
+    const empStartDate = category === 'Employee'
+        ? normalizeEmployeeStartDate(pickContactCol(row, ['Start Date', 'Employment Start Date', 'Hire Date', '근무시작일', '입사일'], ''))
+        : '';
+    const discountsMap = category === 'Customer'
+        ? parseDiscountsNoteToMap(discountNote)
+        : (category === 'Employee' && empStartDate ? { _emp_start_date: empStartDate } : {});
+    const empLevelRaw = pickContactCol(row, ['Employee Level', 'Permission Level', 'Level', 'Role', '권한'], '');
     const validLevels = ['Level A', 'Level B', 'Level C', 'Level D', 'Level E', 'Level F'];
     const empLevel = validLevels.includes(empLevelRaw) ? empLevelRaw : (isAdmin ? 'Level A' : 'Level C');
 
@@ -1092,6 +1375,8 @@ function normalizeImportedContactRow(row, defaultCategory = 'Customer', seqOffse
         return isNaN(n) ? 0 : n;
     };
 
+    const isEmpOrCust = category === 'Employee' || category === 'Customer';
+
     return {
         card_id: cardId,
         category,
@@ -1099,9 +1384,9 @@ function normalizeImportedContactRow(row, defaultCategory = 'Customer', seqOffse
         name,
         phone: pickContactCol(row, ['Phone', 'Tel', 'Telephone', '전화번호', '연락처'], ''),
         fax: pickContactCol(row, ['Fax', '팩스'], ''),
-        login_id: pickContactCol(row, ['ID', 'Login ID', 'User ID', '아이디'], ''),
-        login_password: pickContactCol(row, ['Password', 'Login Password', '비밀번호'], ''),
-        is_admin: category === 'Employee' ? (empLevel === 'Level A' || isAdmin) : isAdmin,
+        login_id: isEmpOrCust ? pickContactCol(row, ['ERP ID', 'Portal ID', 'ID', 'Login ID', 'User ID', '아이디'], '') : '',
+        login_password: isEmpOrCust ? pickContactCol(row, ['ERP Password', 'Portal Password', 'Password', 'Login Password', '비밀번호'], '') : '',
+        is_admin: category === 'Employee' ? (empLevel === 'Level A' || isAdmin) : false,
         role: category === 'Employee' ? empLevel : category,
         discounts: discountsMap,
         discount_rate: category === 'Customer' ? (discountsMap.FAA || 0) : 0,
@@ -1112,10 +1397,10 @@ function normalizeImportedContactRow(row, defaultCategory = 'Customer', seqOffse
         state: pickContactCol(row, ['State', '주'], 'NSW').toUpperCase(),
         postcode: pickContactCol(row, ['Post Code', 'Postcode', 'Zip', '우편번호'], ''),
         remark: pickContactCol(row, ['Remark', 'Remarks', 'Note', 'Notes', '비고'], ''),
-        ar_balance: parseMoney(pickContactCol(row, ['A/R Balance', 'AR Balance', 'Balance', '미수금'], '0')),
-        credit_term: parseInt(pickContactCol(row, ['Credit Term', 'Terms', '결제조건'], '0'), 10) || 0,
-        credit_limit: parseMoney(pickContactCol(row, ['Credit Limit', '여신한도'], '0')),
-        credit: parseMoney(pickContactCol(row, ['Credit', '크레딧'], '0')),
+        ar_balance: category === 'Employee' ? 0 : parseMoney(pickContactCol(row, ['A/R Balance', 'AR Balance', 'Balance', '미수금'], '0')),
+        credit_term: category === 'Employee' ? 0 : (parseInt(pickContactCol(row, ['Credit Term', 'Terms', '결제조건'], '0'), 10) || 0),
+        credit_limit: category === 'Employee' ? 0 : parseMoney(pickContactCol(row, ['Credit Limit', '여신한도'], '0')),
+        credit: category === 'Employee' ? 0 : parseMoney(pickContactCol(row, ['Credit', '크레딧'], '0')),
         abn: pickContactCol(row, ['ABN', 'ACN', 'Tax ID', '사업자번호'], ''),
         contact_name: pickContactCol(row, ['Contact Name', 'Contact', 'Attn', '담당자'], ''),
         contact_phone: pickContactCol(row, ['Contact Phone', 'Mobile', 'Cell', '담당자연락처', '휴대폰'], ''),

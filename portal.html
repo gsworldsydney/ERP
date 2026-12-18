@@ -1336,21 +1336,21 @@
                 <div class="modal-title-wrap" style="display:flex;align-items:center;gap:10px;">
                     <div style="width:30px;height:30px;border-radius:7px;background:linear-gradient(135deg,#3b82f6,#0ea5e9);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:13px;color:#fff;">GS</div>
                     <div>
-                        <h3 style="color:#fff;margin:0;font-size:15px;" data-en="GSWORLD Portal System Sign In" data-ko="GSWORLD 포탈 시스템 로그인">GSWORLD Portal System Sign In</h3>
-                        <span style="font-size:11px;color:#94a3b8;display:block;margin-top:2px;" data-en="Contact Card ID & Password Authentication" data-ko="Contact Card ID / Password 인증">Contact Card ID & Password Authentication</span>
+                        <h3 style="color:#fff;margin:0;font-size:15px;" data-en="GSWORLD Online Order Portal Sign In" data-ko="GSWORLD 온라인 오더 포탈 로그인">GSWORLD Online Order Portal Sign In</h3>
+                        <span style="font-size:11px;color:#94a3b8;display:block;margin-top:2px;" data-en="Customer Portal ID &amp; Password Authentication" data-ko="고객사(Customer) 전용 포탈 ID / Password 인증">Customer Portal ID &amp; Password Authentication</span>
                     </div>
                 </div>
                 <button type="button" class="btn-close hidden" id="btnClosePortalLoginModal" style="color:#cbd5e1;"><i data-lucide="x"></i></button>
             </div>
 
             <form id="portalLoginForm" style="padding:20px 22px;display:flex;flex-direction:column;gap:14px;" autocomplete="off">
-                <p style="font-size:12.5px;color:#334155;margin:0;line-height:1.45;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px 12px;" data-en="Please enter the Login ID and Password registered in your GSWORLD Contact Card to access the Online Customer Portal." data-ko="온라인 포탈 시스템에 접속하려면 Contact Card에 등록된 ID와 Password를 입력해주세요.">
-                    Please enter the Login ID and Password registered in your GSWORLD Contact Card to access the Online Customer Portal.
+                <p style="font-size:12.5px;color:#334155;margin:0;line-height:1.45;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px 12px;" data-en="Please enter the Customer Portal ID and Password registered in your Customer Contact Card to access the Online Order System." data-ko="온라인 오더 시스템에 접속하려면 고객사(Customer) Contact Card에 등록된 Portal ID와 Password를 입력해주세요. (직원 ERP 계정 불가)">
+                    Please enter the Customer Portal ID and Password registered in your Customer Contact Card to access the Online Order System.
                 </p>
 
                 <div class="config-field">
-                    <label for="portalLoginIdInput" style="font-weight:700;color:#0f172a;" data-en="Portal Login ID *" data-ko="포탈 로그인 ID (Contact Card ID) *">Portal Login ID *</label>
-                    <input type="text" id="portalLoginIdInput" placeholder="Enter Contact Card ID (e.g. JUN)" data-en-placeholder="Enter Contact Card ID (e.g. JUN)" data-ko-placeholder="Contact Card에 설정한 ID 입력 (예: JUN)" value="" required style="padding:9px 11px;font-size:13.5px;">
+                    <label for="portalLoginIdInput" style="font-weight:700;color:#0f172a;" data-en="Customer Portal ID *" data-ko="고객 포탈 로그인 ID *">Customer Portal ID *</label>
+                    <input type="text" id="portalLoginIdInput" placeholder="Enter Customer Portal ID" data-en-placeholder="Enter Customer Portal ID" data-ko-placeholder="고객사(Customer) Portal ID 입력" value="" required style="padding:9px 11px;font-size:13.5px;">
                 </div>
 
                 <div class="config-field">
@@ -1387,7 +1387,7 @@
     <script src="js/config.js?v=89"></script>
     <script src="js/i18n.js?v=89"></script>
     <script src="js/state.js?v=89"></script>
-    <script src="js/portal.js?v=89"></script>
+    <script src="js/portal.js?v=90"></script>
     <script src="js/theme-motion.js?v=100"></script>
 </body>
 </html>

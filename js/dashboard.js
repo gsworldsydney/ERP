@@ -162,7 +162,6 @@
         setBadge('navBadgeJobs', metrics.totalActiveJobs);
         setBadge('navBadgeInventory', metrics.lowStockCount > 0 ? `${metrics.lowStockCount} Low` : '0');
 
-        const maxStageCount = Math.max(1, ...Object.values(metrics.stageCounts));
         const stageColors = {
             Fabric: '#3b82f6',
             Cutting: '#0ea5e9',
@@ -170,6 +169,14 @@
             Assemble: '#f59e0b',
             Packing: '#10b981',
             Dispatch: '#059669'
+        };
+        const stageIcons = {
+            Fabric: 'scissors',
+            Cutting: 'ruler',
+            Coating: 'paint-bucket',
+            Assemble: 'wrench',
+            Packing: 'package-check',
+            Dispatch: 'truck'
         };
         const stageLabels = {
             Fabric: tDash('1. Fabric', '1. Fabric (원단재단)'),
@@ -183,25 +190,14 @@
         const pipelineBoxesHtml = ['Fabric', 'Cutting', 'Coating', 'Assemble', 'Packing', 'Dispatch'].map(st => {
             const count = metrics.stageCounts[st] || 0;
             const color = stageColors[st];
+            const icon = stageIcons[st];
             return `
-                <div class="pipeline-stage-box dash-jump-stage" data-stage="${st}" style="cursor:pointer; border-top:3px solid ${color}; text-align:center;">
-                    <div style="font-size:11.5px; font-weight:700; color:var(--text-secondary);">${stageLabels[st]}</div>
-                    <div class="mono" style="font-size:22px; font-weight:800; color:${color}; margin:5px 0;">${count}<span style="font-size:11.5px; color:var(--text-muted); font-weight:600;"> ${tDash('Jobs', '건')}</span></div>
-                </div>
-            `;
-        }).join('');
-
-        const stageBarsHtml = ['Fabric', 'Cutting', 'Coating', 'Assemble', 'Packing', 'Dispatch'].map(st => {
-            const count = metrics.stageCounts[st] || 0;
-            const pct = count > 0 ? Math.round((count / maxStageCount) * 100) : 0;
-            const color = stageColors[st];
-            return `
-                <div class="stage-bar-row" style="display:grid; grid-template-columns: 165px 1fr 68px; align-items:center; gap:12px; margin-bottom:8px;">
-                    <span style="font-size:12.5px; font-weight:700; color:var(--text-secondary);">${stageLabels[st]}</span>
-                    <div class="progress-track">
-                        <div class="progress-fill" style="width:${pct}%; height:100%; background:linear-gradient(90deg, ${color}, var(--cyan));"></div>
+                <div class="pipeline-stage-box dash-jump-stage" data-stage="${st}" style="cursor:pointer; border-top:3px solid ${color}; text-align:center; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:12px 8px;">
+                    <div style="width:34px; height:34px; border-radius:10px; background:${color}18; color:${color}; display:flex; align-items:center; justify-content:center; margin-bottom:7px;">
+                        <i data-lucide="${icon}" style="width:18px; height:18px;"></i>
                     </div>
-                    <strong class="mono" style="text-align:right; font-size:12.5px; color:var(--text);">${count} ${tDash('Jobs', '건')}</strong>
+                    <div style="font-size:11.5px; font-weight:700; color:var(--text-secondary);">${stageLabels[st]}</div>
+                    <div class="mono" style="font-size:22px; font-weight:800; color:${color}; margin:5px 0 0;">${count}<span style="font-size:11.5px; color:var(--text-muted); font-weight:600;"> ${tDash('Jobs', '건')}</span></div>
                 </div>
             `;
         }).join('');
@@ -398,12 +394,8 @@
                     <button type="button" class="btn-mini" id="btnDashOpenKanban">${tDash('Open Full Kanban Board →', '전체 공정 칸반보드 보기 →')}</button>
                 </div>
 
-                <div class="pipeline-stages" style="display:grid; grid-template-columns: repeat(6, 1fr); gap:10px; margin-bottom:14px;">
+                <div class="pipeline-stages" style="display:grid; grid-template-columns: repeat(6, 1fr); gap:10px;">
                     ${pipelineBoxesHtml}
-                </div>
-
-                <div class="stage-bar-list">
-                    ${stageBarsHtml}
                 </div>
             </section>
 

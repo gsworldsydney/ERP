@@ -197,9 +197,12 @@
     }
 
     function getStoredEmployeeCards() {
-        return getAllStoredContacts().filter(
-            c => c && (c.category === 'Employee' || String(c.card_id || '').toUpperCase().startsWith('EM'))
-        );
+        return getAllStoredContacts().filter(c => {
+            if (!c) return false;
+            const cat = String(c.category || '').trim().toLowerCase();
+            if (cat === 'customer' || cat === 'supplier' || cat === 'others') return false;
+            return cat === 'employee' || (!cat && String(c.card_id || '').toUpperCase().startsWith('EM'));
+        });
     }
 
     async function syncEmployeeContactsFromSupabase() {
@@ -395,6 +398,21 @@
                     employee: preset
                 };
             }
+        }
+
+        const matchedCustomerCard = getAllStoredContacts().find(c => {
+            if (!c || String(c.category || '').trim().toLowerCase() !== 'customer') return false;
+            const cLoginId = String(c.login_id || '').trim().toLowerCase();
+            const cCardId = String(c.card_id || '').trim().toLowerCase();
+            const cEmail = String(c.email || '').trim().toLowerCase();
+            return (cLoginId && cLoginId === lowerId) || (cCardId && cCardId === lowerId) || (cEmail && cEmail === lowerId);
+        });
+        if (matchedCustomerCard) {
+            return {
+                ok: false,
+                errorEn: `ID "${cleanId}" is a Customer Online Order Portal account. Internal ERP sign-in is for Employees only.`,
+                errorKo: `입력하신 ID("${cleanId}")는 고객 온라인 오더 포탈 전용 계정입니다. 내부 ERP 로그인은 직원(Employee) 계정만 가능합니다.`
+            };
         }
 
         return {
@@ -1001,7 +1019,7 @@
             }
         });
         q.set('embed', '1');
-        q.set('v', '159');
+        q.set('v', '185');
         return `${baseFile}?${q.toString()}`;
     }
 
@@ -1044,6 +1062,10 @@
                     if (paramsObj.jobNo && typeof fw.OrdersModule.openJobSheetModalByJobNo === 'function') {
                         fw.OrdersModule.openJobSheetModalByJobNo(paramsObj.jobNo);
                     }
+                    return true;
+                }
+                if (paramsObj.resetNewOrder && typeof fw.OrdersModule.confirmAndResetToNewOrder === 'function') {
+                    fw.OrdersModule.confirmAndResetToNewOrder();
                     return true;
                 }
                 if (paramsObj.tab && typeof fw.OrdersModule.switchSubTab === 'function') {
@@ -1442,6 +1464,36 @@
                 subEl.addEventListener('click', (e) => {
                     e.preventDefault();
                     const tab = subEl.dataset.ordersTab || 'new-order';
+                    if (tab === 'new-order') {
+                        const frameEl = document.getElementById('erpContentFrame');
+                        if (frameEl && currentFrameModule === 'orders') {
+                            try {
+                                const fw = frameEl.contentWindow;
+                                if (fw && fw.OrdersModule && typeof fw.OrdersModule.confirmAndResetToNewOrder === 'function') {
+                                    const confirmed = fw.OrdersModule.confirmAndResetToNewOrder();
+                                    if (!confirmed) return;
+                                    activeModule = 'orders';
+                                    syncSidebarSubmenuHighlight('orders', 'new-order');
+                                    updateShellBrowserUrl('orders', { tab: 'new-order' }, false);
+                                    updateGlobalSidebarBadges();
+                                    return;
+                                }
+                            } catch (_) {
+                                // Cross-origin / file:// fallback: delegate confirmation & reset to embedded orders iframe
+                                try {
+                                    frameEl.contentWindow.postMessage({
+                                        type: 'ERP_SHELL_CMD',
+                                        action: 'subtab',
+                                        mod: 'orders',
+                                        params: { tab: 'new-order', resetNewOrder: true }
+                                    }, '*');
+                                    return;
+                                } catch (_) {}
+                            }
+                        }
+                        navigateShell('orders', { tab: 'new-order' }, { forceReload: currentFrameModule === 'orders' });
+                        return;
+                    }
                     navigateShell('orders', { tab });
                 });
             });
@@ -1523,6 +1575,8 @@
                     if (activeModule === 'orders' && window.OrdersModule) {
                         if (p.customerCardId && typeof window.OrdersModule.startNewOrderForCustomer === 'function') {
                             window.OrdersModule.startNewOrderForCustomer(p.customerCardId);
+                        } else if (p.resetNewOrder && typeof window.OrdersModule.confirmAndResetToNewOrder === 'function') {
+                            window.OrdersModule.confirmAndResetToNewOrder();
                         } else if (p.tab && typeof window.OrdersModule.switchSubTab === 'function') {
                             window.OrdersModule.switchSubTab(p.tab);
                         }

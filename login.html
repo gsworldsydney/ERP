@@ -450,9 +450,13 @@
 
                 try {
                     const allContacts = await syncContactsFromSupabase();
-                    const empCards = allContacts.filter(
-                        c => c && (c.category === 'Employee' || String(c.card_id || '').toUpperCase().startsWith('EM'))
-                    );
+                    // Strictly Employee Contact Cards ONLY — Customer Portal accounts cannot sign into internal ERP
+                    const empCards = allContacts.filter(c => {
+                        if (!c) return false;
+                        const cat = String(c.category || '').trim().toLowerCase();
+                        if (cat === 'customer' || cat === 'supplier' || cat === 'others') return false;
+                        return cat === 'employee' || (!cat && String(c.card_id || '').toUpperCase().startsWith('EM'));
+                    });
                     const lowerId = rawId.toLowerCase();
 
                     const matchedCard = empCards.find(c => {
@@ -519,7 +523,21 @@
                         }
                     }
 
-                    showError('Account not found. Please enter your registered Account ID.');
+                    const matchedCustomerCard = allContacts.find(c => {
+                        if (!c) return false;
+                        const cat = String(c.category || '').trim().toLowerCase();
+                        if (cat !== 'customer') return false;
+                        const cLoginId = String(c.login_id || '').trim().toLowerCase();
+                        const cCardId = String(c.card_id || '').trim().toLowerCase();
+                        const cEmail = String(c.email || '').trim().toLowerCase();
+                        return (cLoginId && cLoginId === lowerId) || (cCardId && cCardId === lowerId) || (cEmail && cEmail === lowerId);
+                    });
+                    if (matchedCustomerCard) {
+                        showError('This is a Customer Online Order Portal account. Internal ERP sign-in is for Employees only.');
+                        return;
+                    }
+
+                    showError('Employee account not found. Please enter your registered ERP Employee ID.');
                 } catch (err) {
                     showError('Unable to sign in right now. Please try again.');
                 } finally {
