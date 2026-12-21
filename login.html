@@ -363,11 +363,32 @@
                 const sb = getSupabaseClient();
                 if (!sb) return getStoredContacts();
                 try {
-                    const { data, error } = await sb.from('contacts').select('*');
-                    if (!error && Array.isArray(data) && data.length > 0) {
+                    const PAGE_SIZE = 1000;
+                    const allRows = [];
+                    const seenKeys = new Set();
+                    let from = 0;
+                    while (true) {
+                        const { data, error } = await sb
+                            .from('contacts')
+                            .select('*')
+                            .order('created_at', { ascending: false })
+                            .order('id', { ascending: true })
+                            .range(from, from + PAGE_SIZE - 1);
+                        if (error) break;
+                        if (!Array.isArray(data) || data.length === 0) break;
+                        data.forEach(row => {
+                            const key = row && (row.id !== undefined && row.id !== null ? `id:${row.id}` : `cid:${String(row.card_id || '').trim().toLowerCase()}`);
+                            if (key && seenKeys.has(key)) return;
+                            if (key) seenKeys.add(key);
+                            allRows.push(row);
+                        });
+                        if (data.length < PAGE_SIZE) break;
+                        from += PAGE_SIZE;
+                    }
+                    if (allRows.length > 0) {
                         // Replace local cache cleanly with authoritative Supabase records so stale local level fields cannot shadow cloud roles
-                        localStorage.setItem('gsworld_erp_contacts_v2', JSON.stringify(data));
-                        return data;
+                        localStorage.setItem('gsworld_erp_contacts_v2', JSON.stringify(allRows));
+                        return allRows;
                     }
                 } catch (_) {}
                 return getStoredContacts();

@@ -2354,10 +2354,94 @@
         const style = document.createElement('style');
         style.id = 'gsworld-inventory-scoped-styles';
         style.textContent = `
+            html:has(body[data-page="inventory"]),
+            body[data-page="inventory"] {
+                height: 100vh !important;
+                overflow: hidden !important;
+            }
+            body[data-page="inventory"] .erp-layout {
+                height: 100vh !important;
+                overflow: hidden !important;
+            }
+            body[data-page="inventory"] .main-content {
+                height: 100vh !important;
+                overflow: hidden !important;
+                padding-bottom: 14px !important;
+                display: flex !important;
+                flex-direction: column !important;
+            }
             #view-inventory {
                 display: flex;
                 flex-direction: column;
                 gap: 12px;
+                flex: 1 1 auto;
+                min-height: 0;
+                height: 100%;
+                overflow: hidden;
+            }
+            #view-inventory > .top-header {
+                flex-shrink: 0;
+                margin-bottom: 0 !important;
+            }
+            #view-inventory > .kpi-grid {
+                flex-shrink: 0;
+                margin-bottom: 0 !important;
+            }
+            #view-inventory > .inv-subtabs-bar {
+                flex-shrink: 0;
+            }
+            #invStockPane,
+            #invLogsPane {
+                display: flex;
+                flex-direction: column;
+                flex: 1 1 auto;
+                min-height: 0;
+                overflow: hidden;
+            }
+            #invStockPane.hidden,
+            #invLogsPane.hidden,
+            #invBomPane.hidden {
+                display: none !important;
+            }
+            #invStockPane > .toolbar,
+            #invStockPane > .inv-cat-pills,
+            #invLogsPane > .inv-card-head {
+                flex-shrink: 0;
+            }
+            #invStockPane > .table-container,
+            #invLogsPane > .table-container {
+                flex: 1 1 auto;
+                min-height: 0;
+                overflow: auto !important;
+                position: relative;
+            }
+            #invBomPane {
+                flex: 1 1 auto;
+                min-height: 0;
+                overflow-y: auto;
+                align-content: start;
+            }
+            #inventoryTable thead th,
+            #inventoryTransactionsTable thead th {
+                position: sticky !important;
+                top: 0 !important;
+                z-index: 8 !important;
+                background: #eef3f9 !important;
+                box-shadow: 0 1px 0 var(--border-strong, rgba(15, 23, 42, 0.14));
+            }
+            html[data-theme="dark-glass"] #inventoryTable thead th,
+            html[data-theme="dark-glass"] #inventoryTransactionsTable thead th {
+                background: #161d2b !important;
+            }
+            @media (max-width: 860px) {
+                html:has(body[data-page="inventory"]),
+                body[data-page="inventory"],
+                body[data-page="inventory"] .erp-layout,
+                body[data-page="inventory"] .main-content,
+                #view-inventory {
+                    height: auto !important;
+                    overflow: visible !important;
+                }
             }
             .inv-cat-pills {
                 display: flex;
@@ -2670,6 +2754,12 @@
         const container = document.getElementById('view-inventory');
         if (!container) return;
 
+        const prevTableScrollEl = container.querySelector('#invStockPane > .table-container');
+        const prevTableSubTab = prevTableScrollEl ? prevTableScrollEl.getAttribute('data-inv-scroll-tab') : '';
+        const prevTableScrollTop = (prevTableScrollEl && prevTableSubTab === uiState.activeSubTab)
+            ? prevTableScrollEl.scrollTop
+            : 0;
+
         // If 3D MAP or Full Inventory sub-menu is active, render or preserve the 3D Map Kiosk / Full Inventory view
         if (is3dIframeView()) {
             const target3dPage = uiState.activeMainView === 'full-inventory' ? 'inventory' : 'map';
@@ -2695,7 +2785,7 @@
                 return;
             }
 
-            let iframeParams = 'v=53';
+            let iframeParams = 'v=55';
             if (target3dPage === 'inventory') {
                 iframeParams += '&page=inventory';
             }
@@ -2709,7 +2799,7 @@
             }
 
             container.innerHTML = `
-                <div style="width:100%; height:calc(100vh - 44px); min-height:680px; border-radius:12px; overflow:hidden; border:1px solid var(--border-strong); box-shadow:var(--shadow-card); background:var(--bg);">
+                <div style="width:100%; flex:1 1 auto; height:100%; min-height:0; border-radius:12px; overflow:hidden; border:1px solid var(--border-strong); box-shadow:var(--shadow-card); background:var(--bg);">
                     <iframe id="erpInventory3dIframe" src="inventory3d/index.html?${iframeParams}" style="width:100%; height:100%; border:none; display:block; background:var(--bg);" allow="clipboard-read; clipboard-write"></iframe>
                 </div>
             `;
@@ -2938,7 +3028,7 @@
             </section>
 
             <!-- Sub-navigation Segmented Tabs (Profiles DB | Parts DB | Logs | BOM) -->
-            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+            <div class="inv-subtabs-bar" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
                 <div class="sub-tabs" id="invMainSubTabs">
                     <button type="button" class="sub-tab-btn ${uiState.activeSubTab === 'profiles' ? 'active' : ''}" data-inv-subtab="profiles">
                         ${t('Profile DB (Extrusions)', '프로파일 DB (Profile)')} (${profileItems.length})
@@ -3019,7 +3109,7 @@
                 ` : ''}
 
                 <!-- Main Separated Inventory Table (Profile DB vs Part DB have distinct columns!) -->
-                <div class="table-container">
+                <div class="table-container" data-inv-scroll-tab="${escapeHtml(uiState.activeSubTab)}">
                     <table class="erp-table" id="inventoryTable">
                         <thead>
                             ${isPartsTab ? `
@@ -3534,6 +3624,10 @@
         `;
 
         bindInventoryDomEvents(container);
+        if (prevTableScrollTop > 0) {
+            const nextTableScrollEl = container.querySelector('#invStockPane > .table-container');
+            if (nextTableScrollEl) nextTableScrollEl.scrollTop = prevTableScrollTop;
+        }
         if (window.lucide && typeof window.lucide.createIcons === 'function') {
             try { window.lucide.createIcons(); } catch (e) {}
         }

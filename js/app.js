@@ -208,14 +208,46 @@
     async function syncEmployeeContactsFromSupabase() {
         if (!window.erpSupabaseClient) return;
         try {
-            const { data, error } = await window.erpSupabaseClient
-                .from('contacts')
-                .select('*');
-            if (!error && Array.isArray(data) && data.length > 0) {
-                // Use authoritative Supabase rows directly so stale local fields never override cloud roles
-                localStorage.setItem('gsworld_erp_contacts_v2', JSON.stringify(data));
+            const PAGE_SIZE = 1000;
+            const allRows = [];
+            const seenKeys = new Set();
+            let from = 0;
+            while (true) {
+                const { data, error } = await window.erpSupabaseClient
+                    .from('contacts')
+                    .select('*')
+                    .order('created_at', { ascending: false })
+                    .order('id', { ascending: true })
+                    .range(from, from + PAGE_SIZE - 1);
+                if (error) return;
+                if (!Array.isArray(data) || data.length === 0) break;
+                data.forEach(row => {
+                    const key = row && (row.id !== undefined && row.id !== null ? `id:${row.id}` : `cid:${String(row.card_id || '').trim().toLowerCase()}`);
+                    if (key && seenKeys.has(key)) return;
+                    if (key) seenKeys.add(key);
+                    allRows.push(row);
+                });
+                if (data.length < PAGE_SIZE) break;
+                from += PAGE_SIZE;
+            }
+            if (allRows.length > 0) {
+                // Preserve local-only start_date while keeping authoritative Supabase rows & roles
+                let prevLocal = [];
+                try {
+                    const raw = JSON.parse(localStorage.getItem('gsworld_erp_contacts_v2') || '[]');
+                    if (Array.isArray(raw)) prevLocal = raw;
+                } catch (_) {}
+                const localById = new Map();
+                prevLocal.forEach(c => {
+                    if (c && c.card_id) localById.set(String(c.card_id).trim().toLowerCase(), c);
+                });
+                const merged = allRows.map(c => {
+                    const loc = c && c.card_id ? localById.get(String(c.card_id).trim().toLowerCase()) : null;
+                    return (loc && loc.start_date && !c.start_date) ? { ...c, start_date: loc.start_date } : c;
+                });
+                localStorage.setItem('gsworld_erp_contacts_v2', JSON.stringify(merged));
                 if (window.ERPState && Array.isArray(window.ERPState.contacts)) {
-                    window.ERPState.contacts = data;
+                    window.ERPState.contacts = merged;
                 }
             }
         } catch (_) {}
@@ -1019,7 +1051,7 @@
             }
         });
         q.set('embed', '1');
-        q.set('v', '185');
+        q.set('v', '197');
         return `${baseFile}?${q.toString()}`;
     }
 

@@ -205,6 +205,10 @@ function hydrateCalcSpecStateFromOrderItem(item, parentOrder = null) {
     calcSpecState.faaValance = Boolean(spec.valance_enabled || (spec.valance_type && spec.valance_type !== 'No Valance'));
     calcSpecState.faaValanceType = (spec.valance_type && spec.valance_type !== 'No Valance') ? spec.valance_type : 'Straight';
     calcSpecState.faaValanceLength = spec.valance_length_mm ? String(spec.valance_length_mm).replace(/mm$/i, '') : '180';
+    const rawSavedTray = (spec.fabric_tray !== undefined && spec.fabric_tray !== null && spec.fabric_tray !== '')
+        ? spec.fabric_tray
+        : (ord.fabric_tray || '');
+    calcSpecState.fabricTray = /^(yes|full|true)$/i.test(String(rawSavedTray).trim()) ? 'yes' : 'no';
 
     // Powder Coat Colour
     const rawColor = String(spec.frame_color || ord.frame_color || 'White').trim();
@@ -315,6 +319,14 @@ function hydrateCalcSpecStateFromOrderItem(item, parentOrder = null) {
         });
     }
     calcSpecState.selectedSensors = nextSensMap;
+
+    // Manual Base System Price override (if saved on this item)
+    const hasOwnManualBase = spec.manual_base_price !== undefined && spec.manual_base_price !== null && spec.manual_base_price !== '';
+    const hasOrdManualBase = !Array.isArray(ord.items) && ord.manual_base_price !== undefined && ord.manual_base_price !== null && ord.manual_base_price !== '';
+    const rawManualBase = hasOwnManualBase ? Number(spec.manual_base_price) : (hasOrdManualBase ? Number(ord.manual_base_price) : null);
+    calcSpecState.manualBasePrice = (rawManualBase !== null && Number.isFinite(rawManualBase) && rawManualBase >= 0)
+        ? Math.round(rawManualBase * 100) / 100
+        : null;
 }
 
 function getDocTypeTheme(docType) {
@@ -952,10 +964,10 @@ async function allocateSalesNumberFromCloudOrLocal(reserveNow = false) {
     return computeNextSalesNumber(reserveNow);
 }
 
-function getOnlyCustomerContacts() {
+function getAllContactsForOrders() {
     let all = [];
-    if (window.ContactsModule && typeof window.ContactsModule.getCustomers === 'function') {
-        all = window.ContactsModule.getCustomers();
+    if (window.ContactsModule && typeof window.ContactsModule.getContacts === 'function') {
+        all = window.ContactsModule.getContacts();
     } else if (window.ERPState && typeof window.ERPState.getCustomers === 'function') {
         all = window.ERPState.getCustomers();
     } else {
@@ -966,7 +978,103 @@ function getOnlyCustomerContacts() {
             all = [];
         }
     }
-    return all.filter(c => c && c.category === 'Customer');
+    return Array.isArray(all) ? all.filter(Boolean) : [];
+}
+
+function getOnlyCustomerContacts() {
+    return getAllContactsForOrders().filter(c => c.category === 'Customer' && c.status !== 'Inactive');
+}
+
+function findCustomerContactForOrder(cardId = '', customerName = '') {
+    const all = getAllContactsForOrders();
+    if (all.length === 0) return null;
+    const normId = String(cardId || '').trim().toLowerCase();
+    const normName = String(customerName || '').trim().toLowerCase();
+
+    if (normId) {
+        const custById = all.find(c => c.category === 'Customer' && String(c.card_id || '').trim().toLowerCase() === normId);
+        if (custById) return custById;
+        const anyById = all.find(c => String(c.card_id || '').trim().toLowerCase() === normId);
+        if (anyById) return anyById;
+    }
+    if (normName) {
+        const custByName = all.find(c => c.category === 'Customer' && String(c.name || '').trim().toLowerCase() === normName);
+        if (custByName) return custByName;
+        const anyByName = all.find(c => String(c.name || '').trim().toLowerCase() === normName);
+        if (anyByName) return anyByName;
+    }
+    return null;
+}
+
+async function syncContactsFromSupabaseForOrders() {
+    const client = getOrdersSupabaseClient();
+    if (!client) return;
+    try {
+        const PAGE_SIZE = 1000;
+        const data = [];
+        const seenKeys = new Set();
+        let from = 0;
+        while (true) {
+            const { data: chunk, error } = await client
+                .from('contacts')
+                .select('*')
+                .order('created_at', { ascending: false })
+                .order('id', { ascending: true })
+                .range(from, from + PAGE_SIZE - 1);
+            if (error) return;
+            if (!Array.isArray(chunk) || chunk.length === 0) break;
+            chunk.forEach(row => {
+                const key = row && (row.id !== undefined && row.id !== null ? `id:${row.id}` : `cid:${String(row.card_id || '').trim().toLowerCase()}`);
+                if (key && seenKeys.has(key)) return;
+                if (key) seenKeys.add(key);
+                data.push(row);
+            });
+            if (chunk.length < PAGE_SIZE) break;
+            from += PAGE_SIZE;
+        }
+        if (data.length === 0) return;
+
+        // Preserve any local-only fields (like start_date) when merging cloud contacts
+        let localExisting = [];
+        try {
+            const raw = JSON.parse(localStorage.getItem('gsworld_erp_contacts_v2') || '[]');
+            if (Array.isArray(raw)) localExisting = raw;
+        } catch (_) {}
+        const localById = new Map();
+        localExisting.forEach(c => {
+            if (c && c.card_id) localById.set(String(c.card_id).trim().toLowerCase(), c);
+        });
+        const merged = data.map(c => {
+            const loc = c && c.card_id ? localById.get(String(c.card_id).trim().toLowerCase()) : null;
+            return (loc && loc.start_date && !c.start_date) ? { ...c, start_date: loc.start_date } : c;
+        });
+
+        safeLocalStorageSet('gsworld_erp_contacts_v2', JSON.stringify(merged));
+        if (window.ERPState) {
+            if (Array.isArray(window.ERPState.contacts)) window.ERPState.contacts = merged;
+            if (window.ERPState.state && Array.isArray(window.ERPState.state.contacts)) window.ERPState.state.contacts = merged;
+        }
+
+        // If user is currently in Edit Order mode, refresh customer metadata/discounts in-place without losing edits
+        if (activeOrdersTab === 'new-order' && editingOrderId && editingOrderData) {
+            const matched = findCustomerContactForOrder(editingOrderData.customer_card_id, editingOrderData.customer_name);
+            if (matched) {
+                const prevShip = document.getElementById('ordShipTo')?.value;
+                const prevOrderBy = document.getElementById('ordOrderBy')?.value;
+                const prevDisc = document.getElementById('ordDiscountPercent')?.value;
+                applySelectedCustomerToOrderForm(matched, editingOrderData);
+                const shipEl = document.getElementById('ordShipTo');
+                if (shipEl && prevShip) shipEl.value = prevShip;
+                const orderByEl = document.getElementById('ordOrderBy');
+                if (orderByEl && prevOrderBy) orderByEl.value = prevOrderBy;
+                const discEl = document.getElementById('ordDiscountPercent');
+                if (discEl && prevDisc !== undefined && prevDisc !== '') discEl.value = prevDisc;
+                recalculateNewOrderForm('manual_disc');
+            }
+        }
+    } catch (err) {
+        console.warn('[OrdersModule] Cloud contacts sync fallback:', err);
+    }
 }
 
 // ============================================================
@@ -1371,11 +1479,36 @@ function renderOrdersModule() {
             renderPartsPickerSection();
         }
         if (editingOrderId && editingOrderData) {
-            if (editingOrderData.customer_card_id) {
-                applySelectedCustomerToOrderForm(editingOrderData.customer_card_id);
+            const matchedEditCust = findCustomerContactForOrder(
+                editingOrderData.customer_card_id,
+                editingOrderData.customer_name
+            );
+            if (matchedEditCust) {
+                applySelectedCustomerToOrderForm(matchedEditCust, editingOrderData);
+            } else {
+                // Fallback: preserve saved order customer details even if not yet in local Contacts
+                const custHidden = document.getElementById('ordCustomerSelect');
+                const custSearch = document.getElementById('ordCustomerSearchInput');
+                const cfnoInput = document.getElementById('ordCfno');
+                const addrTypeInput = document.getElementById('ordAddressType');
+                const emailLink = document.getElementById('ordCustomerEmailLink');
+                const hintEl = document.getElementById('ordSelectedCustomerHint');
+                if (custHidden) custHidden.value = editingOrderData.customer_card_id || '';
+                if (custSearch) custSearch.value = editingOrderData.customer_name || '';
+                if (cfnoInput) cfnoInput.value = editingOrderData.customer_card_id || '';
+                if (addrTypeInput) addrTypeInput.value = editingOrderData.address_type || 'Office';
+                if (emailLink && editingOrderData.customer_email) {
+                    emailLink.textContent = editingOrderData.customer_email;
+                    emailLink.href = `mailto:${editingOrderData.customer_email}`;
+                }
+                if (hintEl && (editingOrderData.customer_name || editingOrderData.customer_card_id)) {
+                    hintEl.innerHTML = `<span style="color:#059669; font-weight:700;">✓ ${escapeOrdersHtml(editingOrderData.customer_name || '')}${editingOrderData.customer_card_id ? ` (${escapeOrdersHtml(editingOrderData.customer_card_id)})` : ''}</span>`;
+                }
             }
             const shipEl = document.getElementById('ordShipTo');
             if (shipEl && editingOrderData.ship_to) shipEl.value = editingOrderData.ship_to;
+            const orderByEl = document.getElementById('ordOrderBy');
+            if (orderByEl && editingOrderData.order_by) orderByEl.value = editingOrderData.order_by;
             const discEl = document.getElementById('ordDiscountPercent');
             if (discEl && editingOrderData.discount_percent !== undefined) {
                 discEl.value = editingOrderData.discount_percent;
@@ -1659,6 +1792,7 @@ function createDefaultCalcSpecState() {
         faaValanceType: 'Straight',
         faaValanceLength: '180',
         fabricTray: 'no',
+        manualBasePrice: null,
         dispatchType: '',
         selectedBrackets: {},
         // Others / Upgrade Items state (linked to Settings > 5. Upgrade Management)
@@ -2037,7 +2171,7 @@ function renderOthersUpgradePickerSection() {
             <div class="ord-sticky-sidebar">
                 <div id="ordOthersLivePriceBox" style="background:#ffffff;border:1px solid #cbd5e1;border-radius:8px;padding:14px 16px;margin-bottom:10px;box-shadow:0 1px 2px rgba(15,23,42,0.04);">
                 </div>
-                <button type="button" id="btnAddOthersLineItem" style="width:100%;margin-bottom:10px;padding:10px 14px;border-radius:6px;border:1.5px dashed #0284c7;background:#f8fafc;color:#0369a1;font-size:13px;font-weight:800;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;">
+                <button type="button" class="btn btn-primary" id="btnAddOthersLineItem" style="width:100%;margin-bottom:10px;justify-content:center;padding:10px 14px;background:linear-gradient(180deg, #0ea5e9 0%, #0284c7 100%);border-color:#0284c7;font-size:13.5px;font-weight:700;">
                     <span>+ ${tOrders('Add This Item to Current Sales# (Multi-Item Order)', '현재 Sales#에 이 항목 추가 (다중 품목 오더)')}</span>
                 </button>
                 <button type="button" class="btn btn-primary" id="btnSaveOthersOrderOnly" style="width:100%;justify-content:center;padding:10px 14px;background:#1d4ed8;font-size:13.5px;font-weight:700;">
@@ -2456,7 +2590,7 @@ function renderPartsPickerSection() {
             <div class="ord-sticky-sidebar">
                 <div id="ordPartsLivePriceBox" style="background:#ffffff;border:1px solid #cbd5e1;border-radius:8px;padding:14px 16px;margin-bottom:10px;box-shadow:0 1px 2px rgba(15,23,42,0.04);">
                 </div>
-                <button type="button" id="btnAddPartsLineItem" style="width:100%;margin-bottom:10px;padding:10px 14px;border-radius:6px;border:1.5px dashed #0284c7;background:#f8fafc;color:#0369a1;font-size:13px;font-weight:800;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;">
+                <button type="button" class="btn btn-primary" id="btnAddPartsLineItem" style="width:100%;margin-bottom:10px;justify-content:center;padding:10px 14px;background:linear-gradient(180deg, #0ea5e9 0%, #0284c7 100%);border-color:#0284c7;font-size:13.5px;font-weight:700;">
                     <span>+ ${tOrders('Add This Part to Current Sales# (Multi-Item Order)', '현재 Sales#에 이 파트 추가 (다중 품목 오더)')}</span>
                 </button>
                 <button type="button" class="btn btn-primary" id="btnSavePartsOrderOnly" style="width:100%;justify-content:center;padding:10px 14px;background:#1d4ed8;font-size:13.5px;font-weight:700;">
@@ -2647,6 +2781,11 @@ function renderNewOrderTabHtml(customers) {
     const docTheme = getDocTypeTheme(currentDocType);
     const poRefVal = isEdit ? (editingOrderData.po_reference || '') : '';
     const orderByVal = isEdit ? (editingOrderData.order_by || '') : '';
+    const editCustNameVal = isEdit ? (editingOrderData.customer_name || '') : '';
+    const editCustCardIdVal = isEdit ? (editingOrderData.customer_card_id || '') : '';
+    const editAddrTypeVal = isEdit ? (editingOrderData.address_type || '') : '';
+    const editShipToVal = isEdit ? (editingOrderData.ship_to || '') : '';
+    const editEmailVal = isEdit ? (editingOrderData.customer_email || '') : '';
     const invDateVal = currentDocType === 'INVOICE' ? todayStr : '-';
 
     return `
@@ -2703,7 +2842,7 @@ function renderNewOrderTabHtml(customers) {
                     <div style="display:flex; align-items:center; gap:8px; position:relative;">
                         <label for="ordCustomerSearchInput" style="font-weight:600; color:#334155; font-size:13px; white-space:nowrap; min-width:72px;">Customer:</label>
                         <div style="position:relative; flex:1;">
-                            <input type="text" id="ordCustomerSearchInput" autocomplete="off" placeholder="${tOrders('Type Customer Name or click Find...', '고객사명 검색 또는 Find 클릭...')}" style="width:100%; padding:6px 10px; border:1px solid #64748b; border-radius:4px; font-size:13px;">
+                            <input type="text" id="ordCustomerSearchInput" autocomplete="off" value="${escapeOrdersHtml(editCustNameVal)}" placeholder="${tOrders('Type Customer Name or click Find...', '고객사명 검색 또는 Find 클릭...')}" style="width:100%; padding:6px 10px; border:1px solid #64748b; border-radius:4px; font-size:13px;">
                             <div id="ordCustomerAutocompleteList" class="hidden" style="position:absolute; top:100%; left:0; right:0; z-index:350; background:#fff; border:1px solid #64748b; border-radius:4px; max-height:220px; overflow-y:auto; box-shadow:0 8px 20px rgba(15,23,42,0.18); margin-top:2px;">
                                 <!-- Live matching Customer contacts -->
                             </div>
@@ -2713,12 +2852,12 @@ function renderNewOrderTabHtml(customers) {
 
                     <div style="display:flex; align-items:center; gap:8px;">
                         <label for="ordCfno" style="font-weight:600; color:#334155; font-size:13px; white-space:nowrap; min-width:50px;">CFNO:</label>
-                        <input type="text" id="ordCfno" readonly placeholder="${tOrders('Auto Card ID', 'Card ID 자동입력')}" style="flex:1; width:100%; padding:6px 10px; border:1px solid #cbd5e1; border-radius:4px; font-size:13px; font-weight:600; background:#f8fafc; color:#0f172a;">
+                        <input type="text" id="ordCfno" readonly value="${escapeOrdersHtml(editCustCardIdVal)}" placeholder="${tOrders('Auto Card ID', 'Card ID 자동입력')}" style="flex:1; width:100%; padding:6px 10px; border:1px solid #cbd5e1; border-radius:4px; font-size:13px; font-weight:600; background:#f8fafc; color:#0f172a;">
                     </div>
 
                     <div style="display:flex; align-items:center; gap:8px;">
                         <label for="ordAddressType" style="font-weight:600; color:#334155; font-size:13px; white-space:nowrap; min-width:45px;">Type:</label>
-                        <input type="text" id="ordAddressType" readonly placeholder="${tOrders('Auto Address Type', '주소 Type 자동입력')}" style="flex:1; width:100%; padding:6px 10px; border:1px solid #cbd5e1; border-radius:4px; font-size:13px; background:#f8fafc; color:#0f172a;">
+                        <input type="text" id="ordAddressType" readonly value="${escapeOrdersHtml(editAddrTypeVal)}" placeholder="${tOrders('Auto Address Type', '주소 Type 자동입력')}" style="flex:1; width:100%; padding:6px 10px; border:1px solid #cbd5e1; border-radius:4px; font-size:13px; background:#f8fafc; color:#0f172a;">
                     </div>
                 </div>
 
@@ -2726,7 +2865,7 @@ function renderNewOrderTabHtml(customers) {
                 <div style="display:grid; grid-template-columns: 1.6fr 1fr 1fr; gap:14px; align-items:start; margin-bottom:12px;">
                     <div style="display:flex; align-items:flex-start; gap:8px;">
                         <label for="ordShipTo" style="font-weight:600; color:#334155; font-size:13px; white-space:nowrap; min-width:72px; padding-top:5px;">Ship to:</label>
-                        <textarea id="ordShipTo" rows="2" placeholder="${tOrders('Auto-loaded customer shipping address...', '고객사 배송지 주소 자동 입력...')}" style="flex:1; width:100%; padding:6px 10px; border:1px solid #94a3b8; border-radius:4px; font-size:13px; resize:vertical;"></textarea>
+                        <textarea id="ordShipTo" rows="2" placeholder="${tOrders('Auto-loaded customer shipping address...', '고객사 배송지 주소 자동 입력...')}" style="flex:1; width:100%; padding:6px 10px; border:1px solid #94a3b8; border-radius:4px; font-size:13px; resize:vertical;">${escapeOrdersHtml(editShipToVal)}</textarea>
                     </div>
 
                     <div style="display:flex; align-items:center; gap:8px; padding-top:2px;">
@@ -2736,7 +2875,7 @@ function renderNewOrderTabHtml(customers) {
 
                     <div style="display:flex; align-items:center; gap:8px; padding-top:6px;">
                         <label style="font-weight:600; color:#334155; font-size:13px; white-space:nowrap; min-width:45px;">E-mail:</label>
-                        <a href="#" id="ordCustomerEmailLink" style="color:#0284c7; font-size:13px; font-weight:600; text-decoration:none; word-break:break-all;">e-mail</a>
+                        <a href="${editEmailVal ? `mailto:${escapeOrdersHtml(editEmailVal)}` : '#'}" id="ordCustomerEmailLink" style="color:#0284c7; font-size:13px; font-weight:600; text-decoration:none; word-break:break-all;">${escapeOrdersHtml(editEmailVal || 'e-mail')}</a>
                     </div>
                 </div>
 
@@ -2758,7 +2897,7 @@ function renderNewOrderTabHtml(customers) {
                     </div>
 
                     <div style="display:flex; align-items:center; gap:10px; justify-content:flex-end;">
-                        <small id="ordSelectedCustomerHint" style="color:#64748b; font-size:12px; white-space:nowrap;">${tOrders('Select a Customer above', '상단에서 고객 선택')}</small>
+                        <small id="ordSelectedCustomerHint" style="color:#64748b; font-size:12px; white-space:nowrap;">${(isEdit && (editCustNameVal || editCustCardIdVal)) ? `<span style="color:#059669; font-weight:700;">✓ ${escapeOrdersHtml(editCustNameVal)}${editCustCardIdVal ? ` (${escapeOrdersHtml(editCustCardIdVal)})` : ''}</span>` : tOrders('Select a Customer above', '상단에서 고객 선택')}</small>
                         <button type="button" id="btnAddNewOrder" style="background:#006994; color:#ffffff; border:none; border-radius:4px; padding:7px 18px; font-size:13.5px; font-weight:700; cursor:pointer; white-space:nowrap;">Add New</button>
                     </div>
                 </div>
@@ -2891,7 +3030,7 @@ function renderNewOrderTabHtml(customers) {
                         <div id="ordBomPreviewBox" class="hidden"></div>
 
                         <!-- Add Product to Current Sales# Button (Supports multiple products per single Sales#) -->
-                        <button type="button" id="btnAddProductLineItem" style="width:100%; margin-bottom:10px; padding:10px 14px; border-radius:6px; border:1.5px dashed #0284c7; background:#f8fafc; color:#0369a1; font-size:13px; font-weight:800; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:6px;">
+                        <button type="button" class="btn btn-primary" id="btnAddProductLineItem" style="width:100%; margin-bottom:10px; justify-content:center; padding:10px 14px; background:linear-gradient(180deg, #0ea5e9 0%, #0284c7 100%); border-color:#0284c7; font-size:13.5px; font-weight:700;">
                             <span>+ ${tOrders('Add This Product to Current Sales# (Multi-Product Order)', '현재 Sales#에 이 제품 추가 (다중 제품 오더)')}</span>
                         </button>
 
@@ -2908,11 +3047,11 @@ function renderNewOrderTabHtml(customers) {
     `;
 }
 
-function applySelectedCustomerToOrderForm(customerOrCardId) {
+function applySelectedCustomerToOrderForm(customerOrCardId, fallbackOrderData = null) {
     let customer = customerOrCardId;
     if (typeof customerOrCardId === 'string') {
         const targetId = customerOrCardId.trim();
-        customer = getOnlyCustomerContacts().find(c => String(c.card_id || '').trim() === targetId)
+        customer = findCustomerContactForOrder(targetId, fallbackOrderData?.customer_name || '')
             || (window.ContactsModule && typeof window.ContactsModule.getCustomerByCardId === 'function'
                 ? window.ContactsModule.getCustomerByCardId(targetId)
                 : null);
@@ -3359,6 +3498,7 @@ function renderOrderListTabHtml(orders) {
                                 <th style="padding:7px 10px;">${tOrders('Product / Model', '제품 / 모델')}</th>
                                 <th style="padding:7px 10px;">${tOrders('Size (W × Drop) & Qty', '규격 및 수량')}</th>
                                 <th style="padding:7px 10px;">${tOrders('Colour / Fabric / Motor / Options', '컬러 / 원단 / 모터 / 옵션 세부사양')}</th>
+                                <th class="text-right" style="padding:7px 10px;">${tOrders('Price ($AUD)', '금액 ($AUD)')}</th>
                                 <th style="padding:7px 10px;">${tOrders('W/D', 'W/D')}</th>
                                 <th style="padding:7px 10px;">${tOrders('Stage', '공정')}</th>
                                 <th class="text-right" style="padding:7px 10px;">${tOrders('W/D Action', 'W/D 관리')}</th>
@@ -3393,10 +3533,18 @@ function renderOrderListTabHtml(orders) {
                                         </td>
                                         <td style="padding:8px 10px; color:#334155;">
                                             ${(it.product_code === 'Others' || it.product_code === 'Parts')
-                                                ? `<div><strong>Ex-GST:</strong> $${Number(it.subtotal || 0).toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · <strong>Total:</strong> <span style="color:#1d4ed8; font-weight:800;">$${Number(it.total_amount || 0).toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>${Number(it.discount_percent) > 0 ? ` · Disc ${it.discount_percent}%` : ''}</div>`
+                                                ? `<div><strong>Ex-GST:</strong> $${Number(it.subtotal || 0).toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${Number(it.discount_percent) > 0 ? ` · Disc ${it.discount_percent}%` : ''}</div>`
                                                 : `<div><strong>Frame:</strong> ${escapeOrdersHtml(it.frame_color || '-')} | <strong>Fabric:</strong> ${escapeOrdersHtml(it.fabric_spec || '-')} | <strong>Motor:</strong> ${escapeOrdersHtml(it.motor_type || '-')} (${escapeOrdersHtml(it.control_side || 'Right')})</div>`
                                             }
                                             ${extraDetails ? `<div style="font-size:11px; color:#64748b; margin-top:2px;">${escapeOrdersHtml(extraDetails)}</div>` : ''}
+                                        </td>
+                                        <td class="text-right" style="padding:8px 10px; white-space:nowrap;">
+                                            <div style="font-family:Consolas,monospace; font-weight:800; color:#0f172a; font-size:12.5px;">
+                                                $${Number(it.total_amount ?? o.total_amount ?? 0).toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                            </div>
+                                            <div style="font-size:10.5px; color:#64748b;">
+                                                Ex: $${Number(it.subtotal ?? (Number(it.total_amount ?? o.total_amount ?? 0) / 1.1)).toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                            </div>
                                         </td>
                                         <td style="padding:8px 10px; white-space:nowrap;">
                                             ${(it.product_code === 'Others' || it.product_code === 'Parts')
@@ -3959,12 +4107,28 @@ function renderCalcSpecControls() {
                                 </div>
                             </div>
                             ${hasTray ? `
-                                <div style="min-width:210px;">
+                                <div style="border-left:1px solid #cbd5e1; padding-left:18px;">
                                     <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Fabric Tray (FAMILY)</label>
-                                    <select id="calcFabricTraySelect" class="form-select" style="width:100%; padding:8px 12px; font-size:13px;">
-                                        <option value="no" ${s.fabricTray === 'no' ? 'selected' : ''}>No Fabric Tray</option>
-                                        <option value="yes" ${s.fabricTray === 'yes' ? 'selected' : ''}>Include Fabric Tray</option>
-                                    </select>
+                                    <div role="radiogroup" aria-label="Fabric Tray (FAMILY)" style="display:flex; flex-wrap:wrap; gap:8px;">
+                                        ${[
+                                            { val: 'no', label: 'None' },
+                                            { val: 'yes', label: 'Fabric Tray' }
+                                        ].map(opt => {
+                                            const isSelected = (s.fabricTray === 'yes' ? 'yes' : 'no') === opt.val;
+                                            return `
+                                                <button
+                                                    type="button"
+                                                    role="radio"
+                                                    aria-checked="${isSelected ? 'true' : 'false'}"
+                                                    class="ord-pill-btn calc-faa-tray-btn ${isSelected ? 'active' : ''}"
+                                                    data-tray="${opt.val}"
+                                                    style="min-width:104px;"
+                                                >
+                                                    ${opt.label}
+                                                </button>
+                                            `;
+                                        }).join('')}
+                                    </div>
                                 </div>
                             ` : ''}
                         </div>
@@ -4713,6 +4877,11 @@ function renderCalcBracketsBox() {
     const product = db.products[prodKey];
     const activeBrackets = getActiveBracketsForCalc(product);
 
+    const prevScrollEl = box.querySelector('.calc-brackets-scroll');
+    const prevScrollTop = (prevScrollEl && prevScrollEl.dataset.prodKey === prodKey)
+        ? prevScrollEl.scrollTop
+        : 0;
+
     if (!activeBrackets || activeBrackets.length === 0) {
         box.innerHTML = `
             <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -4722,6 +4891,20 @@ function renderCalcBracketsBox() {
         `;
         return;
     }
+
+    const computeWallAddonHintHtml = (b, isChecked, qty) => {
+        const isWallAddon = calcSpecState.category === 'FAA' && (b.id === 'wall_mount_bracket' || b.id === 'millennium_wall_bracket');
+        if (!isWallAddon) return '';
+        const wMm = Math.max(100, Math.round(Number(calcSpecState.widthMm) || 3500));
+        const baseWallQty = b.id === 'millennium_wall_bracket'
+            ? Math.max(2, Math.ceil(wMm / 1500))
+            : ((calcSpecState.faaModel === 'titan_open' || calcSpecState.faaModel === 'titan_trendy')
+                ? (wMm <= 2800 ? 2 : (Math.ceil(wMm / 1500) + 1))
+                : Math.max(2, Math.ceil(wMm / 1200)));
+        return isChecked
+            ? `<span class="calc-bracket-wall-hint" style="font-size:11px; color:#1d4ed8; font-weight:700; margin-left:4px;">(Base ${baseWallQty} + ${qty} = Total ${baseWallQty + qty})</span>`
+            : `<span class="calc-bracket-wall-hint" style="font-size:11px; color:#64748b; font-weight:500; margin-left:4px;">(Base ${baseWallQty} incl.)</span>`;
+    };
 
     let selectedCount = 0;
     let totalBracketCost = 0;
@@ -4734,32 +4917,20 @@ function renderCalcBracketsBox() {
             selectedCount++;
             totalBracketCost += sub;
         }
-        const isWallAddon = calcSpecState.category === 'FAA' && (b.id === 'wall_mount_bracket' || b.id === 'millennium_wall_bracket');
-        let wallAddonHint = '';
-        if (isWallAddon) {
-            const wMm = Math.max(100, Math.round(Number(calcSpecState.widthMm) || 3500));
-            const baseWallQty = b.id === 'millennium_wall_bracket'
-                ? Math.max(2, Math.ceil(wMm / 1500))
-                : ((calcSpecState.faaModel === 'titan_open' || calcSpecState.faaModel === 'titan_trendy')
-                    ? (wMm <= 2800 ? 2 : (Math.ceil(wMm / 1500) + 1))
-                    : Math.max(2, Math.ceil(wMm / 1200)));
-            wallAddonHint = isChecked
-                ? `<span style="font-size:11px; color:#1d4ed8; font-weight:700; margin-left:4px;">(Base ${baseWallQty} + ${qty} = Total ${baseWallQty + qty})</span>`
-                : `<span style="font-size:11px; color:#64748b; font-weight:500; margin-left:4px;">(Base ${baseWallQty} incl.)</span>`;
-        }
+        const wallAddonHint = computeWallAddonHintHtml(b, isChecked, qty);
         return `
-            <tr style="background:${isChecked ? '#eff6ff' : '#ffffff'}; border-bottom:1px solid #e2e8f0;">
+            <tr class="calc-bracket-row" data-bracket-id="${b.id}" style="background:${isChecked ? '#eff6ff' : '#ffffff'}; border-bottom:1px solid #e2e8f0;">
                 <td style="padding:5px 8px;">
-                    <label style="display:flex; align-items:center; gap:7px; cursor:pointer; font-size:12px; font-weight:${isChecked ? '700' : '500'}; color:#0f172a;">
+                    <label class="calc-bracket-label" style="display:flex; align-items:center; gap:7px; cursor:pointer; font-size:12px; font-weight:${isChecked ? '700' : '500'}; color:#0f172a;">
                         <input type="checkbox" class="calc-bracket-cb" data-bracket-id="${b.id}" ${isChecked ? 'checked' : ''}>
-                        <span>${escapeOrdersHtml(b.name)}${wallAddonHint}</span>
+                        <span class="calc-bracket-name-wrap">${escapeOrdersHtml(b.name)}${wallAddonHint}</span>
                     </label>
                 </td>
                 <td class="text-right" style="padding:5px 8px; font-size:12px; color:#475569; white-space:nowrap;">$${b.price}${b.unit ? '/' + b.unit : ''}</td>
                 <td class="text-center" style="padding:5px 8px; width:74px;">
                     <input type="number" class="calc-bracket-qty" data-bracket-id="${b.id}" min="1" max="99" value="${qty}" ${isChecked ? '' : 'disabled'} style="width:56px; padding:3px 6px; border:1px solid #94a3b8; border-radius:4px; text-align:center; font-size:12px; background:${isChecked ? '#fff' : '#f1f5f9'};">
                 </td>
-                <td class="text-right" style="padding:5px 8px; font-size:12px; font-weight:700; color:${isChecked ? '#1d4ed8' : '#94a3b8'}; white-space:nowrap;">
+                <td class="text-right calc-bracket-sub" style="padding:5px 8px; font-size:12px; font-weight:700; color:${isChecked ? '#1d4ed8' : '#94a3b8'}; white-space:nowrap;">
                     +$${sub.toLocaleString()}
                 </td>
             </tr>
@@ -4769,11 +4940,11 @@ function renderCalcBracketsBox() {
     box.innerHTML = `
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
             <strong style="font-size:12.5px; color:#0f172a;">${tOrders('Additional Brackets & Extras (Multi-Select + Qty)', '추가 브라켓 및 부자재 (복수 선택 + 수량)')}</strong>
-            <span class="badge" style="background:${selectedCount > 0 ? '#dbeafe' : '#e2e8f0'}; color:${selectedCount > 0 ? '#1d4ed8' : '#475569'}; font-weight:700;">
+            <span id="calcBracketsSummaryBadge" class="badge" style="background:${selectedCount > 0 ? '#dbeafe' : '#e2e8f0'}; color:${selectedCount > 0 ? '#1d4ed8' : '#475569'}; font-weight:700;">
                 ${selectedCount} selected (+$${totalBracketCost.toLocaleString()})
             </span>
         </div>
-        <div style="max-height:210px; overflow-y:auto; border:1px solid #cbd5e1; border-radius:6px; background:#fff;">
+        <div class="calc-brackets-scroll" data-prod-key="${escapeOrdersHtml(prodKey)}" style="max-height:210px; overflow-y:auto; border:1px solid #cbd5e1; border-radius:6px; background:#fff;">
             <table class="erp-table" style="font-size:12px; margin:0;">
                 <thead>
                     <tr>
@@ -4790,6 +4961,64 @@ function renderCalcBracketsBox() {
         </div>
     `;
 
+    const nextScrollEl = box.querySelector('.calc-brackets-scroll');
+    if (nextScrollEl && prevScrollTop > 0) {
+        nextScrollEl.scrollTop = prevScrollTop;
+    }
+
+    const syncBracketsUiInPlace = (targetBid, syncQtyInputValue = false) => {
+        let selCnt = 0;
+        let totCost = 0;
+        activeBrackets.forEach(b => {
+            const q = Number(calcSpecState.selectedBrackets[b.id]) || 0;
+            if (q > 0) {
+                selCnt++;
+                totCost += b.price * q;
+            }
+        });
+
+        const badgeEl = box.querySelector('#calcBracketsSummaryBadge');
+        if (badgeEl) {
+            badgeEl.textContent = `${selCnt} selected (+$${totCost.toLocaleString()})`;
+            badgeEl.style.background = selCnt > 0 ? '#dbeafe' : '#e2e8f0';
+            badgeEl.style.color = selCnt > 0 ? '#1d4ed8' : '#475569';
+        }
+
+        if (!targetBid) return;
+        const bObj = activeBrackets.find(item => item.id === targetBid);
+        const rowEl = box.querySelector(`.calc-bracket-row[data-bracket-id="${targetBid}"]`);
+        if (!bObj || !rowEl) return;
+
+        const savedQty = calcSpecState.selectedBrackets[targetBid];
+        const isChecked = Number(savedQty) > 0;
+        const qty = isChecked ? Number(savedQty) : 1;
+        const sub = isChecked ? bObj.price * qty : 0;
+
+        rowEl.style.background = isChecked ? '#eff6ff' : '#ffffff';
+        const labelEl = rowEl.querySelector('.calc-bracket-label');
+        if (labelEl) labelEl.style.fontWeight = isChecked ? '700' : '500';
+
+        const nameWrapEl = rowEl.querySelector('.calc-bracket-name-wrap');
+        if (nameWrapEl) {
+            nameWrapEl.innerHTML = `${escapeOrdersHtml(bObj.name)}${computeWallAddonHintHtml(bObj, isChecked, qty)}`;
+        }
+
+        const qtyEl = rowEl.querySelector('.calc-bracket-qty');
+        if (qtyEl) {
+            qtyEl.disabled = !isChecked;
+            qtyEl.style.background = isChecked ? '#fff' : '#f1f5f9';
+            if (syncQtyInputValue || !isChecked) {
+                qtyEl.value = String(qty);
+            }
+        }
+
+        const subEl = rowEl.querySelector('.calc-bracket-sub');
+        if (subEl) {
+            subEl.textContent = `+$${sub.toLocaleString()}`;
+            subEl.style.color = isChecked ? '#1d4ed8' : '#94a3b8';
+        }
+    };
+
     box.querySelectorAll('.calc-bracket-cb').forEach(cb => {
         cb.addEventListener('change', () => {
             const bid = cb.dataset.bracketId;
@@ -4799,7 +5028,7 @@ function renderCalcBracketsBox() {
             } else {
                 delete calcSpecState.selectedBrackets[bid];
             }
-            renderCalcBracketsBox();
+            syncBracketsUiInPlace(bid, false);
             recalculateNewOrderForm('spec');
         });
     });
@@ -4809,12 +5038,17 @@ function renderCalcBracketsBox() {
             const bid = inp.dataset.bracketId;
             if (calcSpecState.selectedBrackets[bid] !== undefined) {
                 calcSpecState.selectedBrackets[bid] = Math.max(1, parseInt(inp.value, 10) || 1);
+                syncBracketsUiInPlace(bid, false);
                 recalculateNewOrderForm('spec');
             }
         });
         inp.addEventListener('change', () => {
-            renderCalcBracketsBox();
-            recalculateNewOrderForm('spec');
+            const bid = inp.dataset.bracketId;
+            if (calcSpecState.selectedBrackets[bid] !== undefined) {
+                calcSpecState.selectedBrackets[bid] = Math.max(1, parseInt(inp.value, 10) || 1);
+                syncBracketsUiInPlace(bid, true);
+                recalculateNewOrderForm('spec');
+            }
         });
     });
 }
@@ -4881,6 +5115,17 @@ function bindCalcSpecControlEvents() {
             const ledVal = btn.dataset.led || 'none';
             if (s.faaLed === ledVal) return;
             s.faaLed = ledVal;
+            renderCalcSpecControls();
+            recalculateNewOrderForm('spec');
+        });
+    });
+
+    // FAA Radio Pill Buttons: Fabric Tray (None / Fabric Tray)
+    document.querySelectorAll('.calc-faa-tray-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const trayVal = btn.dataset.tray === 'yes' ? 'yes' : 'no';
+            if (s.fabricTray === trayVal) return;
+            s.fabricTray = trayVal;
             renderCalcSpecControls();
             recalculateNewOrderForm('spec');
         });
@@ -5296,7 +5541,6 @@ function bindCalcSpecControlEvents() {
     }
     bindVal('ordControlSide', 'controlSide', false, false);
     bindVal('calcFaaLedSelect', 'faaLed', false, false);
-    bindVal('calcFabricTraySelect', 'fabricTray', false, false);
     const faaValChk = document.getElementById('calcFaaValanceChk');
     if (faaValChk) {
         faaValChk.addEventListener('change', () => {
@@ -5585,10 +5829,14 @@ function computeSystemCalculatorPricing(manualDiscRate) {
         }
     }
 
-    const basePrice = priceMatrix && priceMatrix[matchedProj] ? (priceMatrix[matchedProj][matchedWidth] || 0) : 0;
-    if (!basePrice || basePrice <= 0) {
+    const autoBasePrice = priceMatrix && priceMatrix[matchedProj] ? (priceMatrix[matchedProj][matchedWidth] || 0) : 0;
+    if (!autoBasePrice || autoBasePrice <= 0) {
         return { valid: false, error: `Size ${matchedWidth} × ${matchedProj}mm is not available (N/A) for ${product.name}.` };
     }
+    const hasManualBase = s.manualBasePrice !== null && s.manualBasePrice !== undefined && s.manualBasePrice !== ''
+        && Number.isFinite(Number(s.manualBasePrice)) && Number(s.manualBasePrice) >= 0;
+    const basePrice = hasManualBase ? Math.round(Number(s.manualBasePrice) * 100) / 100 : autoBasePrice;
+    const isManualBasePrice = hasManualBase && Math.abs(basePrice - autoBasePrice) > 0.005;
 
     const widthIndex = validWidths.indexOf(matchedWidth);
     const sqm = (rawWidth / 1000) * (rawProj / 1000);
@@ -5797,6 +6045,8 @@ function computeSystemCalculatorPricing(manualDiscRate) {
         sqm,
         bladeInfo,
         basePrice,
+        autoBasePrice,
+        isManualBasePrice,
         totalDiscountRate,
         discountAmount,
         netBasePrice,
@@ -5829,13 +6079,22 @@ function recalculateNewOrderForm(triggerSource = '') {
     if (!custSelect || !discInput) return null;
 
     const cardId = (custSelect.value || '').trim();
+    const typedCustName = (document.getElementById('ordCustomerSearchInput')?.value || '').trim();
     const mappedProdCode = getMappedDiscountProductCode();
-    const customer = window.ContactsModule ? window.ContactsModule.getCustomerByCardId(cardId) : null;
+    const customer = findCustomerContactForOrder(cardId, typedCustName)
+        || (window.ContactsModule ? window.ContactsModule.getCustomerByCardId(cardId) : null);
+
+    if (triggerSource === 'product') {
+        calcSpecState.manualBasePrice = null;
+    }
 
     if (triggerSource === 'customer' || triggerSource === 'product' || triggerSource === '') {
-        const autoDisc = (cardId && window.ContactsModule)
-            ? window.ContactsModule.getCustomerDiscount(cardId, mappedProdCode)
-            : 0;
+        const resolvedCardId = customer?.card_id || cardId;
+        const autoDisc = (customer && customer.discounts && customer.discounts[mappedProdCode] !== undefined)
+            ? (parseFloat(customer.discounts[mappedProdCode]) || 0)
+            : ((resolvedCardId && window.ContactsModule)
+                ? window.ContactsModule.getCustomerDiscount(resolvedCardId, mappedProdCode)
+                : 0);
         discInput.value = autoDisc;
     }
 
@@ -5853,6 +6112,18 @@ function recalculateNewOrderForm(triggerSource = '') {
             bannerEl.innerHTML = `
                 <div style="font-size:12px; color:#334155; margin-bottom:8px; line-height:1.45;">
                     <strong style="color:#0f172a;">${escapeOrdersHtml(customer.name)}</strong> (${escapeOrdersHtml(customer.card_id)}) · Type: <strong style="color:#0f172a;">${escapeOrdersHtml(customer.address_type || 'Office')}</strong> · Balance: <strong style="color:#0f172a;">$${Number(customer.ar_balance || 0).toFixed(2)}</strong> · Credit Limit: <strong style="color:#0f172a;">$${Number(customer.credit_limit || 0).toFixed(2)}</strong>
+                </div>
+                <div style="display:flex; align-items:flex-start; gap:8px; flex-wrap:wrap;">
+                    <strong style="font-size:12px; color:#0f172a; padding-top:3px;">${tOrders('Registered Product Discounts:', '등록 품목별 할인율:')}</strong>
+                    <div style="display:flex; flex-wrap:wrap; gap:5px; flex:1; min-width:180px;">${badges}</div>
+                </div>
+            `;
+        } else if (editingOrderId && editingOrderData && (typedCustName || editingOrderData.customer_name)) {
+            const fallbackName = typedCustName || editingOrderData.customer_name;
+            const fallbackId = cardId || editingOrderData.customer_card_id || '';
+            bannerEl.innerHTML = `
+                <div style="font-size:12px; color:#334155; margin-bottom:8px; line-height:1.45;">
+                    <strong style="color:#0f172a;">${escapeOrdersHtml(fallbackName)}</strong>${fallbackId ? ` (${escapeOrdersHtml(fallbackId)})` : ''} · Type: <strong style="color:#0f172a;">${escapeOrdersHtml(editingOrderData.address_type || 'Office')}</strong>
                 </div>
                 <div style="display:flex; align-items:flex-start; gap:8px; flex-wrap:wrap;">
                     <strong style="font-size:12px; color:#0f172a; padding-top:3px;">${tOrders('Registered Product Discounts:', '등록 품목별 할인율:')}</strong>
@@ -6120,16 +6391,7 @@ function recalculateNewOrderForm(triggerSource = '') {
             ? `${res.product.name} — ${calcSpecState.louvreModel === 'louvre_flex' ? getLouvreFlexModuleByWidth(res.rawWidth).label : 'SINGLE MODULE'}`
             : `${res.product.name}${calcSpecState.category === 'FAA' ? ` (${calcSpecState.supplyType === 'kit' ? 'KIT' : 'Complete'})` : ''}`;
 
-        priceBoxEl.innerHTML = `
-            <div style="font-size:12px; font-weight:800; color:#1e40af; margin-bottom:8px; padding-bottom:6px; border-bottom:1px solid #cbd5e1; display:flex; justify-content:space-between; align-items:center;">
-                <span>${escapeOrdersHtml(resolvedModelDisplay)}</span>
-                <span style="background:#dbeafe; color:#1d4ed8; padding:2px 8px; border-radius:4px;">Tier: ${res.matchedWidth} × ${res.matchedProj} mm</span>
-            </div>
-
-            <div style="display:flex; justify-content:space-between; margin-bottom:4px; font-size:12.5px;">
-                <span>Base System Price (${res.matchedWidth}×${res.matchedProj}):</span>
-                <strong>$${fmt(res.basePrice)}</strong>
-            </div>
+        const breakdownHtml = `
             ${liveArmLengthLineHtml}
             ${liveOverhangLineHtml}
             ${liveModuleSizeLineHtml}
@@ -6213,6 +6475,88 @@ function recalculateNewOrderForm(triggerSource = '') {
                 <span style="color:#2563eb;">$${fmt(totalAmount)}</span>
             </div>
         `;
+
+        const existingBreakdownEl = document.getElementById('ordLivePriceBreakdownBody');
+        const existingBaseInp = document.getElementById('ordManualBasePriceInput');
+        if (triggerSource === 'manual_base_price' && existingBreakdownEl && existingBaseInp) {
+            existingBreakdownEl.innerHTML = breakdownHtml;
+            const autoHintEl = document.getElementById('ordManualBaseAutoHint');
+            if (autoHintEl) {
+                autoHintEl.textContent = res.isManualBasePrice ? `Auto: $${fmt(res.autoBasePrice)}` : '';
+                autoHintEl.style.display = res.isManualBasePrice ? 'inline-block' : 'none';
+            }
+            const resetBtnEl = document.getElementById('btnResetManualBasePrice');
+            if (resetBtnEl) {
+                resetBtnEl.style.display = res.isManualBasePrice ? 'inline-flex' : 'none';
+            }
+            existingBaseInp.style.borderColor = res.isManualBasePrice ? '#f59e0b' : '#cbd5e1';
+            existingBaseInp.style.background = res.isManualBasePrice ? '#fffbeb' : '#ffffff';
+            existingBaseInp.style.color = res.isManualBasePrice ? '#b45309' : '#0f172a';
+        } else {
+            priceBoxEl.innerHTML = `
+                <div style="font-size:12px; font-weight:800; color:#1e40af; margin-bottom:8px; padding-bottom:6px; border-bottom:1px solid #cbd5e1; display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+                    <span>${escapeOrdersHtml(resolvedModelDisplay)}</span>
+                    <span style="background:#dbeafe; color:#1d4ed8; padding:2px 8px; border-radius:4px;">Tier: ${res.matchedWidth} × ${res.matchedProj} mm</span>
+                </div>
+
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px; font-size:12.5px;">
+                    <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                        <span>Base System Price (${res.matchedWidth}×${res.matchedProj}):</span>
+                        <span id="ordManualBaseAutoHint" style="display:${res.isManualBasePrice ? 'inline-block' : 'none'}; font-size:11px; font-weight:700; color:#b45309; background:#fef3c7; border:1px solid #fcd34d; border-radius:4px; padding:0 5px;">${res.isManualBasePrice ? `Auto: $${fmt(res.autoBasePrice)}` : ''}</span>
+                    </div>
+                    <div style="display:inline-flex; align-items:center; gap:4px; flex-shrink:0;">
+                        <button type="button" id="btnResetManualBasePrice" title="${tOrders(`Reset to table price ($${fmt(res.autoBasePrice)})`, `기본 테이블 가격($${fmt(res.autoBasePrice)})으로 복원`)}" style="display:${res.isManualBasePrice ? 'inline-flex' : 'none'}; align-items:center; justify-content:center; width:22px; height:26px; border-radius:5px; border:1px solid #fcd34d; background:#fef3c7; color:#b45309; font-weight:800; font-size:12px; cursor:pointer; padding:0;">↺</button>
+                        <span style="font-weight:800; color:#334155;">$</span>
+                        <input type="number" id="ordManualBasePriceInput" step="0.01" min="0" value="${res.basePrice.toFixed(2)}" title="${tOrders('Click to override Base System Price', '클릭하여 시스템 기본 가격을 임의 수정')}" style="width:104px; padding:3px 7px; border:1.5px solid ${res.isManualBasePrice ? '#f59e0b' : '#cbd5e1'}; border-radius:6px; font-family:Consolas,monospace; font-size:13px; font-weight:800; text-align:right; color:${res.isManualBasePrice ? '#b45309' : '#0f172a'}; background:${res.isManualBasePrice ? '#fffbeb' : '#ffffff'};">
+                    </div>
+                </div>
+                <div id="ordLivePriceBreakdownBody">
+                    ${breakdownHtml}
+                </div>
+            `;
+
+            const manualBaseInp = document.getElementById('ordManualBasePriceInput');
+            if (manualBaseInp) {
+                manualBaseInp.addEventListener('input', () => {
+                    const rawStr = String(manualBaseInp.value || '').trim();
+                    if (rawStr === '') {
+                        calcSpecState.manualBasePrice = null;
+                    } else {
+                        const parsed = parseFloat(rawStr);
+                        if (!isNaN(parsed) && parsed >= 0) {
+                            calcSpecState.manualBasePrice = Math.round(parsed * 100) / 100;
+                        }
+                    }
+                    recalculateNewOrderForm('manual_base_price');
+                });
+                manualBaseInp.addEventListener('blur', () => {
+                    const rawStr = String(manualBaseInp.value || '').trim();
+                    const parsed = parseFloat(rawStr);
+                    if (rawStr === '' || isNaN(parsed) || parsed < 0) {
+                        calcSpecState.manualBasePrice = null;
+                        recalculateNewOrderForm('spec');
+                    } else {
+                        const rounded = Math.round(parsed * 100) / 100;
+                        calcSpecState.manualBasePrice = Math.abs(rounded - res.autoBasePrice) <= 0.005 ? null : rounded;
+                        manualBaseInp.value = rounded.toFixed(2);
+                        recalculateNewOrderForm('manual_base_price');
+                    }
+                });
+                manualBaseInp.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
+                        manualBaseInp.blur();
+                    }
+                });
+            }
+            const resetBaseBtn = document.getElementById('btnResetManualBasePrice');
+            if (resetBaseBtn) {
+                resetBaseBtn.addEventListener('click', () => {
+                    calcSpecState.manualBasePrice = null;
+                    recalculateNewOrderForm('spec');
+                });
+            }
+        }
     }
 
     if (bomBoxEl) {
@@ -6306,6 +6650,12 @@ function recalculateNewOrderForm(triggerSource = '') {
         valance_type: valanceTypeVal,
         valance_length_mm: valanceLengthVal,
         valance_summary: valanceSummary,
+        fabric_tray: (calcSpecState.category === 'FAA' && res.product?.fabricTray)
+            ? (calcSpecState.fabricTray === 'yes' ? 'yes' : 'no')
+            : '',
+        fabric_tray_summary: (calcSpecState.category === 'FAA' && res.product?.fabricTray && calcSpecState.fabricTray === 'yes')
+            ? 'Fabric Tray'
+            : '',
         dispatch_type: calcSpecState.dispatchType || '',
         frame_color: res.pcLabel,
         fabric_spec: res.fabricLabel,
@@ -6316,6 +6666,8 @@ function recalculateNewOrderForm(triggerSource = '') {
         sensors_summary: res.selectedSensors.join(', '),
         led_summary: res.ledLabel,
         qty,
+        manual_base_price: res.isManualBasePrice ? res.basePrice : null,
+        auto_base_price: res.autoBasePrice,
         unit_price: res.unitNetExGst,
         discount_percent: res.totalDiscountRate,
         discount_amount: Number((res.discountAmount * qty).toFixed(2)),
@@ -6557,6 +6909,8 @@ function addProductLineItemToCurrentSalesOrder() {
         valance_type: calc.valance_type,
         valance_length_mm: calc.valance_length_mm,
         valance_summary: calc.valance_summary,
+        fabric_tray: calc.fabric_tray || '',
+        fabric_tray_summary: calc.fabric_tray_summary || '',
         dispatch_type: calc.dispatch_type,
         frame_color: calc.frame_color,
         fabric_spec: calc.fabric_spec,
@@ -6567,6 +6921,8 @@ function addProductLineItemToCurrentSalesOrder() {
         sensors_summary: calc.sensors_summary,
         led_summary: calc.led_summary,
         qty: calc.qty,
+        manual_base_price: calc.manual_base_price ?? null,
+        auto_base_price: calc.auto_base_price ?? null,
         unit_price: calc.unit_price,
         discount_percent: calc.discount_percent,
         discount_amount: calc.discount_amount,
@@ -6582,6 +6938,8 @@ function addProductLineItemToCurrentSalesOrder() {
     calcSpecState.selectedBrackets = {};
     calcSpecState.selectedSensors = {};
     calcSpecState.faaLed = 'none';
+    calcSpecState.fabricTray = 'no';
+    calcSpecState.manualBasePrice = null;
     calcSpecState.faaValance = false;
     calcSpecState.faaValanceType = 'Straight';
     calcSpecState.faaValanceLength = '180';
@@ -6642,10 +7000,16 @@ async function createNewOrderRecord(autoGenerateJob = false) {
     }
 
     const custId = calc ? calc.customer_card_id : (document.getElementById('ordCustomerSelect')?.value || '');
+    const typedCustName = (document.getElementById('ordCustomerSearchInput')?.value || '').trim();
 
-    // Validate that a valid Customer from Contacts (Category = Customer) is selected
-    const validCustomers = getOnlyCustomerContacts();
-    const matchedCust = validCustomers.find(c => c.card_id === custId);
+    // Validate that a valid Customer from Contacts is selected (with Edit-mode preserved customer fallback)
+    let matchedCust = findCustomerContactForOrder(custId, typedCustName);
+    if (!matchedCust && editingOrderId && editingOrderData && (typedCustName || editingOrderData.customer_name)) {
+        matchedCust = {
+            card_id: custId || editingOrderData.customer_card_id || '',
+            name: typedCustName || editingOrderData.customer_name
+        };
+    }
     if (!matchedCust) {
         alert(tOrders(
             'Please select a Customer first before saving the order.',
@@ -6698,6 +7062,8 @@ async function createNewOrderRecord(autoGenerateJob = false) {
                 valance_type: calc.valance_type,
                 valance_length_mm: calc.valance_length_mm,
                 valance_summary: calc.valance_summary,
+                fabric_tray: calc.fabric_tray || '',
+                fabric_tray_summary: calc.fabric_tray_summary || '',
                 dispatch_type: calcSpecState.dispatchType,
                 frame_color: calc.frame_color,
                 fabric_spec: calc.fabric_spec,
@@ -6708,6 +7074,8 @@ async function createNewOrderRecord(autoGenerateJob = false) {
                 sensors_summary: calc.sensors_summary,
                 led_summary: calc.led_summary,
                 qty: calc.qty,
+                manual_base_price: calc.manual_base_price ?? null,
+                auto_base_price: calc.auto_base_price ?? null,
                 unit_price: calc.unit_price,
                 discount_percent: calc.discount_percent,
                 discount_amount: calc.discount_amount,
@@ -6764,6 +7132,8 @@ async function createNewOrderRecord(autoGenerateJob = false) {
             valance_type: calc.valance_type,
             valance_length_mm: calc.valance_length_mm,
             valance_summary: calc.valance_summary,
+            fabric_tray: calc.fabric_tray || '',
+            fabric_tray_summary: calc.fabric_tray_summary || '',
             dispatch_type: calcSpecState.dispatchType,
             frame_color: calc.frame_color,
             fabric_spec: calc.fabric_spec,
@@ -6774,6 +7144,8 @@ async function createNewOrderRecord(autoGenerateJob = false) {
             sensors_summary: calc.sensors_summary,
             led_summary: calc.led_summary,
             qty: calc.qty,
+            manual_base_price: calc.manual_base_price ?? null,
+            auto_base_price: calc.auto_base_price ?? null,
             unit_price: calc.unit_price,
             discount_percent: calc.discount_percent,
             discount_amount: calc.discount_amount,
@@ -6832,12 +7204,16 @@ async function createNewOrderRecord(autoGenerateJob = false) {
         valance_type: firstItem.valance_type || 'No Valance',
         valance_length_mm: firstItem.valance_length_mm || '',
         valance_summary: firstItem.valance_summary || '',
+        fabric_tray: firstItem.fabric_tray || '',
+        fabric_tray_summary: firstItem.fabric_tray_summary || '',
         dispatch_type: calcSpecState.dispatchType,
         frame_color: firstItem.frame_color,
         fabric_spec: firstItem.fabric_spec,
         motor_type: firstItem.motor_type,
         control_side: firstItem.control_side,
         qty: sumQty,
+        manual_base_price: firstItem.manual_base_price ?? null,
+        auto_base_price: firstItem.auto_base_price ?? null,
         unit_price: firstItem.unit_price,
         discount_percent: firstItem.discount_percent,
         subtotal: sumSubtotal,
@@ -7126,6 +7502,7 @@ function openSalesOrderDetailModal(orderId) {
                                     <div>Frame: <strong>${escapeOrdersHtml(it.frame_color || '-')}</strong> · Control: <strong>${escapeOrdersHtml(it.control_side || '-')}</strong></div>
                                     <div style="color:#475569;">Fabric: ${escapeOrdersHtml(it.fabric_spec || '-')}</div>
                                     ${it.valance_summary ? `<div style="color:#1d4ed8; font-weight:700;">${escapeOrdersHtml(it.valance_summary)}</div>` : ''}
+                                    ${it.fabric_tray === 'yes' ? `<div style="color:#0369a1; font-weight:700;">Fabric Tray: Included</div>` : ''}
                                     <div style="color:#0284c7;">Motor: ${escapeOrdersHtml(it.motor_type || '-')}</div>
                                     ${it.brackets_summary ? `<div style="color:#334155;">Brackets: ${escapeOrdersHtml(it.brackets_summary)}</div>` : ''}
                                     ${it.sensors_summary ? `<div style="color:#334155;">Sensors: ${escapeOrdersHtml(it.sensors_summary)}</div>` : ''}
@@ -7361,6 +7738,8 @@ function generateJobSheetForOrder(orderId, openModalImmediately = true, itemInde
             valance_type: specSource.valance_type || '',
             valance_length_mm: specSource.valance_length_mm ?? null,
             valance_summary: specSource.valance_summary || '',
+            fabric_tray: specSource.fabric_tray || '',
+            fabric_tray_summary: specSource.fabric_tray_summary || '',
             dispatch_type: order.dispatch_type || specSource.dispatch_type || '',
             frame_color: specSource.frame_color,
             fabric_spec: specSource.fabric_spec,
@@ -8235,7 +8614,10 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    setTimeout(() => loadOrdersFromSupabase(), 400);
+    setTimeout(() => {
+        syncContactsFromSupabaseForOrders();
+        loadOrdersFromSupabase();
+    }, 400);
 
     window.addEventListener('erp-data-changed', (e) => {
         if (e.detail && e.detail.source === 'orders') return;

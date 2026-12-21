@@ -100,20 +100,51 @@ function updateDbStatusUI(cloudConnected, fallbackMessage = '') {
 // ============================================================
 // 2. Data Load & CRUD (Supabase + LocalStorage + ERPState Sync)
 // ============================================================
+async function fetchAllContactsFromSupabase(client) {
+    const PAGE_SIZE = 1000;
+    const allRows = [];
+    const seenKeys = new Set();
+    let from = 0;
+    while (true) {
+        const { data, error } = await client
+            .from('contacts')
+            .select('*')
+            .order('created_at', { ascending: false })
+            .order('id', { ascending: true })
+            .range(from, from + PAGE_SIZE - 1);
+        if (error) return { data: null, error };
+        if (!Array.isArray(data) || data.length === 0) break;
+        data.forEach(row => {
+            const key = row && (row.id !== undefined && row.id !== null ? `id:${row.id}` : `cid:${String(row.card_id || '').trim().toLowerCase()}`);
+            if (key && seenKeys.has(key)) return;
+            if (key) seenKeys.add(key);
+            allRows.push(row);
+        });
+        if (data.length < PAGE_SIZE) break;
+        from += PAGE_SIZE;
+    }
+    return { data: allRows, error: null };
+}
+
 async function loadContacts() {
     if (isCloudMode && supabaseClient) {
         try {
-            const { data, error } = await supabaseClient
-                .from('contacts')
-                .select('*')
-                .order('created_at', { ascending: false });
+            const { data, error } = await fetchAllContactsFromSupabase(supabaseClient);
 
             if (error) {
                 updateDbStatusUI(false, tContacts('Local Mode (Run SQL Schema for Cloud)', 'SQL 스키마 실행 대기중 (로컬 표시)'));
                 contactsList = getLocalContacts();
             } else if (Array.isArray(data) && data.length > 0) {
                 updateDbStatusUI(true);
-                contactsList = data;
+                const prevLocal = getLocalContacts();
+                const localById = new Map();
+                prevLocal.forEach(c => {
+                    if (c && c.card_id) localById.set(String(c.card_id).trim().toLowerCase(), c);
+                });
+                contactsList = data.map(c => {
+                    const loc = c && c.card_id ? localById.get(String(c.card_id).trim().toLowerCase()) : null;
+                    return (loc && loc.start_date && !c.start_date) ? { ...c, start_date: loc.start_date } : c;
+                });
                 saveLocalContacts(contactsList);
             } else {
                 contactsList = getLocalContacts();

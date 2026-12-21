@@ -398,14 +398,16 @@
         return `<td${extraCls ? ` class="${extraCls}"` : ''} style="padding:2px 3px; background:#fff;" data-wd-profile-img-sku="${esc(sku)}" data-wd-profile-img-kw="${esc(kw)}" data-wd-img-compact="1" data-wd-img-kind="${esc(kind)}">${innerHtml}</td>`;
     }
 
-    function renderProfileImgInnerHtml(sku, fallbackKeyword = '', compact = false, expectedKind = '') {
+    function renderProfileImgInnerHtml(sku, fallbackKeyword = '', compact = false, expectedKind = '', sizeVariant = '') {
         const imgUrl = resolveProfileImageUrl(sku, fallbackKeyword, expectedKind);
         if (!imgUrl) {
             return `<span style="color:#94a3b8; font-size:9.5px; font-weight:700;">-</span>`;
         }
-        const sizeStyle = compact
-            ? 'width:38px; height:26px;'
-            : 'width:46px; height:36px;';
+        const sizeStyle = sizeVariant === 'faa-part'
+            ? 'width:68px; height:44px;'
+            : (compact
+                ? 'width:38px; height:26px;'
+                : 'width:46px; height:36px;');
         return `<img src="${esc(imgUrl)}" alt="${esc(sku || fallbackKeyword || 'Item')}" style="${sizeStyle} object-fit:contain; display:block; margin:0 auto; background:#fff;">`;
     }
 
@@ -460,7 +462,7 @@
     function renderPartThumbTd(p, d) {
         const sku = (p && (p.code || p.imgSku)) || resolvePartDefaultImgSku(p?.name, d);
         const kw = (p && (p.imgKw || p.name)) || '';
-        return `<td style="padding:2px 3px; background:#fff;" data-wd-profile-img-sku="${esc(sku || '')}" data-wd-profile-img-kw="${esc(kw)}" data-wd-img-compact="1" data-wd-img-kind="PART">${renderProfileImgInnerHtml(sku, kw, true, 'PART')}</td>`;
+        return `<td style="padding:2px 3px; background:#fff;" data-wd-profile-img-sku="${esc(sku || '')}" data-wd-profile-img-kw="${esc(kw)}" data-wd-img-size="faa-part" data-wd-img-kind="PART">${renderProfileImgInnerHtml(sku, kw, false, 'PART', 'faa-part')}</td>`;
     }
 
     function getWorkDirectionSupabaseClient() {
@@ -540,12 +542,13 @@
             const sku = td.getAttribute('data-wd-profile-img-sku') || '';
             const kw = td.getAttribute('data-wd-profile-img-kw') || '';
             const compact = td.getAttribute('data-wd-img-compact') === '1';
+            const sizeVariant = td.getAttribute('data-wd-img-size') || '';
             const kind = td.getAttribute('data-wd-img-kind') || '';
             const imgUrl = resolveProfileImageUrl(sku, kw, kind);
             if (imgUrl) {
                 const existingImg = td.querySelector('img');
                 if (!existingImg || existingImg.getAttribute('src') !== imgUrl) {
-                    td.innerHTML = renderProfileImgInnerHtml(sku, kw, compact, kind);
+                    td.innerHTML = renderProfileImgInnerHtml(sku, kw, compact, kind, sizeVariant);
                 }
             }
         });
@@ -1604,6 +1607,260 @@
             partLeft,
             partRight,
             pcItems
+        };
+    }
+
+    // =========================================================================
+    // TRUSCREEN ENGINEERING ENGINE (Zip Track Outdoor Blind — Spring / Manual / Motorised)
+    // Exact formulas derived from Official TRUSCREEN Work Direction Excel:
+    //   - Sheets: TRUSCREEN, Truscreen Deduction, SPRING TABLE
+    // =========================================================================
+    const TRUSCREEN_DEDUCTION_TABLE = {
+        'SAMPLE SPRING': { headbox: 10, tube: 102, bottom: 144, outsideChannel: 135, insideChannel: 137, polyRail: 137, polyDamper: 153, fabric: 110 },
+        'SPRING':        { headbox: 10, tube: 100, bottom: 144, outsideChannel: 135, insideChannel: 137, polyRail: 137, polyDamper: 153, fabric: 110 },
+        'MANUAL':        { headbox: 10, tube: 69,  bottom: 142, outsideChannel: 135, insideChannel: 137, polyRail: 137, polyDamper: 153, fabric: 108 },
+        'MOTOR ACE':     { headbox: 10, tube: 83,  bottom: 142, outsideChannel: 135, insideChannel: 137, polyRail: 137, polyDamper: 153, fabric: 108 },
+        'MOTOR SOMFY':   { headbox: 10, tube: 83,  bottom: 142, outsideChannel: 135, insideChannel: 137, polyRail: 137, polyDamper: 153, fabric: 108 },
+        'MOTOR BECKER':  { headbox: 10, tube: 83,  bottom: 142, outsideChannel: 135, insideChannel: 137, polyRail: 137, polyDamper: 153, fabric: 108 },
+        'MOTOR ALPHA':   { headbox: 10, tube: 83,  bottom: 142, outsideChannel: 135, insideChannel: 137, polyRail: 137, polyDamper: 153, fabric: 108 }
+    };
+
+    const TRUSCREEN_SPRING_WIDTHS = [600, 900, 1200, 1500, 1800, 2100, 2400, 2700, 3000, 3300, 3600, 3900, 4200, 4500];
+    const TRUSCREEN_SPRING_DROPS = [900, 1200, 1500, 1800, 2100, 2400, 2700, 3000];
+    const TRUSCREEN_SPRING_FORCE_MATRIX = [
+        // 600, 900, 1200, 1500, 1800, 2100, 2400, 2700, 3000, 3300, 3600, 3900, 4200, 4500
+        [1, 2, 2, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8],   // Drop <= 900
+        [2, 2, 3, 3, 4, 5, 5, 6, 6, 7, 7, 8, 9, 9],   // Drop <= 1200
+        [2, 2, 3, 4, 4, 5, 6, 6, 7, 7, 8, 9, 9, 10],  // Drop <= 1500
+        [2, 2, 3, 4, 5, 5, 6, 7, 7, 8, 9, 9, 10, 11], // Drop <= 1800
+        [2, 3, 3, 4, 5, 6, 6, 7, 8, 9, 9, 10, 11, 12],// Drop <= 2100
+        [2, 3, 4, 4, 5, 6, 7, 8, 8, 9, 10, 11, 12, 12],// Drop <= 2400
+        [2, 3, 4, 5, 6, 6, 7, 8, 9, 10, 11, 11, 12, 13],// Drop <= 2700
+        [2, 3, 4, 5, 6, 7, 8, 9, 9, 10, 11, 12, 13, 14] // Drop <= 3000
+    ];
+
+    function lookupTruScreenSpringForce(widthMm, dropMm) {
+        const w = Number(widthMm) || 0;
+        const d = Number(dropMm) || 0;
+        const wIdx = TRUSCREEN_SPRING_WIDTHS.findIndex(v => v >= w);
+        const dIdx = TRUSCREEN_SPRING_DROPS.findIndex(v => v >= d);
+        const outOfRange = (wIdx < 0 || dIdx < 0);
+        const force = outOfRange ? null : TRUSCREEN_SPRING_FORCE_MATRIX[dIdx][wIdx];
+        const ceilN = (val, dec) => {
+            const f = Math.pow(10, dec);
+            return Math.ceil(val * f - 1e-9) / f;
+        };
+        const fabricKg = ceilN(Math.max(0, w - 50) * d / 1000000 * 0.6, 3);
+        const bottomKg = ceilN(Math.max(0, w - 110) / 1000 * 1.25, 3);
+        const totalKg = ceilN(fabricKg + bottomKg, 2);
+        return {
+            force,
+            outOfRange,
+            matchedW: wIdx >= 0 ? TRUSCREEN_SPRING_WIDTHS[wIdx] : null,
+            matchedD: dIdx >= 0 ? TRUSCREEN_SPRING_DROPS[dIdx] : null,
+            fabricKg,
+            bottomKg,
+            totalKg
+        };
+    }
+
+    function isTruScreenInStockColour(colorName) {
+        const c = String(colorName || '').trim().toLowerCase();
+        if (!c || c.includes('other') || c.includes('custom')) return false;
+        const stdList = [
+            'sand white', 'white',
+            'sand black', 'black',
+            'sand monument', 'monument',
+            'sand woodland gray', 'sand woodland grey', 'woodland grey', 'woodland gray',
+            'sand classic cream', 'classic cream', 'cream',
+            'sand paperbark', 'paperbark'
+        ];
+        return stdList.some(s => c === s || c.startsWith(s + ' ') || c.includes('(' + s + ')'));
+    }
+
+    function computeTruScreenSpec(params = {}) {
+        const ov = (params.ov && typeof params.ov === 'object') ? params.ov : {};
+        const widthMm = Math.max(100, Math.round(Number(ov.tsWidth !== undefined && ov.tsWidth !== '' ? ov.tsWidth : params.widthMm) || 3500));
+        const dropMm = Math.max(100, Math.round(Number(ov.tsDrop !== undefined && ov.tsDrop !== '' ? ov.tsDrop : params.dropMm) || 2300));
+
+        // Operation Type: SPRING | SAMPLE SPRING | MANUAL | MOTORISED
+        const rawMotorStr = String(params.rawMotorStr || '').toLowerCase();
+        let defaultOpType = 'MOTORISED';
+        if (rawMotorStr.includes('sample spring')) defaultOpType = 'SAMPLE SPRING';
+        else if (rawMotorStr.includes('spring')) defaultOpType = 'SPRING';
+        else if (rawMotorStr.includes('manual') || rawMotorStr.includes('gear')) defaultOpType = 'MANUAL';
+
+        const opTypeRaw = String(ov.tsOpType || defaultOpType).trim().toUpperCase();
+        const opType = ['SPRING', 'SAMPLE SPRING', 'MANUAL', 'MOTORISED'].includes(opTypeRaw) ? opTypeRaw : defaultOpType;
+        const isSpring = opType === 'SPRING' || opType === 'SAMPLE SPRING';
+        const isManual = opType === 'MANUAL';
+        const isMotorised = opType === 'MOTORISED';
+
+        // Operation Side: LEFT | RIGHT
+        const opSideRaw = String(ov.tsOpSide || params.opSide || 'RIGHT').trim().toUpperCase();
+        const opSide = opSideRaw.includes('LEFT') ? 'LEFT' : 'RIGHT';
+
+        // Motor Brand: ACE | ALPHA | BECKER | SOMFY
+        let defaultMotorBrand = 'ACE';
+        if (rawMotorStr.includes('somfy')) defaultMotorBrand = 'SOMFY';
+        else if (rawMotorStr.includes('becker')) defaultMotorBrand = 'BECKER';
+        else if (rawMotorStr.includes('alpha')) defaultMotorBrand = 'ALPHA';
+        else if (rawMotorStr.includes('ace')) defaultMotorBrand = 'ACE';
+
+        const motorBrandRaw = String(ov.tsMotorBrand || defaultMotorBrand).trim().toUpperCase();
+        const motorBrand = ['ACE', 'ALPHA', 'BECKER', 'SOMFY'].includes(motorBrandRaw) ? motorBrandRaw : defaultMotorBrand;
+
+        // Deduction key matching Truscreen Deduction!B3:I11
+        let dedKey = 'MOTOR ACE';
+        if (opType === 'SAMPLE SPRING') dedKey = 'SAMPLE SPRING';
+        else if (opType === 'SPRING') dedKey = 'SPRING';
+        else if (opType === 'MANUAL') dedKey = 'MANUAL';
+        else dedKey = `MOTOR ${motorBrand}`;
+        const ded = TRUSCREEN_DEDUCTION_TABLE[dedKey] || TRUSCREEN_DEDUCTION_TABLE['MOTOR ACE'];
+
+        // Motor Size formula (TRUSCREEN!K7): =IF(G7="MANUAL","",IF(RIGHT(G7,6)="SPRING","",IF(I7="ace",30,IF(A7<5000,12,20))))
+        let autoMotorSize = '';
+        if (isMotorised) {
+            autoMotorSize = motorBrand === 'ACE' ? '30NM' : (widthMm < 5000 ? '12NM' : '20NM');
+        }
+        const motorSize = (ov.tsMotorSize !== undefined && String(ov.tsMotorSize).trim() !== '')
+            ? String(ov.tsMotorSize).trim()
+            : autoMotorSize;
+
+        // Roller Tube Diameter (TRUSCREEN!M7): 70 or 78
+        const rollerTubeDia = String(ov.tsTubeDia || '70').replace(/[^0-9]/g, '') === '78' ? '78' : '70';
+
+        // Install Type, Extra L Bar, Damper Type
+        const installType = String(ov.tsInstallType || 'Face Fix').trim();
+        const extraLBar = String(ov.tsExtraLBar || 'No').trim().toLowerCase() === 'yes' ? 'Yes' : 'No';
+        const damperType = String(ov.tsDamperType || 'Tension Clip').trim().toLowerCase() === 'polydamper' ? 'PolyDamper' : 'Tension Clip';
+
+        // Powder Coat Status & Colour (Truscreen Deduction!B14:C20)
+        const pcColor = String(ov.pcColor !== undefined ? ov.pcColor : (params.rawFrameColor || 'Sand White')).trim() || 'Sand White';
+        const autoPcStatus = isTruScreenInStockColour(pcColor) ? 'IN STOCK' : 'POWDER COAT';
+        const pcStatus = (ov.tsPcStatus === 'IN STOCK' || ov.tsPcStatus === 'POWDER COAT') ? ov.tsPcStatus : autoPcStatus;
+
+        // Fabric Cutting Calculations (TRUSCREEN!H14, K14)
+        const skinWidthMm = widthMm - ded.fabric;
+        const skinLengthMm = dropMm + 70;
+        const fabricWidthMm = String(ov.tsFabricWidth !== undefined ? ov.tsFabricWidth : '').trim();
+
+        // Profile Cutting Calculations (TRUSCREEN!C50:C53, M50:M53)
+        const hoodFrontLen = widthMm - ded.headbox;
+        const hoodBackLen = hoodFrontLen;
+        const bottomLen = widthMm - ded.bottom;
+        const rollerTubeLen = widthMm - ded.tube;
+        const insideChannelLen = dropMm - ded.insideChannel;
+        const outsideChannelLen = dropMm - ded.outsideChannel;
+        const polyRailLen = dropMm - ded.polyRail;
+        const polyDamperLen = damperType === 'PolyDamper' ? (dropMm - ded.polyDamper) : null;
+
+        // Spring Table Lookup (TRUSCREEN!D66 = IF(G7="spring", 'SPRING TABLE'!E55, ""))
+        const springLookup = lookupTruScreenSpringForce(widthMm, dropMm);
+        const springForce = opType === 'SPRING' ? springLookup.force : null;
+
+        // Parts Quantities (TRUSCREEN!A57:S66)
+        const weightBarQty = (!isSpring && widthMm <= 2000) ? 1 : 0;
+        const innerStopperQty = isSpring ? 2 : 0;
+        const bottomSealMm = bottomLen;
+        const tensionClipQty = damperType === 'Tension Clip' ? Math.round(dropMm / 300) * 2 : 0;
+        const springDriveHolderQty = isSpring ? 1 : 0;
+        const springTensionQty = isSpring ? 1 : 0;
+        const manualGearQty = isManual ? 1 : 0;
+        const extraLBarSpec = extraLBar === 'Yes' ? `${outsideChannelLen}MM × 2 PCS` : '';
+
+        const profileLeft = [
+            { name: 'TRUSCREEN HOOD FRONT', len: hoodFrontLen, qty: 1, coating: pcStatus },
+            { name: 'TRUSCREEN HOOD BACK', len: hoodBackLen, qty: 1, coating: pcStatus },
+            { name: 'TRUSCREEN BOTTOM', len: bottomLen, qty: 1, coating: pcStatus },
+            { name: `ROLLER TUBE ${rollerTubeDia}mm`, len: rollerTubeLen, qty: 1, coating: pcStatus }
+        ];
+        const profileRight = [
+            { name: 'TRUSCREEN SIDE CHANNEL Inside', len: insideChannelLen, qty: 2, coating: pcStatus },
+            { name: 'TRUSCREEN SIDE CHANNEL Outside', len: outsideChannelLen, qty: 2, coating: pcStatus },
+            { name: 'TRUSCREEN Inner PolyRail', len: polyRailLen, qty: 2, coating: 'X' },
+            { name: 'TRUSCREEN Inner PolyDamper', len: polyDamperLen !== null ? polyDamperLen : 'X', qty: polyDamperLen !== null ? 2 : 0, coating: 'X' }
+        ];
+
+        const partLeft = [
+            { name: 'NEW END PLATE FOR HOOD SET', sub: 'with Rubber Ring (2 each sides)', qty: '1 Pair (2PCS) L/R', coating: pcStatus },
+            { name: 'Fabric Feeder', sub: '', qty: '2 PCS', coating: '' },
+            { name: 'Inner Channel End Cover', sub: '', qty: '2 PCS', coating: '' },
+            { name: 'Bottom bar end Plug Pair', sub: '', qty: '2 Pair (4PCS)', coating: '' },
+            { name: `Idle holder (${rollerTubeDia}mm) with bolt, nut`, sub: '', qty: '1 Set', coating: '' },
+            { name: 'EXTRA L BAR (40 × 40 × 2T)', sub: extraLBar === 'Yes' ? 'Selected' : 'Not Selected', qty: extraLBarSpec || '-', coating: extraLBar === 'Yes' ? pcStatus : '' }
+        ];
+        const partRight = [
+            { name: 'WEIGHT (Round bar 16×16)', sub: !isSpring && widthMm <= 2000 ? 'W ≤ 2000mm' : '', qty: weightBarQty > 0 ? `${weightBarQty} PCS` : '-', coating: '' },
+            { name: 'Inner Stopper for Spring', sub: '', qty: innerStopperQty > 0 ? `${innerStopperQty} PCS` : '-', coating: '' },
+            { name: 'Bottom Seal', sub: '', qty: `${bottomSealMm} mm`, coating: '' },
+            { name: 'TENSION CLIP', sub: damperType === 'Tension Clip' ? `ROUND(${dropMm}/300)×2` : 'PolyDamper used', qty: tensionClipQty > 0 ? `${tensionClipQty} PCS` : '-', coating: '' },
+            { name: 'SPRING DRIVE HOLDER', sub: '', qty: springDriveHolderQty > 0 ? `${springDriveHolderQty} PCS` : '-', coating: '' },
+            { name: 'SPRING TENSION', sub: '', qty: springTensionQty > 0 ? `${springTensionQty} PCS` : '-', coating: '' },
+            { name: 'MANUAL GEAR', sub: '', qty: `${manualGearQty} PCS`, coating: '' }
+        ];
+
+        // Page 2 Cutting / Powder Coating Order items (TRUSCREEN!A74:S81)
+        const cuttingItems = [
+            { no: 1, item: 'TRUSCREEN HOOD FRONT', len: `${hoodFrontLen}MM`, qty: '1', pc: pcStatus },
+            { no: 2, item: 'TRUSCREEN HOOD BACK', len: `${hoodBackLen}MM`, qty: '1', pc: pcStatus },
+            { no: 3, item: 'TRUSCREEN BOTTOM', len: `${bottomLen}MM`, qty: '1', pc: pcStatus },
+            { no: 4, item: `ROLLER TUBE ${rollerTubeDia}mm`, len: `${rollerTubeLen}MM`, qty: '1', pc: pcStatus },
+            { no: 5, item: 'INNER POLYDAMPER / HOOK PROFILE', len: polyDamperLen !== null ? `${polyDamperLen}MM` : 'X', qty: polyDamperLen !== null ? '2' : '-', pc: 'X' },
+            { no: 6, item: 'TRUSCREEN SIDE CHANNEL Inside', len: `${insideChannelLen}MM`, qty: '2', pc: pcStatus },
+            { no: 7, item: 'TRUSCREEN SIDE CHANNEL Outside', len: `${outsideChannelLen}MM`, qty: '2', pc: pcStatus }
+        ];
+        const cuttingRightItems = [
+            { no: 8, item: 'NEW END PLATE FOR HOOD SET (L/R)', len: '-', qty: pcStatus === 'POWDER COAT' ? '1 Pair' : '0', pc: pcStatus },
+            ...(extraLBar === 'Yes' ? [{ no: 9, item: 'EXTRA L BAR (40 × 40 × 2T)', len: `${outsideChannelLen}MM`, qty: '2', pc: pcStatus }] : [])
+        ];
+
+        return {
+            widthMm,
+            dropMm,
+            opType,
+            isSpring,
+            isManual,
+            isMotorised,
+            opSide,
+            motorBrand,
+            motorSize,
+            autoMotorSize,
+            rollerTubeDia,
+            installType,
+            extraLBar,
+            damperType,
+            pcColor,
+            pcStatus,
+            deductions: ded,
+            dedKey,
+            skinWidthMm,
+            skinLengthMm,
+            fabricWidthMm,
+            hoodFrontLen,
+            hoodBackLen,
+            bottomLen,
+            rollerTubeLen,
+            insideChannelLen,
+            outsideChannelLen,
+            polyRailLen,
+            polyDamperLen,
+            springForce,
+            springLookup,
+            weightBarQty,
+            innerStopperQty,
+            bottomSealMm,
+            tensionClipQty,
+            springDriveHolderQty,
+            springTensionQty,
+            manualGearQty,
+            extraLBarSpec,
+            profileLeft,
+            profileRight,
+            partLeft,
+            partRight,
+            cuttingItems,
+            cuttingRightItems
         };
     }
 
@@ -3032,6 +3289,7 @@
         const rawModel = String(spec.product_model || job?.product_model || ord.product_model || prodCode).trim();
         const isLouvreFlex = /louvre\s*flex/i.test(rawModel) || (prodCode.toLowerCase() === 'louvre' && /flex/i.test(rawModel));
         const isGrandLouvre = !isLouvreFlex && (/grand\s*louvre/i.test(rawModel) || (prodCode.toLowerCase() === 'louvre' && /grand/i.test(rawModel)));
+        const isTruScreen = prodCode.toUpperCase() === 'TRUSCREEN' || /tru\s*screen/i.test(rawModel);
         const isOztechHalo = prodCode.toUpperCase() === 'OZTECH' && /halo/i.test(rawModel) && !/(cantilever|free[\s-]*stand|plaza)/i.test(rawModel);
         const isOztechHarbour = !isOztechHalo && prodCode.toUpperCase() === 'OZTECH' && /harbour/i.test(rawModel);
         const isOztechMuse = !isOztechHalo && !isOztechHarbour && prodCode.toUpperCase() === 'OZTECH' && /muse/i.test(rawModel);
@@ -3052,6 +3310,8 @@
             titleBanner = `LOUVRE FLEX WORK DIRECTION`;
         } else if (isGrandLouvre) {
             titleBanner = `GRAND LOUVRE SINGLE MODULE`;
+        } else if (isTruScreen) {
+            titleBanner = `TRUSCREEN WORK DIRECTION`;
         } else if (isMillennium) {
             titleBanner = `MILLENNIUM ${isKit ? 'KIT' : 'COMPLETE'} WORK DIRECTION`;
         } else if (isTitanOpen) {
@@ -3173,7 +3433,18 @@
         const crankHandleQty = ov.crankHandleQty ?? '1';
         const combinedOptText = `${spec.notes || ''} ${spec.brackets_summary || ''} ${spec.sensors_summary || ''} ${ord.notes || ''}`;
         const hoodOption = ov.hoodOption ?? (/hood/i.test(combinedOptText) ? 'YES' : 'NO');
-        const trayOption = ov.trayOption ?? (/fabric\s*tray|full\s*tray/i.test(combinedOptText) ? 'FULL' : 'DEFAULT');
+        const rawFabricTray = (spec.fabric_tray !== undefined && spec.fabric_tray !== null && spec.fabric_tray !== '')
+            ? spec.fabric_tray
+            : ((job?.fabric_tray !== undefined && job?.fabric_tray !== null && job?.fabric_tray !== '')
+                ? job.fabric_tray
+                : (ord.fabric_tray || ''));
+        const savedFabricTray = String(rawFabricTray).trim().toLowerCase();
+        const defaultTrayOption = (savedFabricTray === 'yes' || savedFabricTray === 'full' || savedFabricTray === 'true')
+            ? 'FULL'
+            : ((savedFabricTray === 'no' || savedFabricTray === 'none' || savedFabricTray === 'default' || savedFabricTray === 'false')
+                ? 'DEFAULT'
+                : (/fabric\s*tray|full\s*tray/i.test(combinedOptText) ? 'FULL' : 'DEFAULT'));
+        const trayOption = ov.trayOption ?? defaultTrayOption;
 
         // Fabric & Cutting Engineering Formulas (Matched to Kompakt-C, Millennium, Family Basic, Family Flex & Family Complete PDFs; zero price data)
         const rawFabric = String(spec.fabric_spec || job?.fabric_spec || ord.fabric_spec || 'Solscape').trim();
@@ -3617,6 +3888,20 @@
         if (isOztechTera && oztechTera) {
             titleBanner = oztechTera.systemTitle;
         }
+        // TruScreen Full Engineering Calculation (TRUSCREEN / Truscreen Deduction / SPRING TABLE)
+        const truScreen = isTruScreen
+            ? computeTruScreenSpec({
+                widthMm,
+                dropMm: projMm,
+                rawMotorStr,
+                opSide,
+                rawFrameColor,
+                ov
+            })
+            : null;
+        if (isTruScreen && truScreen) {
+            titleBanner = `TRUSCREEN WORK DIRECTION`;
+        }
         const extraSensorText = stripPriceInfo(
             ov.lfExtraSensor !== undefined
                 ? ov.lfExtraSensor
@@ -3647,15 +3932,19 @@
                 ? `LOUVRE FLEX ${louvreFlex.moduleName} MODULE`
                 : (isGrandLouvre && grandLouvre
                     ? 'GRAND LOUVRE SINGLE MODULE'
-                    : (isOztechTera && oztechTera
-                        ? oztechTera.systemTitle
-                        : pcOrderTitle)),
+                    : (isTruScreen && truScreen
+                        ? 'TRUSCREEN'
+                        : (isOztechTera && oztechTera
+                            ? oztechTera.systemTitle
+                            : pcOrderTitle))),
             rawModel,
             prodCode,
             isLouvreFlex,
             louvreFlex,
             isGrandLouvre,
             grandLouvre,
+            isTruScreen,
+            truScreen,
             isOztechTera,
             oztechTera,
             lfExtraSensor: extraSensorText,
@@ -5232,13 +5521,13 @@
                     <div style="display:grid; grid-template-columns: 1fr 1fr; gap:18px; align-items:start;">
                         <table class="gswd-tbl">
                             <tr>
-                                <td class="gswd-hdr" style="width:14%;">IMAGE</td>
-                                <td class="gswd-hdr" style="width:48%;">PART NAME</td>
+                                <td class="gswd-hdr" style="width:18%;">IMAGE</td>
+                                <td class="gswd-hdr" style="width:44%;">PART NAME</td>
                                 <td class="gswd-hdr" style="width:18%;">QUANTITY</td>
                                 <td class="gswd-hdr" style="width:20%;">POWDER COATING</td>
                             </tr>
                             ${leftParts.map(p => `
-                                <tr style="height:31px;">
+                                <tr style="height:48px;">
                                     ${renderPartThumbTd(p, d)}
                                     <td style="font-weight:800; font-size:11.5px;">${renderPartNameCell(p)}</td>
                                     <td style="font-weight:800;">${esc(p.qty)}</td>
@@ -5249,13 +5538,13 @@
 
                         <table class="gswd-tbl">
                             <tr>
-                                <td class="gswd-hdr" style="width:14%;">IMAGE</td>
-                                <td class="gswd-hdr" style="width:48%;">PART NAME</td>
+                                <td class="gswd-hdr" style="width:18%;">IMAGE</td>
+                                <td class="gswd-hdr" style="width:44%;">PART NAME</td>
                                 <td class="gswd-hdr" style="width:18%;">QUANTITY</td>
                                 <td class="gswd-hdr" style="width:20%;">POWDER COATING</td>
                             </tr>
                             ${rightParts.map(p => `
-                                <tr style="height:31px;" class="${p.highlight ? 'gswd-yellow' : ''}">
+                                <tr style="height:48px;" class="${p.highlight ? 'gswd-yellow' : ''}">
                                     ${renderPartThumbTd(p, d)}
                                     <td style="font-weight:800; font-size:11px;">${renderPartNameCell(p)}</td>
                                     <td style="font-weight:800;">${esc(p.qty)}</td>
@@ -5302,13 +5591,13 @@
                     <div style="display:grid; grid-template-columns: 1fr 1fr; gap:18px; align-items:start;">
                         <table class="gswd-tbl">
                             <tr>
-                                <td class="gswd-hdr" style="width:14%;">IMAGE</td>
-                                <td class="gswd-hdr" style="width:48%;">PART NAME</td>
+                                <td class="gswd-hdr" style="width:18%;">IMAGE</td>
+                                <td class="gswd-hdr" style="width:44%;">PART NAME</td>
                                 <td class="gswd-hdr" style="width:18%;">QUANTITY</td>
                                 <td class="gswd-hdr" style="width:20%;">POWDER COATING</td>
                             </tr>
                             ${leftParts.map(p => `
-                                <tr style="height:33px;">
+                                <tr style="height:48px;">
                                     ${renderPartThumbTd(p, d)}
                                     <td style="font-weight:800; font-size:11.5px;">${renderPartNameCell(p)}</td>
                                     <td style="font-weight:800;">${esc(p.qty)}</td>
@@ -5319,13 +5608,13 @@
 
                         <table class="gswd-tbl">
                             <tr>
-                                <td class="gswd-hdr" style="width:14%;">IMAGE</td>
-                                <td class="gswd-hdr" style="width:48%;">PART NAME</td>
+                                <td class="gswd-hdr" style="width:18%;">IMAGE</td>
+                                <td class="gswd-hdr" style="width:44%;">PART NAME</td>
                                 <td class="gswd-hdr" style="width:18%;">QUANTITY</td>
                                 <td class="gswd-hdr" style="width:20%;">POWDER COATING</td>
                             </tr>
                             ${rightParts.map(p => `
-                                <tr style="height:31px;" class="${p.highlight ? 'gswd-yellow' : ''}">
+                                <tr style="height:48px;" class="${p.highlight ? 'gswd-yellow' : ''}">
                                     ${renderPartThumbTd(p, d)}
                                     <td style="font-weight:800; font-size:11px;">${renderPartNameCell(p)}</td>
                                     <td style="font-weight:800;">${esc(p.qty)}</td>
@@ -5373,13 +5662,13 @@
                     <div style="display:grid; grid-template-columns: 1fr 1fr; gap:18px; align-items:start;">
                         <table class="gswd-tbl">
                             <tr>
-                                <td class="gswd-hdr" style="width:14%;">IMAGE</td>
-                                <td class="gswd-hdr" style="width:48%;">PART NAME</td>
+                                <td class="gswd-hdr" style="width:18%;">IMAGE</td>
+                                <td class="gswd-hdr" style="width:44%;">PART NAME</td>
                                 <td class="gswd-hdr" style="width:18%;">QUANTITY</td>
                                 <td class="gswd-hdr" style="width:20%;">POWDER COATING</td>
                             </tr>
                             ${leftParts.map(p => `
-                                <tr style="height:31px;">
+                                <tr style="height:48px;">
                                     ${renderPartThumbTd(p, d)}
                                     <td style="font-weight:800; font-size:11.5px;">${renderPartNameCell(p)}</td>
                                     <td style="font-weight:800;">${esc(p.qty)}</td>
@@ -5390,13 +5679,13 @@
 
                         <table class="gswd-tbl">
                             <tr>
-                                <td class="gswd-hdr" style="width:14%;">IMAGE</td>
-                                <td class="gswd-hdr" style="width:48%;">PART NAME</td>
+                                <td class="gswd-hdr" style="width:18%;">IMAGE</td>
+                                <td class="gswd-hdr" style="width:44%;">PART NAME</td>
                                 <td class="gswd-hdr" style="width:18%;">QUANTITY</td>
                                 <td class="gswd-hdr" style="width:20%;">POWDER COATING</td>
                             </tr>
                             ${rightParts.map(p => `
-                                <tr style="height:31px;" class="${p.highlight ? 'gswd-yellow' : ''}">
+                                <tr style="height:48px;" class="${p.highlight ? 'gswd-yellow' : ''}">
                                     ${renderPartThumbTd(p, d)}
                                     <td style="font-weight:800; font-size:11px;">${renderPartNameCell(p)}</td>
                                     <td style="font-weight:800;">${esc(p.qty)}</td>
@@ -5450,13 +5739,13 @@
                     <div style="display:grid; grid-template-columns: 1fr 1fr; gap:18px; align-items:start;">
                         <table class="gswd-tbl">
                             <tr>
-                                <td class="gswd-hdr" style="width:14%;">IMAGE</td>
-                                <td class="gswd-hdr" style="width:48%;">PART NAME</td>
+                                <td class="gswd-hdr" style="width:18%;">IMAGE</td>
+                                <td class="gswd-hdr" style="width:44%;">PART NAME</td>
                                 <td class="gswd-hdr" style="width:18%;">QUANTITY</td>
                                 <td class="gswd-hdr" style="width:20%;">POWDER COATING</td>
                             </tr>
                             ${leftParts.map(p => `
-                                <tr style="height:31px;">
+                                <tr style="height:48px;">
                                     ${renderPartThumbTd(p, d)}
                                     <td style="font-weight:800; font-size:11.5px;">${renderPartNameCell(p)}</td>
                                     <td style="font-weight:800;">${esc(p.qty)}</td>
@@ -5467,13 +5756,13 @@
 
                         <table class="gswd-tbl">
                             <tr>
-                                <td class="gswd-hdr" style="width:14%;">IMAGE</td>
-                                <td class="gswd-hdr" style="width:48%;">PART NAME</td>
+                                <td class="gswd-hdr" style="width:18%;">IMAGE</td>
+                                <td class="gswd-hdr" style="width:44%;">PART NAME</td>
                                 <td class="gswd-hdr" style="width:18%;">QUANTITY</td>
                                 <td class="gswd-hdr" style="width:20%;">POWDER COATING</td>
                             </tr>
                             ${rightParts.map(p => `
-                                <tr style="height:29px;" class="${p.highlight ? 'gswd-yellow' : ''}">
+                                <tr style="height:48px;" class="${p.highlight ? 'gswd-yellow' : ''}">
                                     ${renderPartThumbTd(p, d)}
                                     <td style="font-weight:800; font-size:11px;">${renderPartNameCell(p)}</td>
                                     <td style="font-weight:800;">${esc(p.qty)}</td>
@@ -5519,13 +5808,13 @@
                     <div style="display:grid; grid-template-columns: 1fr 1fr; gap:18px; align-items:start;">
                         <table class="gswd-tbl">
                             <tr>
-                                <td class="gswd-hdr" style="width:14%;">IMAGE</td>
-                                <td class="gswd-hdr" style="width:48%;">PART NAME</td>
+                                <td class="gswd-hdr" style="width:18%;">IMAGE</td>
+                                <td class="gswd-hdr" style="width:44%;">PART NAME</td>
                                 <td class="gswd-hdr" style="width:18%;">QUANTITY</td>
                                 <td class="gswd-hdr" style="width:20%;">POWDER COATING</td>
                             </tr>
                             ${leftParts.map(p => `
-                                <tr style="height:33px;">
+                                <tr style="height:48px;">
                                     ${renderPartThumbTd(p, d)}
                                     <td style="font-weight:800; font-size:11.5px;">${renderPartNameCell(p)}</td>
                                     <td style="font-weight:800;">${esc(p.qty)}</td>
@@ -5536,13 +5825,13 @@
 
                         <table class="gswd-tbl">
                             <tr>
-                                <td class="gswd-hdr" style="width:14%;">IMAGE</td>
-                                <td class="gswd-hdr" style="width:48%;">PART NAME</td>
+                                <td class="gswd-hdr" style="width:18%;">IMAGE</td>
+                                <td class="gswd-hdr" style="width:44%;">PART NAME</td>
                                 <td class="gswd-hdr" style="width:18%;">QUANTITY</td>
                                 <td class="gswd-hdr" style="width:20%;">POWDER COATING</td>
                             </tr>
                             ${rightParts.map(p => `
-                                <tr style="height:31px;" class="${p.highlight ? 'gswd-yellow' : ''}">
+                                <tr style="height:48px;" class="${p.highlight ? 'gswd-yellow' : ''}">
                                     ${renderPartThumbTd(p, d)}
                                     <td style="font-weight:800; font-size:11px;">${renderPartNameCell(p)}</td>
                                     <td style="font-weight:800;">${esc(p.qty)}</td>
@@ -5590,13 +5879,13 @@
                 <div style="display:grid; grid-template-columns: 1fr 1fr; gap:18px; align-items:start;">
                     <table class="gswd-tbl">
                         <tr>
-                            <td class="gswd-hdr" style="width:14%;">IMAGE</td>
-                            <td class="gswd-hdr" style="width:48%;">PART NAME</td>
+                            <td class="gswd-hdr" style="width:18%;">IMAGE</td>
+                            <td class="gswd-hdr" style="width:44%;">PART NAME</td>
                             <td class="gswd-hdr" style="width:18%;">QUANTITY</td>
                             <td class="gswd-hdr" style="width:20%;">POWDER COATING</td>
                         </tr>
                         ${leftParts.map(p => `
-                            <tr style="height:31px;">
+                            <tr style="height:48px;">
                                 ${renderPartThumbTd(p, d)}
                                 <td style="font-weight:800; font-size:11.5px;">${renderPartNameCell(p)}</td>
                                 <td style="font-weight:800;">${esc(p.qty)}</td>
@@ -5607,13 +5896,13 @@
 
                     <table class="gswd-tbl">
                         <tr>
-                            <td class="gswd-hdr" style="width:14%;">IMAGE</td>
-                            <td class="gswd-hdr" style="width:48%;">PART NAME</td>
+                            <td class="gswd-hdr" style="width:18%;">IMAGE</td>
+                            <td class="gswd-hdr" style="width:44%;">PART NAME</td>
                             <td class="gswd-hdr" style="width:18%;">QUANTITY</td>
                             <td class="gswd-hdr" style="width:20%;">POWDER COATING</td>
                         </tr>
                         ${rightParts.map(p => `
-                            <tr style="height:29px;" class="${p.highlight ? 'gswd-yellow' : ''}">
+                            <tr style="height:48px;" class="${p.highlight ? 'gswd-yellow' : ''}">
                                 ${renderPartThumbTd(p, d)}
                                 <td style="font-weight:800; font-size:11px;">${renderPartNameCell(p)}</td>
                                 <td style="font-weight:800;">${esc(p.qty)}</td>
@@ -7066,6 +7355,312 @@
     }
 
     // =========================================================================
+    // TRUSCREEN DEDICATED 2-PAGE WORK DIRECTION PACK
+    // (Page 1: Work Direction, Fabric, Profile Cutting & Parts Info)
+    // (Page 2: Cutting & Powder Coating Order Summary Slip)
+    // =========================================================================
+    function renderTruScreenPage1Html(d, canEdit = false) {
+        const ts = d.truScreen;
+        const barcodeSvg = buildCode39Svg(d.jobNo, 34);
+        const renderField = (field, val, placeholder = '', extraStyle = '') => {
+            if (!canEdit) {
+                return `<span class="gswd-readonly-txt" style="${extraStyle}">${esc(val || '-')}</span>`;
+            }
+            return `<input type="text" class="gswd-edit-inp" style="${extraStyle}" data-wd-field="${field}" value="${esc(val || '')}" placeholder="${esc(placeholder)}">`;
+        };
+        const renderSelect = (field, curVal, options, extraStyle = '') => {
+            if (!canEdit) {
+                return `<span class="gswd-readonly-txt" style="${extraStyle}">${esc(curVal)}</span>`;
+            }
+            return `<select class="gswd-edit-inp" style="cursor:pointer; ${extraStyle}" data-wd-field="${field}">
+                ${options.map(opt => `<option value="${esc(opt)}" ${String(curVal).toUpperCase() === String(opt).toUpperCase() ? 'selected' : ''}>${esc(opt)}</option>`).join('')}
+            </select>`;
+        };
+
+        const springBannerHtml = ts.opType === 'SPRING'
+            ? (ts.springLookup.outOfRange
+                ? `<span style="display:inline-block; background:#fee2e2; color:#b91c1c; border:1px solid #ef4444; padding:2px 8px; border-radius:4px; font-weight:900; font-size:12px;">OUT OF SPRING RANGE (Max 4500×3000)</span>`
+                : `<span style="display:inline-block; background:#fef3c7; color:#92400e; border:1.5px solid #f59e0b; padding:2px 10px; border-radius:4px; font-weight:900; font-size:13.5px;">SPRING FORCE: ${ts.springForce} Force <span style="font-size:10.5px; font-weight:700; color:#78350f;">(${ts.springLookup.totalKg}kg · Table ${ts.springLookup.matchedW}×${ts.springLookup.matchedD})</span></span>`)
+            : '';
+
+        const pcBadgeStyle = ts.pcStatus === 'IN STOCK'
+            ? 'background:#dcfce7 !important; color:#166534; font-weight:900;'
+            : 'background:#fef08a !important; color:#92400e; font-weight:900;';
+
+        const maxPartRows = Math.max(ts.partLeft.length, ts.partRight.length);
+        const partRowsHtml = Array.from({ length: maxPartRows }, (_, idx) => {
+            const l = ts.partLeft[idx] || { name: '', sub: '', qty: '', coating: '' };
+            const r = ts.partRight[idx] || { name: '', sub: '', qty: '', coating: '' };
+            return `
+                <tr style="height:26px;">
+                    <td style="text-align:left; padding:3px 6px; font-weight:800; font-size:11px;">
+                        ${esc(l.name)}${l.sub ? `<div style="font-size:9.5px; font-weight:600; color:#475569;">${esc(l.sub)}</div>` : ''}
+                    </td>
+                    <td style="font-weight:900; font-size:11px; color:${l.qty && l.qty !== '-' ? '#0f172a' : '#94a3b8'};">${esc(l.qty)}</td>
+                    <td style="font-weight:800; font-size:10.5px; ${l.coating === 'POWDER COAT' ? 'background:#fef08a; color:#92400e;' : (l.coating === 'IN STOCK' ? 'background:#dcfce7; color:#166534;' : '')}">${esc(l.coating)}</td>
+                    <td style="width:8px; border-top:none; border-bottom:none; background:#f8fafc;"></td>
+                    <td style="text-align:left; padding:3px 6px; font-weight:800; font-size:11px;">
+                        ${esc(r.name)}${r.sub ? `<div style="font-size:9.5px; font-weight:600; color:#475569;">${esc(r.sub)}</div>` : ''}
+                    </td>
+                    <td style="font-weight:900; font-size:11px; color:${r.qty && r.qty !== '-' && r.qty !== '0 PCS' ? '#1d4ed8' : '#94a3b8'};">${esc(r.qty)}</td>
+                    <td style="font-weight:800; font-size:10.5px;">${esc(r.coating)}</td>
+                </tr>
+            `;
+        }).join('');
+
+        return `
+            <div class="gswd-sheet" data-gswd-page="1">
+                <!-- Title & Customer / Job Barcode Header -->
+                <table class="gswd-tbl">
+                    <tr>
+                        <td colspan="10" style="padding:6px 8px; font-size:20px; font-weight:900; letter-spacing:0.6px; text-decoration:underline;">
+                            TRUSCREEN WORK DIRECTION
+                        </td>
+                        <td colspan="2" style="background:#0f172a; font-size:11px; font-weight:800; color:#f8fafc;">
+                            ${esc(ts.opType)}
+                        </td>
+                    </tr>
+                    <tr>
+                        <td colspan="2" class="gswd-hdr" style="height:34px;">CUSTOMER</td>
+                        <td colspan="4" style="font-size:16px; font-weight:900;">${esc(d.customerName)}</td>
+                        <td colspan="2" class="gswd-hdr">WORK DIRECTION</td>
+                        <td colspan="2" style="font-size:15px; font-weight:900; letter-spacing:0.4px;">
+                            ${esc(d.jobNo)}${d.revisionCount > 0 ? ` <span style="display:inline-block; background:#fef3c7; color:#b45309; border:1px solid #f59e0b; font-size:10.5px; font-weight:900; padding:1px 5px; border-radius:4px; vertical-align:middle;">REV ${d.revisionCount}</span>` : ''}
+                        </td>
+                        <td colspan="2" style="padding:3px 6px;">${barcodeSvg}</td>
+                    </tr>
+                    <tr>
+                        <td colspan="2" class="gswd-hdr" style="height:24px;">ORDER NUMBER</td>
+                        <td colspan="3" style="font-weight:800; font-size:12.5px;">${esc(d.orderRef)}</td>
+                        <td class="gswd-hdr">QTY</td>
+                        <td style="font-weight:900; font-size:13px;">${d.qty} SET${d.qty > 1 ? 'S' : ''}</td>
+                        <td class="gswd-hdr">DATE</td>
+                        <td colspan="2" class="gswd-yellow" style="font-size:12px;">${esc(d.dateStr)}</td>
+                        <td class="gswd-hdr">DUE DATE</td>
+                        <td style="font-weight:800; font-size:12px;">${esc(d.dueDateStr)}</td>
+                    </tr>
+                </table>
+
+                <!-- PRODUCT INFO -->
+                <div class="gswd-sec-pill" style="display:flex; justify-content:space-between; align-items:center;">
+                    <span>PRODUCT INFO (TRUSCREEN ZIP TRACK)</span>
+                    ${springBannerHtml}
+                </div>
+                <table class="gswd-tbl">
+                    <tr>
+                        <td class="gswd-hdr" style="width:10%;">WIDTH</td>
+                        <td class="gswd-hdr" style="width:10%;">DROP</td>
+                        <td class="gswd-hdr" style="width:10%;">OPERATION<br>SIDE</td>
+                        <td class="gswd-hdr" style="width:13%;">OPERATION<br>TYPE</td>
+                        <td class="gswd-hdr" style="width:10%;">MOTOR</td>
+                        <td class="gswd-hdr" style="width:9%;">MOTOR<br>SIZE</td>
+                        <td class="gswd-hdr" style="width:9%;">ROLLER<br>TUBE</td>
+                        <td class="gswd-hdr" style="width:10%;">INSTALL<br>TYPE</td>
+                        <td class="gswd-hdr" style="width:9%;">EXTRA L BAR<br>(40×40-2T)</td>
+                        <td class="gswd-hdr" style="width:10%;">DAMPER<br>TYPE</td>
+                    </tr>
+                    <tr style="height:30px;">
+                        <td class="gswd-green" style="font-size:13.5px; font-weight:900;">${renderField('tsWidth', String(ts.widthMm), '', 'font-size:13.5px; font-weight:900;')}</td>
+                        <td class="gswd-green" style="font-size:13.5px; font-weight:900;">${renderField('tsDrop', String(ts.dropMm), '', 'font-size:13.5px; font-weight:900;')}</td>
+                        <td class="gswd-yellow">${renderSelect('tsOpSide', ts.opSide, ['RIGHT', 'LEFT'])}</td>
+                        <td style="background:#dbeafe !important; font-weight:900;">${renderSelect('tsOpType', ts.opType, ['SPRING', 'SAMPLE SPRING', 'MANUAL', 'MOTORISED'], 'font-weight:900; color:#1e3a8a;')}</td>
+                        <td class="gswd-yellow">${ts.isMotorised ? renderSelect('tsMotorBrand', ts.motorBrand, ['ACE', 'ALPHA', 'BECKER', 'SOMFY']) : '<span style="color:#64748b; font-weight:700;">-</span>'}</td>
+                        <td style="font-weight:900; font-size:12.5px; color:#1d4ed8;">${ts.isMotorised ? renderField('tsMotorSize', ts.motorSize, ts.autoMotorSize, 'font-weight:900; color:#1d4ed8;') : '-'}</td>
+                        <td class="gswd-yellow">${renderSelect('tsTubeDia', ts.rollerTubeDia, ['70', '78'])}</td>
+                        <td class="gswd-yellow">${renderSelect('tsInstallType', ts.installType, ['Face Fix', 'Reveal Fix'])}</td>
+                        <td class="gswd-yellow">${renderSelect('tsExtraLBar', ts.extraLBar, ['No', 'Yes'])}</td>
+                        <td class="gswd-yellow">${renderSelect('tsDamperType', ts.damperType, ['Tension Clip', 'PolyDamper'])}</td>
+                    </tr>
+                </table>
+
+                <table class="gswd-tbl" style="margin-top:-1.2px;">
+                    <tr>
+                        <td class="gswd-hdr" style="width:16%;">POWDER COAT</td>
+                        <td style="width:18%; ${pcBadgeStyle}">${renderSelect('tsPcStatus', ts.pcStatus, ['IN STOCK', 'POWDER COAT'], 'font-weight:900;')}</td>
+                        <td class="gswd-hdr" style="width:18%;">POWDER COAT COLOR</td>
+                        <td class="gswd-yellow" style="width:26%; font-size:13.5px; font-weight:900;">${renderField('pcColor', ts.pcColor, '', 'font-size:13.5px; font-weight:900;')}</td>
+                        <td class="gswd-hdr" style="width:10%;">DISPATCH</td>
+                        <td class="gswd-yellow" style="width:12%;">${renderSelect('dispatchType', d.dispatchType, ['Delivery', 'Pick Up'])}</td>
+                    </tr>
+                </table>
+
+                <!-- FABRIC INFO -->
+                <div class="gswd-sec-pill" style="background:#1e3a8a; color:#ffffff;">FABRIC INFO — ※ Please check the Fabric (type of fabric, welding)</div>
+                <table class="gswd-tbl">
+                    <tr>
+                        <td class="gswd-hdr" style="width:28%; background:#1e3a8a !important; color:#ffffff;">FABRIC NAME</td>
+                        <td class="gswd-hdr" style="width:13%; background:#1e3a8a !important; color:#ffffff;">FABRIC WIDTH</td>
+                        <td class="gswd-hdr" style="width:14%; background:#1e3a8a !important; color:#ffffff;">SKIN WIDTH<br><span style="font-size:9px; font-weight:600;">(W - ${ts.deductions.fabric})</span></td>
+                        <td class="gswd-hdr" style="width:14%; background:#1e3a8a !important; color:#ffffff;">SKIN LENGTH<br><span style="font-size:9px; font-weight:600;">(D + 70)</span></td>
+                        <td rowspan="2" style="width:31%; text-align:left; padding:5px 7px; font-size:9.8px; line-height:1.4; background:#f8fafc; color:#0f172a; font-weight:700;">
+                            • Mesh의 경우 Rail Loading 은 2 × 2 만 진행<br>
+                            • Mesh의 경우 수직접합시만 양쪽끝에 포켓 작업, 그외의 경우는 양쪽끝을 Triad로 열을 주어 완전히 고착시킴<br>
+                            • Mesh를 폴딩암어닝에 수평연결시 양쪽 끝은 고주파로 중간은 Triad로
+                        </td>
+                    </tr>
+                    <tr style="height:36px;">
+                        <td style="font-size:13px; font-weight:900; color:#0f172a; padding:4px 6px;">${esc(d.cleanFabricName)}</td>
+                        <td class="gswd-yellow">${renderField('tsFabricWidth', ts.fabricWidthMm, 'e.g. 3000MM', 'font-weight:800;')}</td>
+                        <td style="background:#dbeafe !important; font-size:15.5px; font-weight:900; color:#1e40af;">${ts.skinWidthMm}MM</td>
+                        <td style="background:#dbeafe !important; font-size:15.5px; font-weight:900; color:#1e40af;">${ts.skinLengthMm}MM</td>
+                    </tr>
+                </table>
+
+                <!-- OPTIONS, REMARKS & ASSEMBLE REMARK -->
+                <table class="gswd-tbl" style="margin-top:6px;">
+                    <tr>
+                        <td class="gswd-hdr" style="width:16%;">OPTIONS / SENSORS</td>
+                        <td style="text-align:left; padding:4px 8px; font-size:11.5px; font-weight:700; width:34%;">
+                            ${esc(d.optionsList.filter(Boolean).join(' · ') || '-')}
+                        </td>
+                        <td class="gswd-hdr" style="width:14%;">REMARKS</td>
+                        <td style="padding:3px 6px; text-align:left; width:36%;">
+                            ${canEdit
+                                ? `<textarea class="gswd-remarks-area" style="min-height:38px; font-size:11.5px;" data-wd-field="remarks" placeholder="Enter TruScreen remarks...">${esc(d.remarksText)}</textarea>`
+                                : `<div style="font-size:11.5px; font-weight:700; white-space:pre-wrap;">${esc(d.remarksText || '-')}</div>`}
+                        </td>
+                    </tr>
+                </table>
+
+                <div style="margin-top:5px; padding:6px 10px; border:1.5px solid #dc2626; background:#fef2f2; border-radius:4px; font-size:10.5px; line-height:1.45; font-weight:800; color:#991b1b;">
+                    <div style="font-size:11.5px; font-weight:900; margin-bottom:2px;">!! ASSEMBLE REMARK !!</div>
+                    <div>★ 지니어스/트루스크린 원단은 유리처럼 완전 텐션을 잡아주는 것이 절대 아닙니다!! (Fabric is NOT making tension like glass)</div>
+                    <div>★ 모터 작동이라면, 모터 타입에 맞는 모터 간격용 브라켓을 사용 하세요!! (If Motorised, use SPECIAL MOTOR CAP PART depending on the motor type)</div>
+                </div>
+
+                <!-- PROFILE INFO (CUTTING LIST) -->
+                <div class="gswd-sec-pill">PROFILE INFO — CUTTING LENGTHS (${esc(ts.dedKey)})</div>
+                <table class="gswd-tbl">
+                    <tr>
+                        <td class="gswd-hdr" style="width:25%;">PROFILE NAME</td>
+                        <td class="gswd-hdr" style="width:11%;">LENGTH</td>
+                        <td class="gswd-hdr" style="width:12%;">POWDER COATING</td>
+                        <td style="width:8px; border-top:none; border-bottom:none; background:#f8fafc;"></td>
+                        <td class="gswd-hdr" style="width:26%;">PROFILE NAME</td>
+                        <td class="gswd-hdr" style="width:11%;">LENGTH</td>
+                        <td class="gswd-hdr" style="width:12%;">POWDER COATING</td>
+                    </tr>
+                    ${ts.profileLeft.map((lp, idx) => {
+                        const rp = ts.profileRight[idx];
+                        const lPcStyle = lp.coating === 'POWDER COAT' ? 'background:#fef08a; color:#92400e;' : (lp.coating === 'IN STOCK' ? 'background:#dcfce7; color:#166534;' : '');
+                        const rPcStyle = rp.coating === 'POWDER COAT' ? 'background:#fef08a; color:#92400e;' : (rp.coating === 'IN STOCK' ? 'background:#dcfce7; color:#166534;' : 'color:#64748b;');
+                        return `
+                            <tr style="height:28px;">
+                                <td style="text-align:left; padding:3px 6px; font-weight:800; font-size:11px;">${esc(lp.name)}</td>
+                                <td style="font-size:13px; font-weight:900; color:#1e40af;">${lp.len}MM</td>
+                                <td style="font-size:10.5px; font-weight:800; ${lPcStyle}">${esc(lp.coating)}</td>
+                                <td style="width:8px; border-top:none; border-bottom:none; background:#f8fafc;"></td>
+                                <td style="text-align:left; padding:3px 6px; font-weight:800; font-size:11px;">${esc(rp.name)}</td>
+                                <td style="font-size:13px; font-weight:900; color:${rp.len === 'X' ? '#94a3b8' : '#1e40af'};">${rp.len === 'X' ? 'X' : `${rp.len}MM`}</td>
+                                <td style="font-size:10.5px; font-weight:800; ${rPcStyle}">${esc(rp.coating)}</td>
+                            </tr>
+                        `;
+                    }).join('')}
+                </table>
+
+                <!-- PARTS INFO -->
+                <div class="gswd-sec-pill">PARTS INFO</div>
+                <table class="gswd-tbl">
+                    <tr>
+                        <td class="gswd-hdr" style="width:26%;">PART NAME</td>
+                        <td class="gswd-hdr" style="width:12%;">QUANTITY</td>
+                        <td class="gswd-hdr" style="width:10%;">POWDER COAT</td>
+                        <td style="width:8px; border-top:none; border-bottom:none; background:#f8fafc;"></td>
+                        <td class="gswd-hdr" style="width:26%;">PART NAME</td>
+                        <td class="gswd-hdr" style="width:12%;">QUANTITY</td>
+                        <td class="gswd-hdr" style="width:10%;">POWDER COAT</td>
+                    </tr>
+                    ${partRowsHtml}
+                    ${ts.opType === 'SPRING' ? `
+                        <tr style="height:28px; background:#e2e8f0;">
+                            <td style="text-align:left; padding:4px 6px; font-weight:900; font-size:11.5px;">SPRING SIZE (스프링 표 확인!)</td>
+                            <td style="font-size:14px; font-weight:900; color:#b45309; background:#fef3c7;">${ts.springLookup.outOfRange ? 'CHECK' : `${ts.springForce}`}</td>
+                            <td style="font-weight:900; font-size:11.5px; background:#fef3c7;">Force</td>
+                            <td style="width:8px; border-top:none; border-bottom:none; background:#f8fafc;"></td>
+                            <td colspan="3" style="text-align:left; padding:4px 8px; font-size:11px; font-weight:700; color:#334155;">
+                                Fabric ${ts.springLookup.fabricKg}kg + Bottom ${ts.springLookup.bottomKg}kg = <strong>${ts.springLookup.totalKg}kg</strong>
+                            </td>
+                        </tr>
+                    ` : ''}
+                </table>
+            </div>
+        `;
+    }
+
+    function renderTruScreenPage2Html(d) {
+        const ts = d.truScreen;
+        const leftRows = ts.cuttingItems;
+        const rightRows = Array.from({ length: leftRows.length }, (_, idx) => {
+            return ts.cuttingRightItems[idx] || { no: 8 + idx, item: '', len: '', qty: '', pc: '' };
+        });
+        return `
+            <div class="gswd-sheet" data-gswd-page="2">
+                <div style="text-align:center; font-size:18px; font-weight:900; letter-spacing:0.6px; margin-bottom:10px; text-decoration:underline;">
+                    TRUSCREEN WORK DIRECTION — CUTTING &amp; POWDER COAT ORDER
+                </div>
+                <table class="gswd-tbl" style="margin-bottom:10px;">
+                    <tr style="height:28px;">
+                        <td class="gswd-hdr" style="width:14%;">DATE</td>
+                        <td style="width:36%; font-weight:800;">${esc(d.dateStr)}</td>
+                        <td class="gswd-hdr" style="width:16%;">JOB NUMBER</td>
+                        <td style="width:34%; font-size:14px; font-weight:900;">${esc(d.jobNo)}</td>
+                    </tr>
+                    <tr style="height:28px;">
+                        <td class="gswd-hdr">TO / CUSTOMER</td>
+                        <td style="font-weight:800;">${esc(d.customerName)}</td>
+                        <td class="gswd-hdr">COLOUR</td>
+                        <td style="font-weight:900; ${ts.pcStatus === 'POWDER COAT' ? 'background:#fef08a; color:#92400e;' : 'background:#dcfce7; color:#166534;'}">
+                            ${esc(ts.pcColor)} (${esc(ts.pcStatus)})
+                        </td>
+                    </tr>
+                </table>
+
+                <table class="gswd-tbl">
+                    <tr style="background:#fef9c3;">
+                        <td class="gswd-hdr" style="width:5%; background:#fef9c3 !important;">NO</td>
+                        <td class="gswd-hdr" style="width:23%; background:#fef9c3 !important;">ITEM</td>
+                        <td class="gswd-hdr" style="width:10%; background:#fef9c3 !important;">LENGTH</td>
+                        <td class="gswd-hdr" style="width:6%; background:#fef9c3 !important;">QTY</td>
+                        <td class="gswd-hdr" style="width:6%; background:#fef9c3 !important;">REMARK</td>
+                        <td class="gswd-hdr" style="width:5%; background:#fef9c3 !important;">NO</td>
+                        <td class="gswd-hdr" style="width:23%; background:#fef9c3 !important;">ITEM</td>
+                        <td class="gswd-hdr" style="width:10%; background:#fef9c3 !important;">LENGTH</td>
+                        <td class="gswd-hdr" style="width:6%; background:#fef9c3 !important;">QTY</td>
+                        <td class="gswd-hdr" style="width:6%; background:#fef9c3 !important;">REMARK</td>
+                    </tr>
+                    ${leftRows.map((lr, idx) => {
+                        const rr = rightRows[idx];
+                        return `
+                            <tr style="height:30px; font-weight:800; font-size:11.5px;">
+                                <td>${lr.no}</td>
+                                <td style="text-align:left; padding-left:6px;">${esc(lr.item)}</td>
+                                <td style="color:${lr.len === 'X' ? '#94a3b8' : '#1e40af'};">${esc(lr.len)}</td>
+                                <td>${esc(lr.qty)}</td>
+                                <td style="font-size:9.5px; color:#64748b;">${lr.pc === 'X' ? 'No PC' : ''}</td>
+                                <td>${rr.no}</td>
+                                <td style="text-align:left; padding-left:6px;">${esc(rr.item)}</td>
+                                <td>${esc(rr.len)}</td>
+                                <td>${esc(rr.qty)}</td>
+                                <td></td>
+                            </tr>
+                        `;
+                    }).join('')}
+                </table>
+
+                <div style="display:flex; flex-direction:column; align-items:flex-end; gap:10px; margin-top:22px; font-weight:800; font-style:italic; font-size:12.5px;">
+                    <div>SIGNATURE <span style="display:inline-block; width:220px; border-bottom:1.2px solid #000; margin-left:8px;"></span></div>
+                    <div>PICK UP <span style="display:inline-block; width:220px; border-bottom:1.2px solid #000; margin-left:8px;"></span></div>
+                </div>
+
+                <div style="text-align:center; margin-top:18px; padding-top:8px; border-top:1px solid #cbd5e1;">
+                    <div style="font-size:14.5px; font-weight:900;">GS World Pty Ltd</div>
+                    <div style="font-size:11px; color:#334155;">40 Harley Crescent Condell Park NSW 2200, Phone : 9791-1533 Fax : 9791-9433 Email : admin@gsworld.com.au</div>
+                </div>
+            </div>
+        `;
+    }
+
+    // =========================================================================
     // OZTECH TERA / ARISTO / iZi / MUSE / HARBOUR / HALO — 4-PAGE WORK DIRECTION
     // =========================================================================
     function renderOztechTeraPlanSvg(d) {
@@ -8377,6 +8972,12 @@
                 + renderGrandLouvrePage3Html(d)
                 + renderGrandLouvrePage4Html(d);
         }
+        if (d.isTruScreen && d.truScreen) {
+            if (activeTab === '1') return renderTruScreenPage1Html(d, canEdit);
+            if (activeTab === '2') return renderTruScreenPage2Html(d);
+            return renderTruScreenPage1Html(d, canEdit)
+                + renderTruScreenPage2Html(d);
+        }
         if (d.isOztechTera && d.oztechTera) {
             if (activeTab === '1') return renderOztechTeraPage1Html(d, canEdit);
             if (activeTab === '2') return renderOztechTeraPage2Html(d);
@@ -8416,38 +9017,48 @@
             'otOverhang', 'otOverhangLeft', 'otOverhangRight',
             'otModuleEven', 'otLeftModuleMm', 'otMidModuleMm', 'otRightModuleMm',
             'otPostSizeReduce', 'otPostQtyReduce', 'otDoubleHangQty', 'otCouplingProfile', 'otPostBaseType',
-            'otPcScope', 'otOpSide', 'otMotorBrand', 'pcColor'
+            'otPcScope', 'otOpSide', 'otMotorBrand', 'pcColor',
+            'tsWidth', 'tsDrop', 'tsOpSide', 'tsOpType', 'tsMotorBrand', 'tsMotorSize',
+            'tsTubeDia', 'tsInstallType', 'tsExtraLBar', 'tsDamperType', 'tsPcStatus', 'tsFabricWidth',
+            'trayOption', 'hoodOption'
         ]);
 
         const renderView = () => {
             const canEdit = canCurrentUserEditWorkDirection();
             const d = deriveWorkDirectionData(job, order, itemObj);
+            const isTruScreenPack = Boolean(d.isTruScreen && d.truScreen);
             const isOztechTeraPack = Boolean(d.isOztechTera && d.oztechTera);
             const isFourPageLouvre = Boolean((d.isLouvreFlex && d.louvreFlex) || (d.isGrandLouvre && d.grandLouvre) || isOztechTeraPack);
-            const tabs = isOztechTeraPack
+            const tabs = isTruScreenPack
                 ? [
-                    { key: 'all', label: 'All 4 Pages' },
-                    { key: '1', label: '1. Work Direction & Fabric' },
-                    { key: '2', label: '2. Profiles (Cutting List)' },
-                    { key: '3', label: '3. Accessories & LED / Motor' },
-                    { key: '4', label: '4. Powder Coating Order' }
+                    { key: 'all', label: 'All 2 Pages' },
+                    { key: '1', label: '1. TruScreen Work Direction' },
+                    { key: '2', label: '2. Cutting & Powder Coat Order' }
                 ]
-                : (isFourPageLouvre
+                : (isOztechTeraPack
                     ? [
                         { key: 'all', label: 'All 4 Pages' },
-                        { key: '1', label: '1. Work Direction & Plan' },
+                        { key: '1', label: '1. Work Direction & Fabric' },
                         { key: '2', label: '2. Profiles (Cutting List)' },
-                        { key: '3', label: '3. Parts & Part Box' },
+                        { key: '3', label: '3. Accessories & LED / Motor' },
                         { key: '4', label: '4. Powder Coating Order' }
                     ]
-                    : [
-                        { key: 'all', label: 'All 5 Pages' },
-                        { key: '1', label: '1. Work Direction' },
-                        { key: '2', label: '2. Bracket & Fabric Pos' },
-                        { key: '3', label: '3. Profile Info' },
-                        { key: '4', label: '4. Parts Info (BOM)' },
-                        { key: '5', label: '5. Powder Coating Order' }
-                    ]);
+                    : (isFourPageLouvre
+                        ? [
+                            { key: 'all', label: 'All 4 Pages' },
+                            { key: '1', label: '1. Work Direction & Plan' },
+                            { key: '2', label: '2. Profiles (Cutting List)' },
+                            { key: '3', label: '3. Parts & Part Box' },
+                            { key: '4', label: '4. Powder Coating Order' }
+                        ]
+                        : [
+                            { key: 'all', label: 'All 5 Pages' },
+                            { key: '1', label: '1. Work Direction' },
+                            { key: '2', label: '2. Bracket & Fabric Pos' },
+                            { key: '3', label: '3. Profile Info' },
+                            { key: '4', label: '4. Parts Info (BOM)' },
+                            { key: '5', label: '5. Powder Coating Order' }
+                        ]));
 
             const pagesHtml = renderWorkDirectionPagesHtml(d, activeTab, canEdit);
 
@@ -8478,7 +9089,7 @@
                                 🖨️ Print Current View
                             </button>
                             <button type="button" class="btn btn-primary" id="btnGswdPrintAll5" style="padding:6px 12px; font-size:12px; font-weight:800; background:#1d4ed8;">
-                                🖨️ Print Full ${isFourPageLouvre ? '4' : '5'}-Page Pack
+                                🖨️ Print Full ${isTruScreenPack ? '2' : (isFourPageLouvre ? '4' : '5')}-Page Pack
                             </button>
                         </div>
                     </div>
@@ -8516,7 +9127,7 @@
                     const saveAndMaybeRerender = () => {
                         const field = inp.getAttribute('data-wd-field');
                         saveOnly();
-                        if (field && field !== 'dispatchType' && (isFourPageLouvre || field === 'armBracketPos' || field === 'motorSubType') && RECALC_ON_CHANGE_FIELDS.has(field)) {
+                        if (field && field !== 'dispatchType' && (isTruScreenPack || isFourPageLouvre || field === 'armBracketPos' || field === 'motorSubType' || field === 'trayOption' || field === 'hoodOption') && RECALC_ON_CHANGE_FIELDS.has(field)) {
                             renderView();
                         }
                     };
@@ -8640,6 +9251,7 @@
         deriveWorkDirectionData,
         computeLouvreFlexSpec,
         computeGrandLouvreSpec,
+        computeTruScreenSpec,
         computeOztechTeraSpec,
         computeOztechIziSpec: (p = {}) => computeOztechTeraSpec({ ...p, isIzi: true }),
         computeOztechMuseSpec: (p = {}) => computeOztechTeraSpec({ ...p, isMuse: true }),

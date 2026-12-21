@@ -3711,11 +3711,20 @@ function openInventoryAddLocationForPart(code) {
     if (!item) return;
     const codeUp = item.code.toUpperCase();
     const usedRackIds = new Set();
+    let totalRackQty = 0;
+    let hasRackLocations = false;
     (factoryBlocksData || []).forEach(block => {
-        if ((block.profiles || []).some(p => String(p.code || '').trim().toUpperCase() === codeUp)) {
-            usedRackIds.add(block.id);
-        }
+        (block.profiles || []).forEach(p => {
+            if (String(p.code || '').trim().toUpperCase() === codeUp) {
+                usedRackIds.add(block.id);
+                hasRackLocations = true;
+                totalRackQty += Math.max(0, Number(p.qty) || 0);
+            }
+        });
     });
+    const currentEnteredQty = hasRackLocations
+        ? totalRackQty
+        : Math.max(0, Number(item.stockQty) || 0);
     const unusedRack = (factoryBlocksData || []).find(b => !usedRackIds.has(b.id));
     const targetRackId = (unusedRack && unusedRack.id) || selectedBlockId || (factoryBlocksData[0] && factoryBlocksData[0].id);
     if (!targetRackId) {
@@ -3727,13 +3736,14 @@ function openInventoryAddLocationForPart(code) {
         name: item.partNameEng || item.oztechName || item.code,
         length: item.size || item.length || '-',
         color: item.colour || '-',
+        qty: currentEnteredQty,
         minQty: item.minQty || 0,
         material: 'Hardware / Component',
         itemType: 'PART'
     };
     openProfileModal('add', null, targetRackId, prefillPart);
     const qtyEl = document.getElementById('profile-form-qty');
-    if (qtyEl) qtyEl.value = 10;
+    if (qtyEl) qtyEl.value = currentEnteredQty;
 }
 
 function invAdjustPartQty(code, delta) {
@@ -3767,19 +3777,26 @@ function exportCurrentInventoryTabToExcel() {
         return;
     }
     const parts = getPartInventoryData();
-    const rows = parts.map(p => ({
-        Code: p.code,
-        Type: p.partType,
-        Product: p.product,
-        PartName: p.name,
-        OztechName: p.oztechName,
-        Size: p.length,
-        Color: p.color,
-        Location: p.location,
-        StockQty: p.totalQty,
-        Unit: p.unit,
-        SafetyStock: p.safetyStock
-    }));
+    const rows = parts.map(p => {
+        const exportLoc = p.locations.length === 1
+            ? `${p.locations[0].codeLabel} · L${p.locations[0].tier || 1}`
+            : (p.locations.length > 1
+                ? p.locations.map(l => `${l.codeLabel}·L${l.tier || 1}(${l.qty})`).join(', ')
+                : (p.location || 'Parts Shelf'));
+        return {
+            Code: p.code,
+            Type: p.partType,
+            Product: p.product,
+            PartName: p.name,
+            OztechName: p.oztechName,
+            Size: p.length,
+            Color: p.color,
+            Location: exportLoc,
+            StockQty: p.totalQty,
+            Unit: p.unit,
+            SafetyStock: p.safetyStock
+        };
+    });
     const wb = XLSX.utils.book_new();
     const ws = XLSX.utils.json_to_sheet(rows.length > 0 ? rows : [{ Code: '', PartName: '', StockQty: 0 }]);
     XLSX.utils.book_append_sheet(wb, ws, 'PartInventory');
@@ -4982,6 +4999,145 @@ function normalizeFacValue(rawFac, rackCode = '') {
     return 'Fac C';
 }
 
+function findMatchingBlockByCode(rawCode) {
+    const clean = String(rawCode || '').trim().toUpperCase();
+    if (!clean) return null;
+    const compact = clean.replace(/\s+/g, '');
+    return (factoryBlocksData || []).find(b => {
+        const idUp = String(b.id || '').trim().toUpperCase();
+        const lblUp = String(b.codeLabel || '').trim().toUpperCase();
+        return idUp === clean || lblUp === clean || idUp.replace(/\s+/g, '') === compact || lblUp.replace(/\s+/g, '') === compact;
+    }) || null;
+}
+
+function parseLocationStringToRackEntries(rawLoc, fallbackQty = 0) {
+    const text = String(rawLoc || '').trim();
+    if (!text) return [];
+    if (/^(?:-|n\/?a|none|null|tbd|parts?\s*shelf|shelf|unassigned|미배정|미지정|없음)$/i.test(text)) {
+        return [];
+    }
+
+    const segments = text
+        .split(/[,;\n]+/)
+        .map(s => s.trim())
+        .filter(Boolean);
+
+    const parsed = [];
+    segments.forEach(rawSeg => {
+        let seg = rawSeg.trim();
+        if (!seg || /^(?:-|n\/?a|none|parts?\s*shelf|shelf|unassigned|미배정|없음)$/i.test(seg)) return;
+
+        // 1. Optional trailing quantity e.g. "(100)" or "(100 EA)"
+        let explicitQty = null;
+        const qtyMatch = seg.match(/\(\s*(\d+(?:\.\d+)?)\s*(?:ea|pcs?|pair|set|개|본)?\s*\)\s*$/i);
+        if (qtyMatch) {
+            explicitQty = Math.max(0, Math.round(Number(qtyMatch[1]) || 0));
+            seg = seg.slice(0, qtyMatch.index).trim();
+        }
+        if (!seg) return;
+
+        // 2. Direct exact match against an existing 3D rack (default L1)
+        const directBlock = findMatchingBlockByCode(seg);
+        if (directBlock) {
+            parsed.push({
+                rackCode: directBlock.id,
+                fac: directBlock.fac,
+                floor: directBlock.floor,
+                tier: 1,
+                layer: formatTier(1),
+                explicitQty,
+                matchedExisting: true
+            });
+            return;
+        }
+
+        // 3. Extract explicit level/tier suffix: "·L2", " L2", "-L2", "/ L2", "(L2)", "Level 2", "Tier 2", "2단"
+        let tier = 1;
+        let hasExplicitTier = false;
+        const levelPatterns = [
+            /(?:\s*[·•/|,:_-]\s*|\s+)\(?\s*(?:L|LEVEL|TIER)\s*(\d{1,2})\s*\)?\s*$/i,
+            /(?:\s*[·•/|,:_-]\s*|\s+)\(?\s*(\d{1,2})\s*단\s*\)?\s*$/i
+        ];
+        for (const pat of levelPatterns) {
+            const m = seg.match(pat);
+            if (m) {
+                tier = Math.min(10, Math.max(1, parseInt(m[1], 10) || 1));
+                seg = seg.slice(0, m.index).trim();
+                hasExplicitTier = true;
+                break;
+            }
+        }
+        seg = seg.replace(/[\s·•/|,:_-]+$/, '').trim();
+        if (!seg || /^(?:-|n\/?a|none|parts?\s*shelf|shelf|warehouse|bin|box|floor|unassigned|미배정|없음)$/i.test(seg)) {
+            return;
+        }
+
+        const matchedBlock = findMatchingBlockByCode(seg);
+        if (matchedBlock) {
+            parsed.push({
+                rackCode: matchedBlock.id,
+                fac: matchedBlock.fac,
+                floor: matchedBlock.floor,
+                tier,
+                layer: formatTier(tier),
+                explicitQty,
+                matchedExisting: true
+            });
+            return;
+        }
+
+        // 4. Unlisted rack code: accept only structured rack codes (e.g. "C-1R-A", "A-2F-B1") or explicit tier notation
+        const cleanRackCode = seg.replace(/\s+/g, '-').toUpperCase();
+        const looksLikeRackCode = hasExplicitTier || /^[A-Z0-9]{1,6}-[A-Z0-9-]+$/i.test(cleanRackCode);
+        if (!looksLikeRackCode) return;
+
+        parsed.push({
+            rackCode: cleanRackCode,
+            fac: normalizeFacValue('', cleanRackCode),
+            floor: normalizeFloorValue('', cleanRackCode),
+            tier,
+            layer: formatTier(tier),
+            explicitQty,
+            matchedExisting: false
+        });
+    });
+
+    if (parsed.length === 0) return [];
+
+    const hasAnyExplicitQty = parsed.some(e => e.explicitQty !== null);
+    const safeFallbackQty = Math.max(0, Math.round(Number(fallbackQty) || 0));
+    const mergedMap = new Map();
+
+    parsed.forEach((entry, idx) => {
+        const entryQty = hasAnyExplicitQty
+            ? (entry.explicitQty !== null ? entry.explicitQty : 0)
+            : (idx === 0 ? safeFallbackQty : 0);
+        const key = `${entry.rackCode.toUpperCase()}::${entry.tier}`;
+        if (mergedMap.has(key)) {
+            mergedMap.get(key).qty += entryQty;
+        } else {
+            mergedMap.set(key, {
+                rackCode: entry.rackCode,
+                fac: entry.fac,
+                floor: entry.floor,
+                tier: entry.tier,
+                layer: entry.layer,
+                qty: entryQty,
+                matchedExisting: entry.matchedExisting
+            });
+        }
+    });
+
+    return Array.from(mergedMap.values());
+}
+
+function isRackItemPartType(p) {
+    if (!p) return false;
+    if (String(p.itemType || '').trim().toUpperCase() === 'PART') return true;
+    const cat = p.code ? getCatalogItemByCode(p.code) : null;
+    return Boolean(cat && cat.type === 'PART');
+}
+
 function handleExcelFileSelect(event) {
     const file = event.target.files && event.target.files[0];
     if (!file) return;
@@ -4992,16 +5148,23 @@ function handleExcelFileSelect(event) {
             const data = new Uint8Array(e.target.result);
             const wb = XLSX.read(data, { type: 'array' });
 
-            const invSheetName = wb.SheetNames.find(n => ['inventory', '재고', '품목'].includes(n.trim().toLowerCase())) || wb.SheetNames[0];
+            const invSheetName = wb.SheetNames.find(n => ['inventory', 'partinventory', 'parts', '재고', '품목'].includes(n.trim().toLowerCase())) || wb.SheetNames[0];
             const rackSheetName = wb.SheetNames.find(n => ['racks', 'rack', '랙'].includes(n.trim().toLowerCase()) && n !== invSheetName);
 
             const rawInv = invSheetName ? XLSX.utils.sheet_to_json(wb.Sheets[invSheetName], { defval: '' }) : [];
             const rawRacks = rackSheetName ? XLSX.utils.sheet_to_json(wb.Sheets[rackSheetName], { defval: '' }) : [];
 
+            const firstRowKeys = (rawInv[0] && typeof rawInv[0] === 'object') ? Object.keys(rawInv[0]).map(normalizeColKey) : [];
+            const sheetHasLocationCol = firstRowKeys.some(k => ['location', 'racklocation', '보관위치', '위치', 'rackcode', 'rack', 'rackid', '랙코드', '랙', '보관랙', '구역'].includes(k));
+            const sheetLooksLikePartExport = (invSheetName && invSheetName.trim().toLowerCase() === 'partinventory')
+                || firstRowKeys.includes('partname')
+                || (firstRowKeys.includes('stockqty') && firstRowKeys.includes('safetystock'));
+
             const parsedInv = [];
             const parsedPartStock = [];
             rawInv.forEach(row => {
                 const rackCode = String(pickExcelCol(row, ['RackCode', 'Rack', 'RackID', '랙코드', '랙', '보관랙', '구역'], '')).trim();
+                const rawLocation = String(pickExcelCol(row, ['Location', 'RackLocation', '보관위치', '위치'], '')).trim();
                 const profileCode = String(pickExcelCol(row, ['ProfileCode', 'PartCode', 'Code', '프로파일코드', '파트코드', '코드', '품목코드'], '')).trim();
                 const profileName = String(pickExcelCol(row, ['ProfileName', 'PartName', 'PART NAME(Eng)', 'Name', '품목명', '프로파일명', '파트명'], '')).trim();
                 if (!profileCode && !profileName) return;
@@ -5010,41 +5173,92 @@ function handleExcelFileSelect(event) {
                 const minQty = Math.max(0, Number(pickExcelCol(row, ['MinQty', 'SafetyStock', '안전재고', '최소수량'], 0)) || 0);
                 const length = String(pickExcelCol(row, ['Length', 'Size', 'SIZE', '길이', '사이즈', '규격'], '-')).trim() || '-';
                 const color = String(pickExcelCol(row, ['Color', 'Colour', '색상'], '-')).trim() || '-';
+                const rawPartType = String(pickExcelCol(row, ['Type', 'PartType', '타입'], '')).trim().toUpperCase();
+                const catMatch = profileCode ? getCatalogItemByCode(profileCode) : null;
 
-                if (!rackCode) {
-                    if (invItemTypeTab === 'PART' || (profileCode && getCatalogItemByCode(profileCode)?.type === 'PART')) {
-                        const location = String(pickExcelCol(row, ['Location', '보관위치', '위치'], 'Parts Shelf')).trim() || 'Parts Shelf';
-                        const product = String(pickExcelCol(row, ['Product', '제품', '제품군'], '')).trim().toUpperCase();
-                        const partType = String(pickExcelCol(row, ['Type', 'PartType', '타입'], '')).trim().toUpperCase();
-                        const madeIn = String(pickExcelCol(row, ['MADE IN', 'MadeIn', '원산지'], '')).trim().toUpperCase();
-                        const active = String(pickExcelCol(row, ['ACTIVE', 'Active'], 'YES')).trim().toUpperCase() === 'NO' ? 'NO' : 'YES';
-                        const manufacture = String(pickExcelCol(row, ['Manufacture', 'Manufacturer', '제조사'], '')).trim().toUpperCase();
-                        const oztechName = String(pickExcelCol(row, ['OZTECH NAME', 'OztechName', '한글명'], '')).trim();
-                        const itemNo = parseInt(pickExcelCol(row, ['No.', 'No', 'ItemNo', '번호'], ''), 10) || 0;
-                        parsedPartStock.push({
-                            no: itemNo,
-                            code: profileCode,
-                            name: profileName || profileCode,
-                            oztechName,
-                            product,
-                            partType,
-                            madeIn,
-                            active,
-                            manufacture,
-                            qty,
-                            minQty,
-                            length,
-                            color,
-                            location
-                        });
+                const isPartRow = (catMatch && catMatch.type === 'PART')
+                    || ['PART', 'BRACKET', 'IDLER'].includes(rawPartType)
+                    || (invItemTypeTab === 'PART' && (!catMatch || catMatch.type === 'PART'))
+                    || (sheetLooksLikePartExport && (!catMatch || catMatch.type === 'PART'));
+
+                if (isPartRow) {
+                    const tierColVal = Math.max(1, parseInt(pickExcelCol(row, ['Tier', 'Level', '단수', '단'], 1), 10) || 1);
+                    let rackLocations = [];
+                    if (rackCode) {
+                        const directMatched = findMatchingBlockByCode(rackCode);
+                        const resolvedCode = directMatched ? directMatched.id : rackCode.toUpperCase();
+                        rackLocations = [{
+                            rackCode: resolvedCode,
+                            fac: directMatched ? directMatched.fac : normalizeFacValue(pickExcelCol(row, ['Facility', 'Fac', '동', '소속동'], ''), resolvedCode),
+                            floor: directMatched ? directMatched.floor : normalizeFloorValue(pickExcelCol(row, ['Floor', '층', '층수'], ''), resolvedCode),
+                            tier: tierColVal,
+                            layer: formatTier(tierColVal),
+                            qty
+                        }];
+                    } else if (rawLocation) {
+                        rackLocations = parseLocationStringToRackEntries(rawLocation, qty);
                     }
+
+                    const product = String(pickExcelCol(row, ['Product', '제품', '제품군'], '')).trim().toUpperCase();
+                    const madeIn = String(pickExcelCol(row, ['MADE IN', 'MadeIn', '원산지'], '')).trim().toUpperCase();
+                    const rawActive = String(pickExcelCol(row, ['ACTIVE', 'Active'], '')).trim().toUpperCase();
+                    const active = rawActive ? (rawActive === 'NO' ? 'NO' : 'YES') : '';
+                    const manufacture = String(pickExcelCol(row, ['Manufacture', 'Manufacturer', '제조사'], '')).trim().toUpperCase();
+                    const oztechName = String(pickExcelCol(row, ['OZTECH NAME', 'OztechName', '한글명'], '')).trim();
+                    const itemNo = parseInt(pickExcelCol(row, ['No.', 'No', 'ItemNo', '번호'], ''), 10) || 0;
+                    const unit = String(pickExcelCol(row, ['Unit', '단위'], '')).trim().toUpperCase();
+                    parsedPartStock.push({
+                        no: itemNo,
+                        code: profileCode,
+                        name: profileName || profileCode,
+                        oztechName,
+                        product,
+                        partType: rawPartType,
+                        madeIn,
+                        active,
+                        manufacture,
+                        qty,
+                        minQty,
+                        length,
+                        color,
+                        unit,
+                        location: rawLocation || 'Parts Shelf',
+                        hasLocationCol: sheetHasLocationCol,
+                        rackLocations
+                    });
                     return;
                 }
 
-                const tierNum = Math.max(1, parseInt(pickExcelCol(row, ['Tier', '단수', '단'], 1)) || 1);
+                // Profile row: support either RackCode + Tier OR Location column ("C-1R-A · L1")
+                if (!rackCode && rawLocation) {
+                    const locEntries = parseLocationStringToRackEntries(rawLocation, qty);
+                    const material = String(pickExcelCol(row, ['Material', '재질'], 'A6063-T5')).trim() || 'A6063-T5';
+                    locEntries.forEach(loc => {
+                        parsedInv.push({
+                            rackCode: loc.rackCode,
+                            fac: loc.fac,
+                            floor: loc.floor,
+                            tier: loc.tier,
+                            layer: loc.layer,
+                            code: profileCode,
+                            name: profileName || profileCode,
+                            length,
+                            color,
+                            material,
+                            qty: loc.qty,
+                            minQty,
+                            itemType: 'PROFILE'
+                        });
+                    });
+                    return;
+                }
+
+                if (!rackCode) return;
+
+                const tierNum = Math.max(1, parseInt(pickExcelCol(row, ['Tier', 'Level', '단수', '단'], 1), 10) || 1);
                 const fac = normalizeFacValue(pickExcelCol(row, ['Facility', 'Fac', '동', '소속동'], ''), rackCode);
                 const floor = normalizeFloorValue(pickExcelCol(row, ['Floor', '층', '층수'], ''), rackCode);
-                const layer = String(pickExcelCol(row, ['Layer', '위치라벨', '위치'], `${tierNum}단`)).trim() || `${tierNum}단`;
+                const layer = String(pickExcelCol(row, ['Layer', '위치라벨', '위치'], formatTier(tierNum))).trim() || formatTier(tierNum);
                 const material = String(pickExcelCol(row, ['Material', '재질'], 'A6063-T5')).trim() || 'A6063-T5';
 
                 parsedInv.push({
@@ -5060,7 +5274,7 @@ function handleExcelFileSelect(event) {
                     material,
                     qty,
                     minQty,
-                    itemType: (invItemTypeTab === 'PART' || getCatalogItemByCode(profileCode)?.type === 'PART') ? 'PART' : 'PROFILE'
+                    itemType: 'PROFILE'
                 });
             });
 
@@ -5102,9 +5316,16 @@ function handleExcelFileSelect(event) {
             pendingExcelImport = { inventoryRows: parsedInv, rackRows: parsedRacks, partStockRows: parsedPartStock };
             document.getElementById('excel-import-filename').textContent = file.name;
             const totalItemRows = parsedInv.length + parsedPartStock.length;
-            document.getElementById('excel-import-summary').textContent = currentLang === 'en'
-                ? `Inventory: ${totalItemRows} rows, Racks: ${parsedRacks.length}`
-                : `품목 ${totalItemRows}건, 랙 ${parsedRacks.length}개`;
+            const partLocRecognizedCount = parsedPartStock.filter(r => Array.isArray(r.rackLocations) && r.rackLocations.length > 0).length;
+            if (parsedPartStock.length > 0 && parsedInv.length === 0 && parsedRacks.length === 0) {
+                document.getElementById('excel-import-summary').textContent = currentLang === 'en'
+                    ? `Parts: ${parsedPartStock.length} rows (${partLocRecognizedCount} with 3D Rack Locations)`
+                    : `파트 ${parsedPartStock.length}건 (3D 랙 위치 인식 ${partLocRecognizedCount}건)`;
+            } else {
+                document.getElementById('excel-import-summary').textContent = currentLang === 'en'
+                    ? `Inventory: ${totalItemRows} rows${partLocRecognizedCount > 0 ? ` (${partLocRecognizedCount} part rack locs)` : ''}, Racks: ${parsedRacks.length}`
+                    : `품목 ${totalItemRows}건${partLocRecognizedCount > 0 ? ` (파트 3D 위치 ${partLocRecognizedCount}건)` : ''}, 랙 ${parsedRacks.length}개`;
+            }
             document.getElementById('excel-import-modal').classList.remove('hidden');
         } catch (err) {
             console.error('Excel import parse error:', err);
@@ -5151,17 +5372,47 @@ function applyExcelImport(mode) {
     if (partStockRows.length > 0 && inventoryRows.length === 0 && rackRows.length === 0) {
         let updatedParts = 0;
         let addedParts = 0;
+        let placedPartCount = 0;
+        let rackDataChanged = false;
+
+        // Preserve existing Part metadata (images, unitCost, category, origin, maker) even in replace mode
+        const prevPartByCode = new Map();
+        (masterCatalogData || []).forEach(it => {
+            if (it && it.type === 'PART' && it.code) {
+                prevPartByCode.set(String(it.code).trim().toUpperCase(), it);
+            }
+        });
+
         if (mode === 'replace') {
             masterCatalogData = (masterCatalogData || []).filter(it => it && it.type !== 'PART');
+            // Clear ONLY PART placements on 3D racks — keep ALL PROFILE rack items untouched!
+            (factoryBlocksData || []).forEach(b => {
+                const beforeLen = (b.profiles || []).length;
+                b.profiles = (b.profiles || []).filter(p => !isRackItemPartType(p));
+                if (b.profiles.length !== beforeLen) rackDataChanged = true;
+            });
         }
+
         let maxNo = (masterCatalogData || [])
             .filter(it => it && it.type === 'PART')
             .reduce((mx, it) => Math.max(mx, Number(it.no) || 0), 0);
 
+        const removePartFromAllRacks = (codeUp) => {
+            let removed = false;
+            (factoryBlocksData || []).forEach(b => {
+                const beforeLen = (b.profiles || []).length;
+                b.profiles = (b.profiles || []).filter(p => String(p.code || '').trim().toUpperCase() !== codeUp);
+                if (b.profiles.length !== beforeLen) removed = true;
+            });
+            return removed;
+        };
+
         partStockRows.forEach(row => {
             const cleanCode = String(row.code || '').trim().toUpperCase();
             if (!cleanCode) return;
-            const cat = getCatalogItemByCode(cleanCode);
+            const prev = prevPartByCode.get(cleanCode);
+            let cat = getCatalogItemByCode(cleanCode);
+
             if (cat && cat.type === 'PART') {
                 cat.stockQty = row.qty;
                 cat.minQty = row.minQty;
@@ -5171,45 +5422,135 @@ function applyExcelImport(mode) {
                 if (row.product) cat.product = row.product;
                 if (row.partType) cat.partType = row.partType;
                 if (row.madeIn) cat.madeIn = row.madeIn;
+                if (row.active) cat.active = row.active === 'NO' ? 'NO' : 'YES';
                 if (row.manufacture) cat.manufacture = row.manufacture;
                 if (row.length && row.length !== '-') { cat.size = row.length; cat.length = row.length; }
                 if (row.color && row.color !== '-') cat.colour = row.color;
+                if (row.unit) cat.unit = row.unit;
                 updatedParts++;
             } else {
-                maxNo += 1;
+                const resolvedNo = row.no > 0 ? row.no : (prev && Number(prev.no) > 0 ? Number(prev.no) : ++maxNo);
+                if (resolvedNo > maxNo) maxNo = resolvedNo;
                 const newPart = {
-                    no: row.no > 0 ? row.no : maxNo,
-                    code: cleanCode,
-                    product: row.product || resolveItemProduct(cleanCode, ''),
+                    no: resolvedNo,
+                    code: prev ? prev.code : cleanCode,
+                    product: row.product || prev?.product || resolveItemProduct(cleanCode, ''),
                     type: 'PART',
-                    partType: row.partType || inferCatalogPartSubtype({ part_type: row.partType }, cleanCode),
-                    madeIn: row.madeIn || '',
-                    active: row.active === 'NO' ? 'NO' : 'YES',
-                    manufacture: row.manufacture || '',
-                    partNameEng: row.name || cleanCode,
-                    oztechName: row.oztechName || '',
-                    colour: (row.color && row.color !== '-') ? row.color : '',
-                    size: (row.length && row.length !== '-') ? row.length : '',
-                    length: (row.length && row.length !== '-') ? row.length : '',
-                    unit: /^FA-PCH-A[123]-/i.test(cleanCode) ? 'PAIR' : 'EA',
+                    partType: row.partType || prev?.partType || inferCatalogPartSubtype({ part_type: row.partType }, cleanCode),
+                    madeIn: row.madeIn || prev?.madeIn || '',
+                    active: row.active ? (row.active === 'NO' ? 'NO' : 'YES') : (prev?.active || 'YES'),
+                    manufacture: row.manufacture || prev?.manufacture || '',
+                    partNameEng: row.name || prev?.partNameEng || cleanCode,
+                    oztechName: row.oztechName || prev?.oztechName || '',
+                    colour: (row.color && row.color !== '-') ? row.color : (prev?.colour || ''),
+                    size: (row.length && row.length !== '-') ? row.length : (prev?.size || ''),
+                    length: (row.length && row.length !== '-') ? row.length : (prev?.length || ''),
+                    unit: row.unit || prev?.unit || (/^FA-PCH-A[123]-/i.test(cleanCode) ? 'PAIR' : 'EA'),
                     stockQty: row.qty,
                     minQty: row.minQty,
-                    unitCost: 15,
-                    location: row.location || 'Parts Shelf',
-                    category: 'Hardware & Brackets',
+                    unitCost: prev?.unitCost ?? 15,
+                    location: row.location || prev?.location || 'Parts Shelf',
+                    category: prev?.category || 'Hardware & Brackets',
                     moldNo: '',
                     weight: '',
-                    img: ''
+                    img: prev?.img || ''
                 };
                 masterCatalogData.push(newPart);
-                addedParts++;
+                cat = newPart;
+                if (prev) updatedParts++;
+                else addedParts++;
+            }
+
+            // Apply 3D Rack Location(s) parsed from Location / RackCode column
+            const parsedLocs = Array.isArray(row.rackLocations) ? row.rackLocations : [];
+            if (parsedLocs.length > 0) {
+                removePartFromAllRacks(cleanCode);
+                const locParts = [];
+                let totalRackQty = 0;
+                parsedLocs.forEach(loc => {
+                    const block = ensureRackExistsFromImport({
+                        rackCode: loc.rackCode,
+                        fac: loc.fac,
+                        floor: loc.floor,
+                        tier: loc.tier
+                    });
+                    const safeLocQty = Math.max(0, Number(loc.qty) || 0);
+                    block.profiles.push({
+                        tier: loc.tier,
+                        code: cat.code,
+                        name: cat.partNameEng || cat.oztechName || cat.code,
+                        oztechName: cat.oztechName || '',
+                        itemType: 'PART',
+                        length: cat.size || cat.length || '-',
+                        color: cat.colour || '-',
+                        qty: safeLocQty,
+                        minQty: Math.max(0, Number(cat.minQty) || 0),
+                        layer: formatTier(loc.tier),
+                        material: 'Hardware / Component'
+                    });
+                    totalRackQty += safeLocQty;
+                    const tLbl = (block.tiers || 1) > 1 ? formatTier(loc.tier) : formatTier(loc.tier || 1);
+                    locParts.push(`${block.codeLabel}·${tLbl}(${safeLocQty})`);
+                });
+                cat.stockQty = totalRackQty;
+                cat.location = locParts.join(', ');
+                placedPartCount++;
+                rackDataChanged = true;
+            } else if (row.hasLocationCol) {
+                if (removePartFromAllRacks(cleanCode)) {
+                    rackDataChanged = true;
+                }
+                cat.stockQty = row.qty;
+                cat.location = row.location || 'Parts Shelf';
             }
         });
+
+        // Sync local ERP Part DB storage immediately
+        try {
+            const rawLocal = localStorage.getItem('gsworld_erp_parts_db_v1');
+            if (rawLocal) {
+                const arr = JSON.parse(rawLocal);
+                if (Array.isArray(arr)) {
+                    const catPartMap = new Map(
+                        masterCatalogData.filter(it => it && it.type === 'PART').map(it => [String(it.code).trim().toUpperCase(), it])
+                    );
+                    const syncedArr = arr.map(p => {
+                        const cUp = String(p?.sku || p?.code || '').trim().toUpperCase();
+                        const matchedCat = catPartMap.get(cUp);
+                        if (matchedCat) {
+                            return { ...p, stock_qty: matchedCat.stockQty, min_qty: matchedCat.minQty, location: matchedCat.location };
+                        }
+                        return p;
+                    });
+                    localStorage.setItem('gsworld_erp_parts_db_v1', JSON.stringify(syncedArr));
+                }
+            }
+        } catch (_) {}
+
         saveMasterCatalog(false);
+        if (rackDataChanged) {
+            factoryBlocksData.forEach(recalculateBlockStatus);
+            rebuildAllBlocks3D();
+            // Save blocks to localStorage immediately without firing a duplicate cloud push timer
+            try {
+                const saveHash = computeDataHash(factoryBlocksData);
+                localStorage.setItem(STORAGE_KEY, JSON.stringify({
+                    revision: Math.max(DEFAULT_DATA_REVISION, Date.now()),
+                    sourceHash: saveHash,
+                    dirty: true,
+                    blocks: factoryBlocksData
+                }));
+            } catch (_) {}
+        }
+
         if (isSupabaseConfigured() && supabaseClient) {
             isPushingToCloud = true;
             (async () => {
                 try {
+                    if (rackDataChanged) {
+                        await pushDataToSupabase({ silent: true });
+                        isPushingToCloud = true;
+                    }
                     const partRows = buildSplitCatalogRowsForSupabase(masterCatalogData, 'PART', true);
                     if (mode === 'replace') {
                         const { data: remPartCodes } = await supabaseClient.from('part_catalog').select('code').range(0, 4999);
@@ -5240,19 +5581,39 @@ function applyExcelImport(mode) {
                 }
             })();
         }
+
         closeExcelImportModal();
+        updateInventoryNavBadge();
         renderInventoryPage();
         showToast(currentLang === 'en'
-            ? `Part Excel import complete (${updatedParts} updated, ${addedParts} added).`
-            : `파트 엑셀 반영 완료 (수정 ${updatedParts}건 · 신규 ${addedParts}건).`);
+            ? `Part Excel import complete (${updatedParts} updated, ${addedParts} added · ${placedPartCount} placed on 3D racks).`
+            : `파트 엑셀 반영 완료 (수정 ${updatedParts}건 · 신규 ${addedParts}건 · 3D 랙 배치 ${placedPartCount}건).`);
         return;
     }
 
     if (mode === 'replace') {
+        const preserveExistingParts = partStockRows.length === 0 && inventoryRows.every(r => r.itemType !== 'PART');
+        const preservedPartsByRack = new Map();
+        if (preserveExistingParts) {
+            (factoryBlocksData || []).forEach(b => {
+                const keptParts = (b.profiles || []).filter(p => isRackItemPartType(p));
+                if (keptParts.length > 0) preservedPartsByRack.set(String(b.id).toUpperCase(), keptParts);
+            });
+        }
         if (rackRows.length > 0) {
             factoryBlocksData = JSON.parse(JSON.stringify(rackRows));
+            if (preserveExistingParts) {
+                factoryBlocksData.forEach(b => {
+                    const kept = preservedPartsByRack.get(String(b.id).toUpperCase());
+                    if (kept && kept.length > 0) b.profiles.push(...kept);
+                });
+            }
         } else {
-            factoryBlocksData.forEach(b => { b.profiles = []; });
+            factoryBlocksData.forEach(b => {
+                b.profiles = preserveExistingParts
+                    ? (b.profiles || []).filter(p => isRackItemPartType(p))
+                    : [];
+            });
         }
         inventoryRows.forEach(row => {
             const block = ensureRackExistsFromImport(row);
