@@ -48,7 +48,17 @@
     ];
 
     const nowInit = new Date();
+    function resolveInitialScheduleTab() {
+        try {
+            const q = new URLSearchParams(window.location.search || '');
+            const t = String(q.get('tab') || '').trim().toLowerCase();
+            if (t === 'hr') return 'hr';
+        } catch (_) {}
+        return 'schedule';
+    }
+
     const uiState = {
+        activeTab: resolveInitialScheduleTab(), // 'schedule' | 'hr'
         calYear: nowInit.getFullYear(),
         calMonth: nowInit.getMonth(),
         calFilter: 'ALL', // ALL | CUSTOM | OZTECH | FAA | Louvre | WA | TruScreen | Genius | OTHER
@@ -1310,7 +1320,7 @@
                             <span>+ ${tSch('Add Task', '일정 추가')}</span>
                         </button>
                         <button type="button" class="btn-mini" id="btnDashOpenFullSchedule">
-                            ${tSch('Full Calendar & Team Chat →', '전체 캘린더 · 업무공유 →')}
+                            ${tSch('Schedule & Chat board →', '공장일정 & 업무공유 →')}
                         </button>
                     </div>
                 </div>
@@ -1738,12 +1748,44 @@
         });
     }
 
+    function setActiveTab(tabName, syncUrl = true, subTabName = '') {
+        const next = String(tabName || 'schedule').trim().toLowerCase() === 'hr' ? 'hr' : 'schedule';
+        uiState.activeTab = next;
+        if (next === 'hr' && subTabName && window.HRModule && typeof window.HRModule.setSubTab === 'function') {
+            window.HRModule.setSubTab(subTabName, false);
+        }
+        if (syncUrl) {
+            try {
+                const u = new URL(window.location.href);
+                u.searchParams.set('tab', next);
+                if (next === 'hr') {
+                    const st = subTabName || (window.HRModule && typeof window.HRModule.getSubTab === 'function' ? window.HRModule.getSubTab() : 'attendance');
+                    u.searchParams.set('subtab', st);
+                } else {
+                    u.searchParams.delete('subtab');
+                }
+                window.history.replaceState({ tab: next, subtab: subTabName || '' }, '', `${u.pathname}${u.search}`);
+            } catch (_) {}
+        }
+        renderScheduleModule();
+    }
+
     function renderScheduleModule() {
         const container = document.getElementById('view-schedule');
         if (!container) return;
         if (document.documentElement.classList.contains('erp-shell-host')) return;
 
         const activeEmp = getActiveEmployee();
+
+        if (uiState.activeTab === 'hr') {
+            container.innerHTML = `<div id="hrModuleRoot"></div>`;
+            if (window.HRModule && typeof window.HRModule.render === 'function') {
+                window.HRModule.render(document.getElementById('hrModuleRoot'));
+            }
+            if (window.lucide) lucide.createIcons();
+            return;
+        }
+
         const { jobs, orders } = getAllJobsAndOrders();
         const events = loadScheduleEvents();
         const posts = loadTeamBoardPosts();
@@ -1755,7 +1797,7 @@
         container.innerHTML = `
             <header class="page-header" style="margin-bottom:14px;">
                 <div>
-                    <h2>${tSch('Factory Schedule & Team Collaboration', '공장 일정 캘린더 & 직원 업무공유')}</h2>
+                    <h2>${tSch('Schedule & Chat board', 'Schedule & Chat board (공장 일정 & 직원 업무공유)')}</h2>
                     <p class="subtitle">
                         ${tSch('Manage production ETD schedules, general work tasks & real-time staff updates', '제품별 출고예정일(ETD), 일반 업무 일정 관리 및 직원 간 실시간 업무 공유')}
                     </p>
@@ -1803,7 +1845,7 @@
         }
         if (!uiState.pollTimerId) {
             uiState.pollTimerId = setInterval(() => {
-                if (!document.hidden && document.getElementById('view-schedule')) {
+                if (!document.hidden && document.getElementById('view-schedule') && uiState.activeTab === 'schedule') {
                     syncScheduleFromCloud(false);
                 }
             }, 25000);
@@ -1915,6 +1957,8 @@
     window.ScheduleModule = {
         init: renderScheduleModule,
         render: renderScheduleModule,
+        setActiveTab,
+        getActiveTab: () => uiState.activeTab,
         // ETD & Calendar helpers
         resolveJobEtdYmd,
         getEtdProductMeta,

@@ -47,7 +47,7 @@
         analysis: 'Analysis & Statistics — GSWORLD TOTAL ERP SYSTEM',
         accounting: '5. Accounting & Sales — GSWORLD TOTAL ERP SYSTEM',
         settings: '6. Settings — GSWORLD TOTAL ERP SYSTEM',
-        schedule: 'Schedule & Team — GSWORLD TOTAL ERP SYSTEM'
+        schedule: 'Schedule & Chat board — GSWORLD TOTAL ERP SYSTEM'
     };
 
     const STORAGE_KEY_EMPLOYEE_AUTH = 'gsworld_erp_employee_auth_v1';
@@ -559,7 +559,20 @@
             const issues = (jobs || []).filter(j => j.has_issue);
 
             const navContacts = document.getElementById('navTotalContacts');
-            if (navContacts) navContacts.textContent = String((contacts || []).length);
+            if (navContacts) {
+                const nonEmpContacts = (contacts || []).filter(c => String(c?.category || '').trim().toLowerCase() !== 'employee');
+                navContacts.textContent = String(nonEmpContacts.length);
+            }
+
+            const navHr = document.getElementById('navBadgeHr');
+            const navHrEmp = document.getElementById('navBadgeHrEmployees');
+            if (navHr || navHrEmp) {
+                const activeEmps = (contacts || []).filter(c =>
+                    c && String(c.category || '').trim().toLowerCase() === 'employee' && (c.status || 'Active') !== 'Inactive'
+                );
+                if (navHr) navHr.textContent = String(activeEmps.length);
+                if (navHrEmp) navHrEmp.textContent = String(activeEmps.length);
+            }
 
             const navOrders = document.getElementById('navBadgeOrders');
             if (navOrders) {
@@ -890,7 +903,12 @@
                 navEl.style.display = 'none';
             }
             if (mod === activeModule) {
-                navEl.classList.add('active');
+                if (mod === 'schedule' && navEl.dataset.schedTab) {
+                    const curSchedTab = activeShellSubTabs.schedule || 'schedule';
+                    navEl.classList.toggle('active', navEl.dataset.schedTab === curSchedTab);
+                } else {
+                    navEl.classList.add('active');
+                }
             } else {
                 navEl.classList.remove('active');
             }
@@ -899,6 +917,17 @@
         const schedSecHeader = document.getElementById('navSectionSchedule');
         if (schedSecHeader) {
             schedSecHeader.style.display = allowedViews.includes('schedule') ? '' : 'none';
+        }
+
+        const hrSubmenu = document.getElementById('navSubmenuHr');
+        if (hrSubmenu) {
+            if (!allowedViews.includes('schedule')) {
+                hrSubmenu.classList.remove('expanded');
+                hrSubmenu.style.display = 'none';
+            } else {
+                hrSubmenu.style.display = '';
+                hrSubmenu.classList.toggle('expanded', activeModule === 'schedule' && activeShellSubTabs.schedule === 'hr');
+            }
         }
 
         const invSecHeader = document.getElementById('navSectionInventory');
@@ -1002,11 +1031,40 @@
     let activeShellSubTabs = {
         orders: 'new-order',
         workstatus: 'board',
-        inventory: 'full-inventory'
+        inventory: 'full-inventory',
+        schedule: 'schedule',
+        hr: 'attendance'
     };
     let currentFrameModule = '';
 
-    function syncSidebarSubmenuHighlight(mod, tabVal = '') {
+    function syncSidebarSubmenuHighlight(mod, tabVal = '', subtabVal = '') {
+        const hrSubmenu = document.getElementById('navSubmenuHr');
+        if (mod === 'schedule') {
+            const effective = (tabVal === 'hr' || tabVal === 'schedule')
+                ? tabVal
+                : (activeShellSubTabs.schedule || 'schedule');
+            activeShellSubTabs.schedule = effective;
+            document.querySelectorAll('#sidebarNavMenu .nav-item[data-module="schedule"][data-sched-tab]').forEach(el => {
+                el.classList.toggle('active', el.dataset.schedTab === effective);
+            });
+            if (effective === 'hr') {
+                const hrEffective = (subtabVal === 'staff' || subtabVal === 'attendance')
+                    ? subtabVal
+                    : (activeShellSubTabs.hr || 'attendance');
+                activeShellSubTabs.hr = hrEffective;
+                if (hrSubmenu) hrSubmenu.classList.add('expanded');
+                document.querySelectorAll('#navSubmenuHr .nav-subitem[data-hr-tab]').forEach(el => {
+                    el.classList.toggle('active', el.getAttribute('data-hr-tab') === hrEffective);
+                });
+            } else {
+                if (hrSubmenu) hrSubmenu.classList.remove('expanded');
+                document.querySelectorAll('#navSubmenuHr .nav-subitem.active').forEach(el => el.classList.remove('active'));
+            }
+        } else {
+            if (hrSubmenu) hrSubmenu.classList.remove('expanded');
+            document.querySelectorAll('#navSubmenuHr .nav-subitem.active').forEach(el => el.classList.remove('active'));
+        }
+
         if (mod === 'orders') {
             const effective = tabVal || activeShellSubTabs.orders || 'new-order';
             activeShellSubTabs.orders = effective;
@@ -1051,7 +1109,7 @@
             }
         });
         q.set('embed', '1');
-        q.set('v', '197');
+        q.set('v', '208');
         return `${baseFile}?${q.toString()}`;
     }
 
@@ -1070,7 +1128,11 @@
             const queryStr = q.toString();
             const nextRelUrl = queryStr ? `index.html?${queryStr}` : 'index.html';
             const curRelUrl = 'index.html' + (window.location.search || '');
-            if (MODULE_TITLES[mod]) {
+            if (mod === 'schedule' && paramsObj && paramsObj.tab === 'hr') {
+                document.title = paramsObj.subtab === 'staff'
+                    ? 'HR · Employee Details — GSWORLD TOTAL ERP SYSTEM'
+                    : 'HR · Timesheet — GSWORLD TOTAL ERP SYSTEM';
+            } else if (MODULE_TITLES[mod]) {
                 document.title = MODULE_TITLES[mod];
             }
             if (nextRelUrl === curRelUrl) return;
@@ -1126,6 +1188,13 @@
             if (mod === 'inventory' && fw.InventoryModule) {
                 if (paramsObj.tab && typeof fw.InventoryModule.setMainView === 'function') {
                     fw.InventoryModule.setMainView(paramsObj.tab, paramsObj.focus || '');
+                    return true;
+                }
+            }
+
+            if (mod === 'schedule' && fw.ScheduleModule) {
+                if (paramsObj.tab && typeof fw.ScheduleModule.setActiveTab === 'function') {
+                    fw.ScheduleModule.setActiveTab(paramsObj.tab, false, paramsObj.subtab || '');
                     return true;
                 }
             }
@@ -1206,11 +1275,22 @@
             if (!resolvedParams.tab || restrictedInvTabs.includes(resolvedParams.tab)) {
                 resolvedParams.tab = 'full-inventory';
             }
+        } else if (cleanMod === 'schedule') {
+            resolvedParams.tab = (resolvedParams.tab === 'hr') ? 'hr' : (resolvedParams.tab === 'schedule' ? 'schedule' : (activeShellSubTabs.schedule || 'schedule'));
+            activeShellSubTabs.schedule = resolvedParams.tab;
+            if (resolvedParams.tab === 'hr') {
+                resolvedParams.subtab = (resolvedParams.subtab === 'staff' || resolvedParams.subtab === 'attendance')
+                    ? resolvedParams.subtab
+                    : (activeShellSubTabs.hr || 'attendance');
+                activeShellSubTabs.hr = resolvedParams.subtab;
+            } else {
+                delete resolvedParams.subtab;
+            }
         }
 
         activeModule = cleanMod;
         applyRolePermissionsUI();
-        syncSidebarSubmenuHighlight(cleanMod, resolvedParams.tab || '');
+        syncSidebarSubmenuHighlight(cleanMod, resolvedParams.tab || '', resolvedParams.subtab || '');
 
         if (window.GSThemeMotion && typeof window.GSThemeMotion.positionNavPill === 'function') {
             window.GSThemeMotion.positionNavPill(animatePill);
@@ -1218,6 +1298,10 @@
 
         if (!options.skipHistory) {
             updateShellBrowserUrl(cleanMod, resolvedParams, Boolean(options.replaceHistory));
+        } else if (cleanMod === 'schedule' && resolvedParams.tab === 'hr') {
+            document.title = resolvedParams.subtab === 'staff'
+                ? 'HR · Employee Details — GSWORLD TOTAL ERP SYSTEM'
+                : 'HR · Timesheet — GSWORLD TOTAL ERP SYSTEM';
         } else if (MODULE_TITLES[cleanMod]) {
             document.title = MODULE_TITLES[cleanMod];
         }
@@ -1274,14 +1358,22 @@
             if (k !== 'embed' && k !== 'page' && k !== 'module') paramsObj[k] = v;
         });
 
+        const prevSchedTab = activeShellSubTabs.schedule;
         const modChanged = activeModule !== cleanMod;
         activeModule = cleanMod;
         currentFrameModule = cleanMod;
+        if (cleanMod === 'schedule' && paramsObj.tab) {
+            activeShellSubTabs.schedule = paramsObj.tab === 'hr' ? 'hr' : 'schedule';
+            if (paramsObj.subtab === 'staff' || paramsObj.subtab === 'attendance') {
+                activeShellSubTabs.hr = paramsObj.subtab;
+            }
+        }
+        const schedTabChanged = cleanMod === 'schedule' && prevSchedTab !== activeShellSubTabs.schedule;
         if (modChanged) {
             applyRolePermissionsUI();
         }
-        syncSidebarSubmenuHighlight(cleanMod, paramsObj.tab || '');
-        if (modChanged && window.GSThemeMotion && typeof window.GSThemeMotion.positionNavPill === 'function') {
+        syncSidebarSubmenuHighlight(cleanMod, paramsObj.tab || '', paramsObj.subtab || '');
+        if ((modChanged || schedTabChanged) && window.GSThemeMotion && typeof window.GSThemeMotion.positionNavPill === 'function') {
             window.GSThemeMotion.positionNavPill(true);
         }
         updateShellBrowserUrl(cleanMod, paramsObj, true);
@@ -1444,6 +1536,24 @@
 
                 if (isPersistentShellHost()) {
                     e.preventDefault();
+                    if (mod === 'schedule' && navEl.dataset.schedTab) {
+                        const targetTab = navEl.dataset.schedTab;
+                        if (activeModule === 'schedule' && activeShellSubTabs.schedule === targetTab) {
+                            if (targetTab === 'hr') {
+                                document.getElementById('navSubmenuHr')?.classList.toggle('expanded');
+                                if (window.GSThemeMotion && typeof window.GSThemeMotion.positionNavPill === 'function') {
+                                    window.GSThemeMotion.positionNavPill(false);
+                                }
+                            }
+                            return;
+                        }
+                        if (targetTab === 'hr') {
+                            navigateShell('schedule', { tab: 'hr', subtab: activeShellSubTabs.hr || 'attendance' });
+                        } else {
+                            navigateShell('schedule', { tab: 'schedule' });
+                        }
+                        return;
+                    }
                     if (activeModule === mod) {
                         if (mod === 'orders') {
                             document.getElementById('navSubmenuOrders')?.classList.toggle('expanded');
@@ -1536,6 +1646,13 @@
                     navigateShell('workstatus', { tab });
                 });
             });
+            document.querySelectorAll('#navSubmenuHr .nav-subitem[data-hr-tab]').forEach(subEl => {
+                subEl.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    const subtab = subEl.getAttribute('data-hr-tab') || 'attendance';
+                    navigateShell('schedule', { tab: 'hr', subtab });
+                });
+            });
             document.querySelectorAll('#navSubmenuInventory .nav-subitem[data-inv-tab]').forEach(subEl => {
                 subEl.addEventListener('click', (e) => {
                     e.preventDefault();
@@ -1625,6 +1742,10 @@
                     } else if (activeModule === 'inventory' && window.InventoryModule) {
                         if (p.tab && typeof window.InventoryModule.setMainView === 'function') {
                             window.InventoryModule.setMainView(p.tab, p.focus || '');
+                        }
+                    } else if (activeModule === 'schedule' && window.ScheduleModule) {
+                        if (p.tab && typeof window.ScheduleModule.setActiveTab === 'function') {
+                            window.ScheduleModule.setActiveTab(p.tab, false, p.subtab || '');
                         }
                     }
                 } else if (msg.action === 'theme' && msg.theme) {

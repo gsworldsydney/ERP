@@ -1011,30 +1011,64 @@
         },
 
         // Reload collections from localStorage (useful across tabs like portal.html <-> index.html)
-        reloadFromStorage() {
-            const c = readJson(STORAGE_KEYS.CONTACTS, null);
-            if (Array.isArray(c)) this.contacts = c;
+        // Optionally pass changedKey to reload only the relevant collection; ALWAYS preserves in-memory inventory images
+        // (since stripHeavyImagesForStorage omits base64 images > 512 chars from localStorage).
+        reloadFromStorage(changedKey = null) {
+            const shouldReload = (keys) => !changedKey || keys.includes(changedKey);
 
-            const s = readJson(STORAGE_KEYS.SETTINGS, null);
-            if (s && s.products) this.settings = s;
+            if (shouldReload([STORAGE_KEYS.CONTACTS])) {
+                const c = readJson(STORAGE_KEYS.CONTACTS, null);
+                if (Array.isArray(c)) this.contacts = c;
+            }
 
-            const inv = readJson(STORAGE_KEYS.INVENTORY, null) || readJson(STORAGE_KEYS.INVENTORY_ALIAS, null);
-            if (Array.isArray(inv)) this.inventory = inv.map(i => this._computeInventoryStatus(i));
+            if (shouldReload([STORAGE_KEYS.SETTINGS])) {
+                const s = readJson(STORAGE_KEYS.SETTINGS, null);
+                if (s && s.products) this.settings = s;
+            }
 
-            const tx = readJson(STORAGE_KEYS.INVENTORY_TX, null);
-            if (Array.isArray(tx)) this.inventoryTx = tx;
+            if (shouldReload([STORAGE_KEYS.INVENTORY, STORAGE_KEYS.INVENTORY_ALIAS])) {
+                const prevImgBySku = new Map();
+                const prevImgById = new Map();
+                (this.inventory || []).forEach(it => {
+                    if (!it || !it.img) return;
+                    if (it.sku) prevImgBySku.set(String(it.sku).trim().toUpperCase(), it.img);
+                    if (it.id) prevImgById.set(String(it.id), it.img);
+                });
+                const inv = readJson(STORAGE_KEYS.INVENTORY, null) || readJson(STORAGE_KEYS.INVENTORY_ALIAS, null);
+                if (Array.isArray(inv)) {
+                    this.inventory = inv.map(i => {
+                        if (!i || typeof i !== 'object') return i;
+                        const skuKey = i.sku ? String(i.sku).trim().toUpperCase() : '';
+                        const preservedImg = i.img || (skuKey ? prevImgBySku.get(skuKey) : '') || (i.id ? prevImgById.get(String(i.id)) : '') || '';
+                        return this._computeInventoryStatus(preservedImg ? { ...i, img: preservedImg } : i);
+                    });
+                }
+            }
 
-            const ord = readJson(STORAGE_KEYS.ORDERS, null) || readJson(STORAGE_KEYS.ORDERS_ALIAS, null);
-            if (Array.isArray(ord)) this.orders = ord;
+            if (shouldReload([STORAGE_KEYS.INVENTORY_TX])) {
+                const tx = readJson(STORAGE_KEYS.INVENTORY_TX, null);
+                if (Array.isArray(tx)) this.inventoryTx = tx;
+            }
 
-            const jb = readJson(STORAGE_KEYS.JOBS, null) || readJson(STORAGE_KEYS.JOBS_ALIAS, null);
-            if (Array.isArray(jb)) this.jobs = jb;
+            if (shouldReload([STORAGE_KEYS.ORDERS, STORAGE_KEYS.ORDERS_ALIAS])) {
+                const ord = readJson(STORAGE_KEYS.ORDERS, null) || readJson(STORAGE_KEYS.ORDERS_ALIAS, null);
+                if (Array.isArray(ord)) this.orders = ord;
+            }
 
-            const pay = readJson(STORAGE_KEYS.PAYMENTS, null);
-            if (Array.isArray(pay)) this.payments = pay;
+            if (shouldReload([STORAGE_KEYS.JOBS, STORAGE_KEYS.JOBS_ALIAS])) {
+                const jb = readJson(STORAGE_KEYS.JOBS, null) || readJson(STORAGE_KEYS.JOBS_ALIAS, null);
+                if (Array.isArray(jb)) this.jobs = jb;
+            }
 
-            const sess = readJson(STORAGE_KEYS.SESSION, null);
-            if (sess && sess.login_id) this.currentUser = sess;
+            if (shouldReload([STORAGE_KEYS.PAYMENTS])) {
+                const pay = readJson(STORAGE_KEYS.PAYMENTS, null);
+                if (Array.isArray(pay)) this.payments = pay;
+            }
+
+            if (shouldReload([STORAGE_KEYS.SESSION])) {
+                const sess = readJson(STORAGE_KEYS.SESSION, null);
+                if (sess && sess.login_id) this.currentUser = sess;
+            }
 
             return this;
         },
@@ -2044,7 +2078,181 @@
                 list.push({ sku: 'FA-BKO-A41-EAMF', name: 'ROOF TILE MOUNT BRACKET', unit: 'EA', size: 'EA', stockColour: 'MF', requiredQty: bMap.roof_tile_rafter * productQty });
             }
 
+            // Apply Settings #8 live Work Direction Mapping overrides (code, auto_deduct toggle & paired set codes)
+            if (typeof window !== 'undefined' && window.ERPWdMapping && typeof window.ERPWdMapping.findRule === 'function') {
+                const aggregated = new Map();
+                const addAgg = (sku, name, unit, size, colour, reqQty) => {
+                    const cleanSku = String(sku || '').trim().toUpperCase();
+                    const q = Math.max(0, Math.round(Number(reqQty) || 0));
+                    if (!cleanSku || q <= 0) return;
+                    const prev = aggregated.get(cleanSku);
+                    if (prev) prev.requiredQty += q;
+                    else aggregated.set(cleanSku, { sku: cleanSku, name, unit, size, stockColour: colour, requiredQty: q });
+                };
+                list.forEach(item => {
+                    const variantKey = (m.isMillennium && (item.name === 'WALL BRACKET' || item.name === 'END PLATE FOR HOOD'))
+                        ? `${item.name} (MILLENNIUM)`
+                        : item.name;
+                    const rule = window.ERPWdMapping.findRule('FAA', 'PART', variantKey)
+                        || window.ERPWdMapping.findRule('FAA', 'PART', item.name);
+                    if (rule) {
+                        if (!rule.auto_deduct) return;
+                        const resolvedSku = rule.code
+                            ? window.ERPWdMapping.resolveRuleCode(rule, { col2 })
+                            : item.sku;
+                        const dispName = rule.display_name || item.name;
+                        addAgg(resolvedSku, dispName, item.unit, item.size, item.stockColour, item.requiredQty);
+                        (rule.paired_codes || []).forEach(pCode => {
+                            addAgg(pCode, `${dispName} SET PART (Paired)`, 'EA', 'EA', item.stockColour, item.requiredQty);
+                        });
+                    } else {
+                        addAgg(item.sku, item.name, item.unit, item.size, item.stockColour, item.requiredQty);
+                    }
+                });
+                return Array.from(aggregated.values());
+            }
+
             return list;
+        },
+
+        // OZTECH Core Parts & Paired-Set Auto-Deduction Allocation (Live-driven by Settings #8 ERPWdMapping)
+        resolveOztechHardwarePartsAllocation(orderOrJob = {}) {
+            if (!orderOrJob || typeof orderOrJob !== 'object') return [];
+            const prod = String(orderOrJob.product_code || orderOrJob.product || '').trim().toUpperCase();
+            const rawModel = String(orderOrJob.product_model || orderOrJob.rawModel || '').trim();
+            const isOztech = prod === 'OZTECH' || /\boztech\b/i.test(rawModel);
+            if (!isOztech) return [];
+
+            const productQty = Math.max(1, parseInt(orderOrJob.qty || orderOrJob.quantity || 1, 10) || 1);
+            const widthMm = Math.max(1000, Math.round(Number(orderOrJob.width_mm || orderOrJob.width) || 4800));
+            const projMm = Math.max(1000, Math.round(Number(orderOrJob.drop_mm || orderOrJob.drop || orderOrJob.projection_mm || orderOrJob.projection) || 3500));
+            const ov = (orderOrJob.wd_overrides && typeof orderOrJob.wd_overrides === 'object') ? orderOrJob.wd_overrides : {};
+            const wdMap = (typeof window !== 'undefined' && window.ERPWdMapping) ? window.ERPWdMapping : null;
+
+            const aggregated = new Map();
+            const pushAgg = (sku, name, qtyVal, fallbackColour = 'PA') => {
+                const cleanSku = String(sku || '').trim().toUpperCase();
+                const totalQ = Math.max(0, Math.round((Number(qtyVal) || 0) * productQty));
+                if (!cleanSku || totalQ <= 0) return;
+                const colour = cleanSku.endsWith('MF') ? 'MF' : fallbackColour;
+                const prev = aggregated.get(cleanSku);
+                if (prev) {
+                    prev.requiredQty += totalQ;
+                } else {
+                    aggregated.set(cleanSku, {
+                        sku: cleanSku,
+                        name,
+                        unit: 'EA',
+                        size: 'EA',
+                        stockColour: colour,
+                        requiredQty: totalQ,
+                        product_lines: ['OZTECH']
+                    });
+                }
+            };
+
+            if (typeof window !== 'undefined' && window.ERPWorkDirection && typeof window.ERPWorkDirection.computeOztechTeraSpec === 'function') {
+                const ot = window.ERPWorkDirection.computeOztechTeraSpec({
+                    widthMm,
+                    projMm,
+                    rawModel: rawModel || 'OZTECH TERA',
+                    orderModule: orderOrJob.oztech_module || '',
+                    orderModuleSizeMode: orderOrJob.oztech_module_size_mode || '',
+                    orderModuleWidths: Array.isArray(orderOrJob.oztech_module_widths) ? orderOrJob.oztech_module_widths : [],
+                    backHeightMm: orderOrJob.back_height_mm || 0,
+                    frontHeightMm: orderOrJob.front_height_mm || orderOrJob.height_mm || 0,
+                    overhangLeftMm: orderOrJob.overhang_left_mm || 0,
+                    overhangRightMm: orderOrJob.overhang_right_mm || 0,
+                    excludedPostQty: orderOrJob.excluded_post_qty || 0,
+                    ledRaw: String(orderOrJob.led_summary || '').toUpperCase(),
+                    sensorsRaw: String(orderOrJob.sensors_summary || ''),
+                    rawFrameColor: orderOrJob.frame_color || '',
+                    pcColor: ov.pcColor || orderOrJob.frame_color || '',
+                    pcApplied: ov.pcApplied || 'YES',
+                    opSide: orderOrJob.control_side || 'LEFT',
+                    motorBrand: orderOrJob.motor_type || 'SOMFY',
+                    ov
+                });
+                const allAcc = [...(ot?.partLeft || []), ...(ot?.partRight || [])];
+                allAcc.forEach(acc => {
+                    if (!acc || !acc.code) return;
+                    const qNum = Number(acc.numQty ?? acc.qty) || 0;
+                    if (qNum <= 0) return;
+                    const rule = wdMap
+                        ? ((acc.wdMapId && wdMap.getById(acc.wdMapId)) || wdMap.findRule('OZTECH', 'PART', acc.wdMapKey || acc.name))
+                        : null;
+                    if (rule && !rule.auto_deduct) return;
+                    pushAgg(acc.code, acc.name, qNum, 'PA');
+                    const paired = (rule && Array.isArray(rule.paired_codes))
+                        ? rule.paired_codes
+                        : (Array.isArray(acc.pairedCodes) ? acc.pairedCodes : []);
+                    paired.forEach(pCode => {
+                        pushAgg(pCode, `${acc.name} SET PART (Paired)`, qNum, 'PA');
+                    });
+                });
+                // Also include any OZTECH Profiles explicitly marked auto_deduct: true in Settings #8
+                if (wdMap) {
+                    const allProf = [...(ot?.profileLeft || []), ...(ot?.profileRight || [])];
+                    allProf.forEach(prof => {
+                        if (!prof || !prof.code) return;
+                        const qNum = Number(prof.numQty ?? prof.qty) || 0;
+                        if (qNum <= 0) return;
+                        const rule = (prof.wdMapId && wdMap.getById(prof.wdMapId)) || wdMap.findRule('OZTECH', 'PROFILE', prof.wdMapKey || prof.name);
+                        if (!rule || !rule.auto_deduct) return;
+                        pushAgg(prof.code, prof.name, qNum, 'MF');
+                        (rule.paired_codes || []).forEach(pCode => {
+                            pushAgg(pCode, `${prof.name} SET PART (Paired)`, qNum, 'MF');
+                        });
+                    });
+                }
+                return Array.from(aggregated.values());
+            }
+
+            // Pure-JS fallback when ERPWorkDirection is not loaded (e.g. Inventory BOM Simulator)
+            const rawMod = String(ov.otModule || orderOrJob.oztech_module || rawModel || '').toUpperCase();
+            let moduleCount = widthMm <= 5000 ? 1 : (widthMm <= 9000 ? 2 : 3);
+            if (/TRIPLE|\b3\b/.test(rawMod)) moduleCount = 3;
+            else if (/DOUBLE|\b2\b/.test(rawMod)) moduleCount = 2;
+            else if (/SINGLE|\b1\b/.test(rawMod)) moduleCount = 1;
+
+            const isIzi = /izi/i.test(rawModel) && !/slope/i.test(rawModel);
+            const isHarbour = /harbour/i.test(rawModel);
+            const addMid = String(ov.otAddMiddleBar || 'NO').toUpperCase() === 'YES' ? 1 : 0;
+            const backFlapRemove = String(ov.otBackFlapRemove || 'NO').toUpperCase() === 'YES';
+            const midBarCount = isHarbour
+                ? Math.max(3, (Math.ceil(projMm / 470) % 2 === 0 ? Math.ceil(projMm / 470) + 1 : Math.ceil(projMm / 470)))
+                : Math.max(1, Math.floor(projMm / 500) - 1 + addMid);
+            const ledUp = String(ov.otLedType || orderOrJob.led_summary || '').toUpperCase();
+            const isMaxiMid = ledUp.includes('MAXI') && !/\(N\/A/i.test(ledUp);
+            const isUniMid = ledUp.includes('UNI') && !/\(N\/A/i.test(ledUp);
+            const hasMidLed = isMaxiMid || isUniMid;
+            const ledLines = isMaxiMid
+                ? (midBarCount >= 23 ? 8 : (midBarCount >= 19 ? 7 : Math.max(1, Math.ceil(midBarCount / 3))))
+                : (isUniMid ? Math.max(1, Math.trunc((midBarCount + 1.1) / 2)) : 0);
+            const nonLedMidBarQty = hasMidLed ? Math.max(0, midBarCount - ledLines) : midBarCount;
+
+            const fallbackSpecs = [
+                { id: 'oz_part_slider_small', defSku: 'OZ-PCH-H42-EAPA', defName: 'SLIDER SMALL', qty: (isIzi || !backFlapRemove) ? ((moduleCount + 1) * (midBarCount + 2) - moduleCount - 1) : ((moduleCount + 1) * (midBarCount + 2) - moduleCount - 1 - (moduleCount + 1)), defPaired: [] },
+                { id: 'oz_part_slider_big', defSku: 'OZ-PCH-H43-EAPA', defName: 'SLIDER BIG', qty: moduleCount + 1, defPaired: [] },
+                { id: 'oz_part_slider_lock', defSku: 'OZ-PCH-H44-EAMF', defName: 'SLIDER LOCKING KIT', qty: (isIzi || !backFlapRemove) ? (moduleCount + 1) : 0, defPaired: [] },
+                { id: 'oz_part_slider_fix', defSku: 'OZ-PCH-H74-EAPA', defName: 'SLIDER FIXING PLATE', qty: moduleCount + 1, defPaired: [] },
+                { id: 'oz_part_led_mid_plug', defSku: 'OZ-PCH-H45-EAPA', defName: 'LED MIDDLE END PLUG', qty: hasMidLed ? (ledLines * 2) : 0, defPaired: ['OZ-PCH-H47-EAPA'] },
+                { id: 'oz_part_std_mid_plug', defSku: 'OZ-PCH-H46-EAPA', defName: 'NORMAL MIDDLE END PLUG', qty: hasMidLed ? (nonLedMidBarQty * 2) : (2 * midBarCount), defPaired: ['OZ-PCH-H47-EAPA'] },
+                { id: 'oz_part_puller_plug', defSku: 'OZ-PCH-H48-EAPA', defName: 'PULLER BAR END PLUG', qty: 4, defPaired: ['OZ-PCH-H49-EAPA'] }
+            ];
+
+            fallbackSpecs.forEach(sp => {
+                if (sp.qty <= 0) return;
+                const rule = wdMap ? (wdMap.getById(sp.id) || wdMap.findRule('OZTECH', 'PART', sp.defName)) : null;
+                if (rule && !rule.auto_deduct) return;
+                const sku = rule ? rule.code : sp.defSku;
+                const name = rule ? (rule.display_name || sp.defName) : sp.defName;
+                const paired = rule ? (rule.paired_codes || []) : sp.defPaired;
+                if (sku) pushAgg(sku, name, sp.qty, 'PA');
+                paired.forEach(pCode => pushAgg(pCode, `${name} SET PART (Paired)`, sp.qty, 'PA'));
+            });
+
+            return Array.from(aggregated.values());
         },
 
         calculateBomRequirements(orderOrJob = {}) {
@@ -2139,7 +2347,28 @@
                     sufficient: availQty >= hp.requiredQty,
                     is_hardware_part: true,
                     colour: hp.stockColour,
-                    size: hp.size || hp.unit || 'EA'
+                    size: hp.size || hp.unit || 'EA',
+                    product_lines: hp.product_lines || ['FAA']
+                });
+            });
+
+            // OZTECH Hardware Parts & Paired-Set allocation (Sliders, Middle End Plugs + H47, Puller End Plug + H49)
+            const ozParts = this.resolveOztechHardwarePartsAllocation(orderOrJob);
+            ozParts.forEach(op => {
+                const invOp = (this.inventory || []).find(i => String(i.sku || '').trim().toUpperCase() === op.sku.toUpperCase());
+                const availQty = invOp ? Number(invOp.stock_qty) : 0;
+                results.push({
+                    sku: op.sku,
+                    name: invOp ? invOp.name : op.name,
+                    category: 'Hardware & Brackets',
+                    unit: op.unit || 'EA',
+                    required_qty: op.requiredQty,
+                    available_qty: availQty,
+                    sufficient: availQty >= op.requiredQty,
+                    is_hardware_part: true,
+                    colour: op.stockColour,
+                    size: op.size || op.unit || 'EA',
+                    product_lines: op.product_lines || ['OZTECH']
                 });
             });
 
@@ -3362,7 +3591,7 @@
                 const localMatch = (this.inventory || []).find(i => String(i.sku || '').trim().toUpperCase() === code.toUpperCase());
                 const isPartItem = localMatch && localMatch.item_type === 'PART';
 
-                // Route PART BOM deductions/restocks directly to public.part_catalog
+                // Route PART BOM deductions/restocks to public.part_catalog AND sync any matching rack_inventory rows (if placed on 3D racks)
                 if (isPartItem) {
                     sb.from('part_catalog').select('code, stock_qty').ilike('code', code).maybeSingle().then(({ data: pRow, error: pErr }) => {
                         if (pErr || !pRow) return;
@@ -3389,6 +3618,31 @@
                             this.notify({ source: 'part-bom-delta-synced', sku: code, after_qty: afterQty });
                         }).catch(() => {});
                     }).catch(() => {});
+
+                    // Also deduct/restock rack_inventory if this Part has physical 3D rack placements
+                    const intPartDelta = Math.round(delta);
+                    if (intPartDelta !== 0) {
+                        sb.from('rack_inventory').select('*').ilike('profile_code', code).then(({ data: rRows, error: rErr }) => {
+                            if (rErr || !Array.isArray(rRows) || rRows.length === 0) return;
+                            const now = new Date().toISOString();
+                            let updates;
+                            if (intPartDelta < 0) {
+                                let remain = Math.abs(intPartDelta);
+                                updates = rRows.map(row => {
+                                    const cur = Math.max(0, Number(row.qty) || 0);
+                                    const cut = Math.min(cur, remain);
+                                    remain -= cut;
+                                    return { ...row, qty: Math.max(0, cur - cut), updated_at: now };
+                                });
+                            } else {
+                                updates = rRows.map((row, rIdx) => {
+                                    const cur = Math.max(0, Number(row.qty) || 0);
+                                    return { ...row, qty: rIdx === 0 ? (cur + intPartDelta) : cur, updated_at: now };
+                                });
+                            }
+                            sb.from('rack_inventory').upsert(updates, { onConflict: 'id' }).catch(() => {});
+                        }).catch(() => {});
+                    }
                     return;
                 }
 
@@ -3529,7 +3783,8 @@
                 const restockQty = Math.abs(diff);
                 let invItem = this.inventory.find(i => String(i.sku || '').trim().toUpperCase() === skuUpper);
                 if (!invItem && prev) {
-                    const isPrevPart = /^FA-PCH-A[123]-/i.test(skuUpper) || String(prev.unit || '').toUpperCase() === 'PAIR';
+                    const isPrevArm = /^FA-PCH-A[123]-/i.test(skuUpper) || String(prev.unit || '').toUpperCase() === 'PAIR';
+                    const isPrevPart = isPrevArm || /^OZ-PCH-|^FA-(?:PCH|BKO|PKO|BCH)-/i.test(skuUpper);
                     invItem = this._computeInventoryStatus({
                         id: `${isPrevPart ? 'inv-part' : 'inv-3d'}-${skuUpper.replace(/[^A-Z0-9_-]/gi, '_')}`,
                         sku: prev.sku,
@@ -3537,13 +3792,13 @@
                         category: isPrevPart ? 'Hardware & Brackets' : 'Extrusions / Aluminium Profiles',
                         item_type: isPrevPart ? 'PART' : 'PROFILE',
                         db_source: isPrevPart ? 'part_catalog' : 'profile_catalog',
-                        unit: isPrevPart ? 'PAIR' : (prev.unit || 'EA'),
+                        unit: isPrevArm ? 'PAIR' : (prev.unit || 'EA'),
                         stock_qty: 0,
                         min_qty: isPrevPart ? 0 : 10,
                         unit_cost: isPrevPart ? 15 : 38,
                         length_mm: '-',
                         colour: '-',
-                        product_lines: ['FAA'],
+                        product_lines: /^OZ-/i.test(skuUpper) ? ['OZTECH'] : ['FAA'],
                         rack_locations: [],
                         location: isPrevPart ? 'Parts Shelf' : '3D Rack',
                         source_3d: !isPrevPart,
@@ -3613,7 +3868,7 @@
                         unit_cost: 38,
                         length_mm: next.length_mm || '-',
                         colour: next.colour || '-',
-                        product_lines: ['FAA'],
+                        product_lines: next.product_lines || (/^OZ-/i.test(skuUpper) ? ['OZTECH'] : ['FAA']),
                         rack_locations: [],
                         location: '3D Rack',
                         source_3d: true
@@ -3633,7 +3888,7 @@
                         unit_cost: 15,
                         size: next.is_folding_arm_part ? String(next.arm_length_mm || '-') : String(next.size || next.unit || 'EA'),
                         colour: next.colour || '-',
-                        product_lines: ['FAA'],
+                        product_lines: next.product_lines || (/^OZ-/i.test(skuUpper) ? ['OZTECH'] : ['FAA']),
                         rack_locations: [],
                         location: 'Parts Shelf',
                         source_part_db: true
@@ -3778,7 +4033,7 @@
                         unit_cost: 38,
                         length_mm: req.length_mm || '-',
                         colour: req.colour || '-',
-                        product_lines: ['FAA'],
+                        product_lines: req.product_lines || (/^OZ-/i.test(reqSkuUpper) ? ['OZTECH'] : ['FAA']),
                         rack_locations: [],
                         location: '3D Rack',
                         source_3d: true
@@ -3799,7 +4054,7 @@
                         unit_cost: 15,
                         size: req.is_folding_arm_part ? String(req.arm_length_mm || '-') : String(req.size || req.unit || 'EA'),
                         colour: req.colour || '-',
-                        product_lines: ['FAA'],
+                        product_lines: req.product_lines || (/^OZ-/i.test(reqSkuUpper) ? ['OZTECH'] : ['FAA']),
                         rack_locations: [],
                         location: 'Parts Shelf',
                         source_part_db: true
@@ -3995,10 +4250,12 @@
     // Initialize immediately on script load
     ERPState.init();
 
-    // Listen for cross-tab storage changes (e.g. customer submits order on portal.html while index.html is open)
+    // Listen for cross-tab storage changes ONLY for core ERPState collections
+    // (ignores unrelated keys like gsworld_erp_wd_mappings_v1 / upgrades / parts catalog so in-memory images are never wiped)
+    const CORE_STORAGE_KEY_SET = new Set(Object.values(STORAGE_KEYS));
     window.addEventListener('storage', (e) => {
-        if (e.key && e.key.startsWith('gsworld_erp_')) {
-            ERPState.reloadFromStorage();
+        if (e.key && CORE_STORAGE_KEY_SET.has(e.key)) {
+            ERPState.reloadFromStorage(e.key);
             ERPState.notify({ source: 'cross-tab-storage', key: e.key });
         }
     });

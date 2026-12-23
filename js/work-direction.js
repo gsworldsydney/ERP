@@ -232,8 +232,182 @@
     const wdProfileBaseImgCache = new Map();    // BASE_CODE (e.g. FA-PMA-A2) -> imgUrl
     const wdProfileNoImgCache = new Map();      // ORIGIN-AGNOSTIC KEY (e.g. FA-P-A2) -> imgUrl
     const wdProfileNameImgList = [];            // [{ searchText, img }]
+    const wdProfileCatalogCache = new Map();    // EXACT_CODE -> { code, baseCode, colour, lengthMm, name, stockQty }
     let wdProfileImgHydrationPromise = null;
     let wdProfileImgHydratedAt = 0;
+
+    function parseProfileCatalogLengthMm(rawLen, rawCode = '') {
+        const s = String(rawLen ?? '').replace(/,/g, '').trim().toUpperCase();
+        if (s) {
+            const mVal = s.match(/(\d+(?:\.\d+)?)\s*M\b/);
+            if (mVal) {
+                const n = parseFloat(mVal[1]);
+                if (Number.isFinite(n) && n > 0) return n < 30 ? Math.round(n * 1000) : Math.round(n);
+            }
+            const numMatch = s.match(/(\d+(?:\.\d+)?)/);
+            if (numMatch) {
+                const n = parseFloat(numMatch[1]);
+                if (Number.isFinite(n) && n > 0) return n < 30 ? Math.round(n * 1000) : Math.round(n);
+            }
+        }
+        const c = String(rawCode || '').trim().toUpperCase();
+        const segs = c.split('-');
+        if (segs.length >= 4) {
+            const tail = segs[segs.length - 1];
+            const tm = tail.match(/^(\d+(?:\.\d+)?)/);
+            if (tm) {
+                const n = parseFloat(tm[1]);
+                if (Number.isFinite(n) && n > 0) return n < 30 ? Math.round(n * 1000) : Math.round(n);
+            }
+        }
+        return 0;
+    }
+
+    function registerProfileCatalogEntry(code, colour = '', rawLen = '', name = '', stockQty = 0, explicitKind = '') {
+        const cleanCode = String(code || '').trim().toUpperCase();
+        if (!cleanCode) return;
+        const kind = inferImgEntryKind(cleanCode, explicitKind);
+        if (kind !== 'PROFILE') return;
+        const baseCode = extractBaseProfileCode(cleanCode);
+        const lengthMm = parseProfileCatalogLengthMm(rawLen, cleanCode);
+        const prev = wdProfileCatalogCache.get(cleanCode);
+        const mergedColour = String(colour || '').trim().toUpperCase() || (prev ? prev.colour : '');
+        const mergedLen = lengthMm || (prev ? prev.lengthMm : 0);
+        const mergedName = String(name || '').trim() || (prev ? prev.name : '');
+        const mergedStock = Number(stockQty) > 0 ? Number(stockQty) : (prev ? prev.stockQty : 0);
+        wdProfileCatalogCache.set(cleanCode, {
+            code: cleanCode,
+            baseCode,
+            colour: mergedColour,
+            lengthMm: mergedLen,
+            name: mergedName,
+            stockQty: mergedStock
+        });
+    }
+
+    function detectOztechColorFamily(rawText = '') {
+        const clean = String(rawText || '').trim().toUpperCase();
+        if (!clean) return '';
+        if (/\b(MF|MILL\s*FINISH|UNPAINT|RAW|MILL)\b/.test(clean)) return 'MF';
+        if (/SURFMIST|\bSM\b|\bSF\b/.test(clean)) return 'SM';
+        if (/WOODLAND|\bWO\b|\bWG\b|우드랜드/.test(clean)) return 'WO';
+        if (/MONUMENT|\bMO\b|\bMN\b/.test(clean)) return 'MO';
+        if (/CHARCOAL|\bCH\b|차콜/.test(clean)) return 'CH';
+        if (/PAPERBARK|\bPB\b|\bPA\b/.test(clean)) return 'PB';
+        if (/CREAM|\bCR\b|\bCC\b|IVORY/.test(clean)) return 'CR';
+        if (/ANODIS|SILVER|\bSI\b|\bSV\b|\bAN\b|실버/.test(clean)) return 'SI';
+        if (/BLACK|\bBL\b|\bBK\b|블랙|검정/.test(clean)) return 'BL';
+        if (/WHITE|\bWH\b|화이트|백색|흰색/.test(clean) && !/OFF[\s-]*WHITE/.test(clean)) return 'WH';
+        if (/APO\s*GR|GREY|GRAY|\bGR\b|\bAP\b|그레이/.test(clean)) return 'GR';
+        return '';
+    }
+
+    function extractProfileRowColorFamily(entry) {
+        if (!entry) return '';
+        if (entry.colour) {
+            const byCol = detectOztechColorFamily(entry.colour);
+            if (byCol) return byCol;
+        }
+        const segs = String(entry.code || '').trim().toUpperCase().split('-');
+        const tail = segs.length >= 4 ? segs[segs.length - 1] : '';
+        const sufMatch = tail.match(/([A-Z]{2,3})$/);
+        if (sufMatch) {
+            const suf = sufMatch[1];
+            const map = {
+                WH: 'WH', BL: 'BL', BK: 'BL', CH: 'CH', WO: 'WO', WG: 'WO',
+                MO: 'MO', MN: 'MO', CR: 'CR', CC: 'CR', PB: 'PB', PA: 'PB',
+                SM: 'SM', SF: 'SM', SI: 'SI', SV: 'SI', AN: 'SI', GR: 'GR',
+                AP: 'GR', MF: 'MF'
+            };
+            if (map[suf]) return map[suf];
+        }
+        return '';
+    }
+
+    function parseCutLengthMaxMm(cutLengthRaw) {
+        if (typeof cutLengthRaw === 'number' && Number.isFinite(cutLengthRaw)) {
+            return Math.max(0, Math.round(cutLengthRaw));
+        }
+        const matches = String(cutLengthRaw ?? '').match(/\d+(?:\.\d+)?/g);
+        if (!matches || matches.length === 0) return 0;
+        return Math.max(...matches.map(m => Math.round(parseFloat(m) || 0)));
+    }
+
+    function resolveOztechProfileCodeByColorAndLength(baseCode, cutLengthRaw, pcColorRaw = '') {
+        seedProfileImgCacheFromLocalSources();
+        const baseUp = String(baseCode || '').trim().toUpperCase();
+        if (!baseUp) return '';
+        const cutMm = parseCutLengthMaxMm(cutLengthRaw);
+        const cleanRawCol = stripPriceInfo(pcColorRaw || '');
+        const hero = splitOztechPcColorDisplay(cleanRawCol);
+        const targetMain = String(hero.mainColor || cleanRawCol || '').trim().toUpperCase();
+        const targetFamily = detectOztechColorFamily(targetMain) || detectOztechColorFamily(cleanRawCol);
+
+        // Collect all live profile_catalog rows belonging to this baseCode (e.g. OZ-PMA-A59-...)
+        const candidates = [];
+        wdProfileCatalogCache.forEach(entry => {
+            if (entry.baseCode === baseUp || entry.code.startsWith(`${baseUp}-`)) {
+                candidates.push(entry);
+            }
+        });
+
+        const pickBestLength = (list) => {
+            if (!list || list.length === 0) return null;
+            const withLen = list.filter(e => e.lengthMm > 0);
+            if (withLen.length === 0) return list[0];
+            const fits = cutMm > 0 ? withLen.filter(e => e.lengthMm >= cutMm) : withLen;
+            if (fits.length > 0) {
+                fits.sort((a, b) => {
+                    if (a.lengthMm !== b.lengthMm) return a.lengthMm - b.lengthMm;
+                    return (b.stockQty || 0) - (a.stockQty || 0);
+                });
+                return fits[0];
+            }
+            // If cut length exceeds every stocked bar in this subset, return longest bar
+            withLen.sort((a, b) => b.lengthMm - a.lengthMm);
+            return withLen[0];
+        };
+
+        if (candidates.length > 0) {
+            // 1. Exact colour match (by colour family OR direct colour string match)
+            const colorMatched = candidates.filter(e => {
+                const rowFam = extractProfileRowColorFamily(e);
+                if (targetFamily && rowFam && rowFam === targetFamily) return true;
+                if (targetMain && e.colour && (e.colour.includes(targetMain) || targetMain.includes(e.colour))) return true;
+                return false;
+            });
+            const colorFits = colorMatched.filter(e => e.lengthMm <= 0 || cutMm <= 0 || e.lengthMm >= cutMm);
+            if (colorFits.length > 0) {
+                const picked = pickBestLength(colorFits);
+                if (picked) return picked.code;
+            }
+
+            // 2. Fallback to Mill Finish (MF) for non-stocked / custom powder coat colours or over-length cuts
+            const mfList = candidates.filter(e => extractProfileRowColorFamily(e) === 'MF');
+            if (mfList.length > 0) {
+                const pickedMf = pickBestLength(mfList);
+                if (pickedMf) return pickedMf.code;
+            }
+
+            // 3. If no MF exists in DB for this baseCode, fall back to longest matching colour or any shortest-fit bar
+            const pickedAny = pickBestLength(colorMatched.length > 0 ? colorMatched : candidates);
+            if (pickedAny) return pickedAny.code;
+        }
+
+        // Offline / empty-DB fallback using GSWORLD length + colour suffix rule
+        const isPrecoatedStd = ['WH', 'BL', 'CH', 'WO'].includes(targetFamily);
+        let fallbackCol = isPrecoatedStd ? targetFamily : 'MF';
+        let fallbackLenTag = '7';
+        if (isPrecoatedStd && cutMm <= 6700) {
+            if (cutMm <= 4700) fallbackLenTag = '4.7';
+            else if (cutMm <= 5700) fallbackLenTag = '5.7';
+            else fallbackLenTag = '6.7';
+        } else {
+            fallbackCol = 'MF';
+            fallbackLenTag = cutMm <= 4700 ? '4.7' : (cutMm <= 5700 ? '5.7' : (cutMm <= 6700 ? '6.7' : '7'));
+        }
+        return `${baseUp}-${fallbackLenTag}${fallbackCol}`;
+    }
 
     function extractBaseProfileCode(rawCode) {
         const clean = String(rawCode || '').trim().toUpperCase();
@@ -245,11 +419,11 @@
         return clean.replace(/(?:-(?:\d+(?:\.\d+)?(?:MM|M)?(?:WH|BL|CH|WO|WG|MF|SI|GR|BK|SV)|\d+(?:\.\d+)?M|\d{4,5}(?:MM)?|WH|BL|CH|WO|WG|MF|SI|GR|BK|SV))+$/i, '');
     }
 
-    // Origin-agnostic key: FA-PKO-A2-4.7WH & FA-PMA-A2-6.7WO -> both map to "FA-P-A2"
+    // Origin-agnostic key: FA-PKO-A2-4.7WH & FA-PMA-A2-6.7WO -> both map to "FA-P-A2"; OZ-PCH-H42-EAPA -> "OZ-P-H42"
     function extractOriginAgnosticCodeKey(rawCode) {
         const base = extractBaseProfileCode(rawCode);
         if (!base) return '';
-        const m = base.match(/^([A-Z0-9]{2})-([A-Z])[A-Z]{2}-([AN]\d+)$/);
+        const m = base.match(/^([A-Z0-9]{2})-([A-Z])[A-Z]{2}-([A-Z]\d+)$/);
         if (!m) return '';
         return `${m[1]}-${m[2]}-${m[3]}`;
     }
@@ -290,7 +464,12 @@
     function seedProfileImgCacheFromLocalSources() {
         if (window.ERPState && Array.isArray(window.ERPState.inventory)) {
             window.ERPState.inventory.forEach(it => {
-                if (it && it.img) registerProfileImgEntry(it.sku || it.code, it.img, it.name || it.part_name_eng || '', it.item_type || '');
+                if (!it) return;
+                const code = it.sku || it.code;
+                const name = it.name || it.part_name_eng || '';
+                const kind = it.item_type || '';
+                if (code) registerProfileCatalogEntry(code, it.colour || it.color || '', it.length_mm || it.length || '', name, it.stock_qty || 0, kind);
+                if (it.img) registerProfileImgEntry(code, it.img, name, kind);
             });
         }
         if (Array.isArray(window.GSWORLD_PART_MASTER_LIST)) {
@@ -309,9 +488,15 @@
                 const parsed = JSON.parse(raw);
                 const arr = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.items) ? parsed.items : []);
                 arr.forEach(it => {
-                    if (it && it.img) {
+                    if (!it) return;
+                    const code = it.code || it.sku;
+                    const effKind = it.item_type || it.type || kind;
+                    if (code) {
+                        registerProfileCatalogEntry(code, it.colour || it.color || '', it.length_mm || it.length || it.length_m || '', it.part_name_eng || it.partNameEng || it.name || '', it.stock_qty || 0, effKind);
+                    }
+                    if (it.img) {
                         const lbl = [it.part_name_eng || it.name || '', it.oztech_name || '', it.product || ''].filter(Boolean).join(' ');
-                        registerProfileImgEntry(it.code || it.sku, it.img, lbl, it.item_type || it.type || kind);
+                        registerProfileImgEntry(code, it.img, lbl, effKind);
                     }
                 });
             } catch (_) {}
@@ -367,13 +552,18 @@
         else if (/TOP\s+COVER/.test(up)) cands.push('TOP COVER');
         else if (/TRANSMISSION\s+BAR/.test(up)) cands.push('TRANSMISSION BAR', 'TRANSMISSION');
         else if (/WEIGHT\s+BAR/.test(up)) cands.push('WEIGHT BAR');
-        else if (/LIGHT\s+MIDDLE/.test(up)) cands.push('LIGHT MIDDLE', 'MIDDLE SUPPORT BAR');
-        else if (/MIDDLE\s+SUPPORT\s+BAR/.test(up)) cands.push('MIDDLE SUPPORT BAR', 'MIDDLE BAR');
+        else if (/LED\s+MIDDLE\s+BAR\s+COVER|MIDDLE\s+SUPPORT\s+BAR\s+COVER/.test(up)) cands.push('LED MIDDLE BAR COVER', 'MIDDLE SUPPORT BAR COVER', 'MIDDLE BAR COVER');
+        else if (/LED\s+MIDDLE\s+BAR|MIDDLE\s+SUPPORT\s+BAR\s+FOR\s+NEW\s+LED/.test(up)) cands.push('LED MIDDLE BAR', 'MIDDLE SUPPORT BAR FOR NEW LED', 'LIGHT MIDDLE');
+        else if (/LIGHT\s+MIDDLE/.test(up)) cands.push('LIGHT MIDDLE', 'LED MIDDLE BAR', 'MIDDLE SUPPORT BAR');
+        else if (/MIDDLE\s+SUPPORT\s+BAR|\bMIDDLE\s+BAR\b/.test(up)) cands.push('MIDDLE BAR', 'MIDDLE SUPPORT BAR');
         else if (/PULLER\s+BAR/.test(up)) cands.push('PULLER BAR', 'PULLER');
         else if (/BACK\s+BEAM/.test(up)) cands.push('BACK BEAM');
         else if (/SIDE\s+RAFTER/.test(up)) cands.push('SIDE RAFTER');
         else if (/COUPLING\s+PROFILE/.test(up)) cands.push('COUPLING PROFILE', 'COUPLING');
         else if (/MOTORBOX|MOTOR\s+BOX/.test(up)) cands.push('MOTORBOX', 'MOTOR BOX');
+        else if (/LED\s+MIDDLE\s+END\s+PLUG/.test(up)) cands.push('LED MIDDLE END PLUG', 'END CAP KIT OF MIDDLE SUPPORT BAR (NEW LED)', 'END CAP');
+        else if (/NORMAL\s+MIDDLE\s+END\s+PLUG/.test(up)) cands.push('NORMAL MIDDLE END PLUG', 'END CAP KIT OF MIDDLE SUPPORT BAR', 'END CAP');
+        else if (/PULLER\s+BAR\s+END\s+PLUG/.test(up)) cands.push('PULLER BAR END PLUG', 'END CAP KIT OF PULLER BAR', 'END CAP');
         else if (/END\s+CAP/.test(up)) cands.push('END CAP');
         else if (/SLIDER|CARRIAGE|RUNNER/.test(up)) cands.push('SLIDER', 'CARRIAGE', 'RUNNER');
         else if (/TIMING\s+BELT|DRIVE\s+BELT|BELT/.test(up)) cands.push('TIMING BELT', 'DRIVE BELT', 'BELT');
@@ -419,6 +609,10 @@
     }
 
     function resolvePartDefaultImgSku(partName, d) {
+        if (window.ERPWdMapping && typeof window.ERPWdMapping.findRule === 'function') {
+            const rule = window.ERPWdMapping.findRule('FAA', 'PART', partName);
+            if (rule && rule.code) return rule.code;
+        }
         const nm = String(partName || '').trim().toUpperCase();
         if (!nm) return '';
         if (nm === 'ARM BRACKET' || nm === 'ARM BRACKET SMALL' || nm.includes('ARM BRACKET')) {
@@ -459,8 +653,51 @@
         return '';
     }
 
+    function applyWdMappingRulesToList(items, product, itemType, ctx = {}) {
+        if (!Array.isArray(items) || !window.ERPWdMapping || typeof window.ERPWdMapping.findRule !== 'function') {
+            return items;
+        }
+        const pcColor = ctx.pcColor || '';
+        const col2 = ctx.col2 || detectOztechColorFamily(pcColor) || 'MF';
+        items.forEach(it => {
+            if (!it || !it.name) return;
+            const rule = (it.wdMapId && window.ERPWdMapping.getById(it.wdMapId))
+                || window.ERPWdMapping.findRule(product, itemType, it.name);
+            if (!rule) return;
+            it.wdMapId = rule.id;
+            it.wdMapKey = rule.wd_key;
+            it.name = window.ERPWdMapping.applyDisplayNamePreservingSuffix(it.name, rule);
+            if (rule.code) {
+                if (rule.match_mode === 'COLOR_LENGTH') {
+                    it.codeBase = rule.code;
+                    it.code = resolveOztechProfileCodeByColorAndLength(rule.code, it.len, pcColor);
+                } else if (rule.match_mode === 'COLOR_ONLY') {
+                    delete it.codeBase;
+                    it.code = window.ERPWdMapping.resolveRuleCode(rule, { col2 });
+                } else {
+                    delete it.codeBase;
+                    it.code = rule.code;
+                }
+            } else {
+                // Explicitly unmapped by user in Settings #8
+                delete it.codeBase;
+                it.code = '';
+            }
+            if (Array.isArray(rule.paired_codes)) {
+                it.pairedCodes = [...rule.paired_codes];
+            }
+        });
+        return items;
+    }
+
     function renderPartThumbTd(p, d) {
-        const sku = (p && (p.code || p.imgSku)) || resolvePartDefaultImgSku(p?.name, d);
+        const mappedRule = (p && window.ERPWdMapping && typeof window.ERPWdMapping.findRule === 'function')
+            ? window.ERPWdMapping.findRule('FAA', 'PART', p.name)
+            : null;
+        const mappedCode = mappedRule && mappedRule.code
+            ? window.ERPWdMapping.resolveRuleCode(mappedRule, { col2: detectOztechColorFamily(d?.pcColor) || 'MF' })
+            : '';
+        const sku = mappedCode || (p && (p.code || p.imgSku)) || resolvePartDefaultImgSku(p?.name, d);
         const kw = (p && (p.imgKw || p.name)) || '';
         return `<td style="padding:2px 3px; background:#fff;" data-wd-profile-img-sku="${esc(sku || '')}" data-wd-profile-img-kw="${esc(kw)}" data-wd-img-size="faa-part" data-wd-img-kind="PART">${renderProfileImgInnerHtml(sku, kw, false, 'PART', 'faa-part')}</td>`;
     }
@@ -494,13 +731,18 @@
             wdProfileImgHydrationPromise = (async () => {
                 try {
                     const [profRes, partRes, legRes] = await Promise.all([
-                        sb.from('profile_catalog').select('code, img, part_name_eng').neq('img', '').range(0, 4999),
+                        sb.from('profile_catalog').select('code, img, part_name_eng, colour, length').range(0, 4999),
                         sb.from('part_catalog').select('code, img, part_name_eng').neq('img', '').range(0, 4999),
                         sb.from('catalog_items').select('code, img, part_name_eng, item_type').neq('img', '').range(0, 4999)
                     ]);
                     let rows = [];
                     if (profRes && !profRes.error && Array.isArray(profRes.data)) {
-                        rows = rows.concat(profRes.data.map(r => ({ ...r, _kind: 'PROFILE' })));
+                        profRes.data.forEach(r => {
+                            if (r && r.code) {
+                                registerProfileCatalogEntry(r.code, r.colour || '', r.length || '', r.part_name_eng || '', 0, 'PROFILE');
+                            }
+                        });
+                        rows = rows.concat(profRes.data.filter(r => r && r.img).map(r => ({ ...r, _kind: 'PROFILE' })));
                     }
                     if (partRes && !partRes.error && Array.isArray(partRes.data)) {
                         rows = rows.concat(partRes.data.map(r => ({ ...r, _kind: 'PART' })));
@@ -538,6 +780,21 @@
 
     function patchProfileImagesInContainer(containerEl) {
         if (!containerEl) return;
+        containerEl.querySelectorAll('[data-wd-oz-code-base]').forEach(span => {
+            const base = span.getAttribute('data-wd-oz-code-base') || '';
+            const lenRaw = span.getAttribute('data-wd-oz-code-len') || '';
+            const colRaw = span.getAttribute('data-wd-oz-code-color') || '';
+            if (!base) return;
+            const resolved = resolveOztechProfileCodeByColorAndLength(base, lenRaw, colRaw);
+            if (resolved && span.textContent !== resolved) {
+                span.textContent = resolved;
+                const nameTd = span.closest('td');
+                const thumbTd = nameTd ? nameTd.previousElementSibling : null;
+                if (thumbTd && thumbTd.hasAttribute('data-wd-profile-img-sku')) {
+                    thumbTd.setAttribute('data-wd-profile-img-sku', resolved);
+                }
+            }
+        });
         containerEl.querySelectorAll('[data-wd-profile-img-sku]').forEach(td => {
             const sku = td.getAttribute('data-wd-profile-img-sku') || '';
             const kw = td.getAttribute('data-wd-profile-img-kw') || '';
@@ -1306,6 +1563,13 @@
             ];
         }
 
+        // Apply live Settings #8 Work Direction Mappings (LOUVRE)
+        const lfPcColor = stripPriceInfo(params.pcColor || ov.pcColor || params.rawFrameColor || 'White');
+        applyWdMappingRulesToList(profileLeft, 'LOUVRE', 'PROFILE', { pcColor: lfPcColor });
+        applyWdMappingRulesToList(profileRight, 'LOUVRE', 'PROFILE', { pcColor: lfPcColor });
+        applyWdMappingRulesToList(partLeft, 'LOUVRE', 'PART', { pcColor: lfPcColor });
+        applyWdMappingRulesToList(partRight, 'LOUVRE', 'PART', { pcColor: lfPcColor });
+
         // Collect all Powder Coating Order items (profiles + coated brackets)
         [...profileLeft, ...profileRight].forEach(it => {
             if (it.coating === 'YES' && it.qty && it.qty !== 0) {
@@ -1542,6 +1806,13 @@
             { name: 'BLADE SPACER (ID 10mm)', sub: 'One side only', len: '', qty: nVal, box: 'PART BOX' },
             { name: 'SMART PANEL RUBBER SEAL', sub: '', len: bladePanelLen, qty: nVal, box: '' }
         ];
+
+        // Apply live Settings #8 Work Direction Mappings (LOUVRE)
+        const glPcColor = stripPriceInfo(params.pcColor || ov.pcColor || params.rawFrameColor || 'White');
+        applyWdMappingRulesToList(profileLeft, 'LOUVRE', 'PROFILE', { pcColor: glPcColor });
+        applyWdMappingRulesToList(profileRight, 'LOUVRE', 'PROFILE', { pcColor: glPcColor });
+        applyWdMappingRulesToList(partLeft, 'LOUVRE', 'PART', { pcColor: glPcColor });
+        applyWdMappingRulesToList(partRight, 'LOUVRE', 'PART', { pcColor: glPcColor });
 
         // Collect all Powder Coating Order items (expanding split 5920+ angle bars into 2 clear lines)
         const pcItems = [];
@@ -1799,6 +2070,13 @@
             { name: 'SPRING TENSION', sub: '', qty: springTensionQty > 0 ? `${springTensionQty} PCS` : '-', coating: '' },
             { name: 'MANUAL GEAR', sub: '', qty: `${manualGearQty} PCS`, coating: '' }
         ];
+
+        // Apply live Settings #8 Work Direction Mappings (TRUSCREEN)
+        const tsPcColor = stripPriceInfo(params.pcColor || ov.pcColor || params.rawFrameColor || 'White');
+        applyWdMappingRulesToList(profileLeft, 'TRUSCREEN', 'PROFILE', { pcColor: tsPcColor });
+        applyWdMappingRulesToList(profileRight, 'TRUSCREEN', 'PROFILE', { pcColor: tsPcColor });
+        applyWdMappingRulesToList(partLeft, 'TRUSCREEN', 'PART', { pcColor: tsPcColor });
+        applyWdMappingRulesToList(partRight, 'TRUSCREEN', 'PART', { pcColor: tsPcColor });
 
         // Page 2 Cutting / Powder Coating Order items (TRUSCREEN!A74:S81)
         const cuttingItems = [
@@ -2818,16 +3096,19 @@
             });
         }
 
-        // Middle Support Bars (Standard / Non-LED)
+        const ozPcColor = stripPriceInfo(params.pcColor || ov.pcColor || params.rawFrameColor || 'White');
+        const resolveOzCode = (baseCode, lenRaw) => resolveOztechProfileCodeByColorAndLength(baseCode, lenRaw, ozPcColor);
+
+        // Middle Bars (Standard / Non-LED — OZ-PMA-A59 by colour & length)
         if (moduleCount === 1) {
-            profilesAll.push({ name: 'MIDDLE SUPPORT BAR', len: barLeftInt, qty: nonLedMidBarQty, coating: coatFabricSup(nonLedMidBarQty) });
+            profilesAll.push({ name: 'MIDDLE BAR', codeBase: 'OZ-PMA-A59', code: resolveOzCode('OZ-PMA-A59', barLeftInt), len: barLeftInt, qty: nonLedMidBarQty, coating: coatFabricSup(nonLedMidBarQty) });
         } else if (moduleCount === 2) {
-            profilesAll.push({ name: 'MIDDLE SUPPORT BAR (LEFT)', len: barLeftInt, qty: nonLedMidBarQty, coating: coatFabricSup(nonLedMidBarQty) });
-            profilesAll.push({ name: 'MIDDLE SUPPORT BAR (RIGHT)', len: barRightInt, qty: nonLedMidBarQty, coating: coatFabricSup(nonLedMidBarQty) });
+            profilesAll.push({ name: 'MIDDLE BAR (LEFT)', codeBase: 'OZ-PMA-A59', code: resolveOzCode('OZ-PMA-A59', barLeftInt), len: barLeftInt, qty: nonLedMidBarQty, coating: coatFabricSup(nonLedMidBarQty) });
+            profilesAll.push({ name: 'MIDDLE BAR (RIGHT)', codeBase: 'OZ-PMA-A59', code: resolveOzCode('OZ-PMA-A59', barRightInt), len: barRightInt, qty: nonLedMidBarQty, coating: coatFabricSup(nonLedMidBarQty) });
         } else {
-            profilesAll.push({ name: 'MIDDLE SUPPORT BAR (LEFT)', len: barLeftInt, qty: nonLedMidBarQty, coating: coatFabricSup(nonLedMidBarQty) });
-            profilesAll.push({ name: 'MIDDLE SUPPORT BAR (MID)', len: barMidInt, qty: nonLedMidBarQty, coating: coatFabricSup(nonLedMidBarQty) });
-            profilesAll.push({ name: 'MIDDLE SUPPORT BAR (RIGHT)', len: barRightInt, qty: nonLedMidBarQty, coating: coatFabricSup(nonLedMidBarQty) });
+            profilesAll.push({ name: 'MIDDLE BAR (LEFT)', codeBase: 'OZ-PMA-A59', code: resolveOzCode('OZ-PMA-A59', barLeftInt), len: barLeftInt, qty: nonLedMidBarQty, coating: coatFabricSup(nonLedMidBarQty) });
+            profilesAll.push({ name: 'MIDDLE BAR (MID)', codeBase: 'OZ-PMA-A59', code: resolveOzCode('OZ-PMA-A59', barMidInt), len: barMidInt, qty: nonLedMidBarQty, coating: coatFabricSup(nonLedMidBarQty) });
+            profilesAll.push({ name: 'MIDDLE BAR (RIGHT)', codeBase: 'OZ-PMA-A59', code: resolveOzCode('OZ-PMA-A59', barRightInt), len: barRightInt, qty: nonLedMidBarQty, coating: coatFabricSup(nonLedMidBarQty) });
         }
 
         // Puller Bars (with Stock Cutting Recommendation)
@@ -2842,34 +3123,40 @@
             profilesAll.push({ name: 'PULLER BAR (RIGHT)', sub: `Cut Stock: ${getOztechPullerStockHint(barRightInt)}`, len: barRightInt, qty: 2, coating: coatFabricSup(2) });
         }
 
-        // LED Middle Support Bars & Covers
+        // LED Middle Bars (OZ-PMA-A57) & LED Middle Bar Covers (OZ-PMA-A58) by colour & length
         if (hasMidLed) {
             if (moduleCount === 1) {
-                profilesAll.push({ name: 'MIDDLE SUPPORT BAR FOR NEW LED', len: barLeftInt, qty: ledLines, coating: coatFabricSup(ledLines) });
+                profilesAll.push({ name: 'LED MIDDLE BAR', codeBase: 'OZ-PMA-A57', code: resolveOzCode('OZ-PMA-A57', barLeftInt), len: barLeftInt, qty: ledLines, coating: coatFabricSup(ledLines) });
             } else if (moduleCount === 2) {
-                profilesAll.push({ name: 'MIDDLE SUPPORT BAR FOR NEW LED (LEFT)', len: barLeftInt, qty: ledLines, coating: coatFabricSup(ledLines) });
-                profilesAll.push({ name: 'MIDDLE SUPPORT BAR FOR NEW LED (RIGHT)', len: barRightInt, qty: ledLines, coating: coatFabricSup(ledLines) });
+                profilesAll.push({ name: 'LED MIDDLE BAR (LEFT)', codeBase: 'OZ-PMA-A57', code: resolveOzCode('OZ-PMA-A57', barLeftInt), len: barLeftInt, qty: ledLines, coating: coatFabricSup(ledLines) });
+                profilesAll.push({ name: 'LED MIDDLE BAR (RIGHT)', codeBase: 'OZ-PMA-A57', code: resolveOzCode('OZ-PMA-A57', barRightInt), len: barRightInt, qty: ledLines, coating: coatFabricSup(ledLines) });
             } else {
-                profilesAll.push({ name: 'MIDDLE SUPPORT BAR FOR NEW LED (LEFT)', len: barLeftInt, qty: ledLines, coating: coatFabricSup(ledLines) });
-                profilesAll.push({ name: 'MIDDLE SUPPORT BAR FOR NEW LED (MID)', len: barMidInt, qty: ledLines, coating: coatFabricSup(ledLines) });
-                profilesAll.push({ name: 'MIDDLE SUPPORT BAR FOR NEW LED (RIGHT)', len: barRightInt, qty: ledLines, coating: coatFabricSup(ledLines) });
+                profilesAll.push({ name: 'LED MIDDLE BAR (LEFT)', codeBase: 'OZ-PMA-A57', code: resolveOzCode('OZ-PMA-A57', barLeftInt), len: barLeftInt, qty: ledLines, coating: coatFabricSup(ledLines) });
+                profilesAll.push({ name: 'LED MIDDLE BAR (MID)', codeBase: 'OZ-PMA-A57', code: resolveOzCode('OZ-PMA-A57', barMidInt), len: barMidInt, qty: ledLines, coating: coatFabricSup(ledLines) });
+                profilesAll.push({ name: 'LED MIDDLE BAR (RIGHT)', codeBase: 'OZ-PMA-A57', code: resolveOzCode('OZ-PMA-A57', barRightInt), len: barRightInt, qty: ledLines, coating: coatFabricSup(ledLines) });
             }
             profilesAll.push({
-                name: 'MIDDLE SUPPORT BAR COVER FOR NEW LED (END)',
+                name: 'LED MIDDLE BAR COVER (END)',
+                codeBase: 'OZ-PMA-A58',
+                code: resolveOzCode('OZ-PMA-A58', ledEndCoverLen),
                 len: ledEndCoverLen,
                 qty: ledEndCoverQty,
                 coating: coatFabricSup(ledEndCoverQty)
             });
             if (isUniMid) {
                 profilesAll.push({
-                    name: moduleCount === 3 ? 'MIDDLE SUPPORT BAR COVER FOR NEW LED (DISTANCE)' : 'MIDDLE SUPPORT BAR COVER FOR NEW LED (MID)',
+                    name: moduleCount === 3 ? 'LED MIDDLE BAR COVER (DISTANCE)' : 'LED MIDDLE BAR COVER (MID)',
+                    codeBase: 'OZ-PMA-A58',
+                    code: resolveOzCode('OZ-PMA-A58', uniMidCoverText),
                     len: uniMidCoverText,
                     qty: uniMidCoverQty,
                     coating: coatFabricSup(uniMidCoverQty)
                 });
                 if (moduleCount === 3) {
                     profilesAll.push({
-                        name: 'MIDDLE SUPPORT BAR COVER FOR NEW LED (-MID JOINT)',
+                        name: 'LED MIDDLE BAR COVER (-MID JOINT)',
+                        codeBase: 'OZ-PMA-A58',
+                        code: resolveOzCode('OZ-PMA-A58', uniMidJointText),
                         len: uniMidJointText,
                         qty: uniMidJointQty,
                         coating: coatFabricSup(1)
@@ -2942,6 +3229,9 @@
             }
         }
 
+        // Apply live Settings #8 Work Direction Profile Mappings (OZTECH PROFILE)
+        applyWdMappingRulesToList(profilesAll, 'OZTECH', 'PROFILE', { pcColor: ozPcColor });
+
         const profHalf = Math.ceil(profilesAll.length / 2);
         const profileLeft = profilesAll.slice(0, profHalf);
         const profileRight = profilesAll.slice(profHalf);
@@ -2965,13 +3255,13 @@
         const louverBracketQty = (isMuse && moduleCount === 3 && extraTopSupportLines > 0) ? (extraTopSupportLines * 6) : 0;
 
         const accessoriesAll = [
-            { kit: '1',    name: 'SLIDER SMALL', size: '', qty: sliderSmallQty, coating: '' },
-            { kit: '1',    name: 'SLIDER BIG', size: '', qty: sliderBigQty, coating: '' },
-            { kit: '2',    name: 'SLIDER LOCKING KIT', size: '', qty: sliderLockQty, coating: '' },
-            { kit: '3',    name: 'SLIDER FIXING PLATE', size: '', qty: moduleCount + 1, coating: '' },
-            { kit: '4-1',  name: 'END CAP KIT OF MIDDLE SUPPORT BAR (NEW LED)', size: '', qty: endCapMidLedQty, coating: '' },
-            { kit: '4',    name: 'END CAP KIT OF MIDDLE SUPPORT BAR WITH COVER', size: '', qty: endCapMidStdQty, coating: '' },
-            { kit: '5',    name: 'END CAP KIT OF PULLER BAR', size: '', qty: 4, coating: '' },
+            { kit: '1',    name: 'SLIDER SMALL', code: 'OZ-PCH-H42-EAPA', size: '', qty: sliderSmallQty, coating: '' },
+            { kit: '1',    name: 'SLIDER BIG', code: 'OZ-PCH-H43-EAPA', size: '', qty: sliderBigQty, coating: '' },
+            { kit: '2',    name: 'SLIDER LOCKING KIT', code: 'OZ-PCH-H44-EAMF', size: '', qty: sliderLockQty, coating: '' },
+            { kit: '3',    name: 'SLIDER FIXING PLATE', code: 'OZ-PCH-H74-EAPA', size: '', qty: moduleCount + 1, coating: '' },
+            { kit: '4-1',  name: 'LED MIDDLE END PLUG', code: 'OZ-PCH-H45-EAPA', pairedCodes: ['OZ-PCH-H47-EAPA'], size: '', qty: endCapMidLedQty, coating: '' },
+            { kit: '4',    name: 'NORMAL MIDDLE END PLUG', code: 'OZ-PCH-H46-EAPA', pairedCodes: ['OZ-PCH-H47-EAPA'], size: '', qty: endCapMidStdQty, coating: '' },
+            { kit: '5',    name: 'PULLER BAR END PLUG', code: 'OZ-PCH-H48-EAPA', pairedCodes: ['OZ-PCH-H49-EAPA'], size: '', qty: 4, coating: '' },
             { kit: '6',    name: 'BELT FIXING KIT', size: '', qty: moduleCount + 1, coating: '' },
             { kit: '7',    name: beltName, size: `${beltSize} MM`, qty: moduleCount + 1, coating: '' },
             { kit: '12',   name: 'SQUARE PIN 165 mm', size: '165 MM', qty: 2, coating: '' },
@@ -3088,6 +3378,9 @@
                 coating: ''
             });
         }
+
+        // Apply live Settings #8 Work Direction Part Mappings (OZTECH PART)
+        applyWdMappingRulesToList(accessoriesAll, 'OZTECH', 'PART', { pcColor: ozPcColor });
 
         const accHalf = Math.ceil(accessoriesAll.length / 2);
         const partLeft = accessoriesAll.slice(0, accHalf);
@@ -3879,6 +4172,7 @@
                 ledRaw,
                 sensorsRaw: sensorsStr,
                 rawFrameColor,
+                pcColor,
                 pcApplied,
                 opSide,
                 motorBrand,
@@ -5476,9 +5770,34 @@
         const armRowQty = d.foldingArmPart ? d.foldingArmPart.qtyLabel : `${d.armCount} ARMS`;
         const hw = d.hardwarePartCodes || {};
         const fiveColPc = hw.fiveColorNeedsPc !== undefined ? hw.fiveColorNeedsPc : (d.pcApplied === 'YES');
-        const renderPartNameCell = (p) => p.code
-            ? `${esc(p.name)}<div style="font-family:'Consolas',monospace; font-size:10.5px; color:#1d4ed8; font-weight:900; margin-top:1px;">${esc(p.code)}</div>`
-            : esc(p.name);
+        const renderPartNameCell = (p) => {
+            let dispName = p.name;
+            let effCode = p.code || '';
+            let paired = Array.isArray(p.pairedCodes) ? p.pairedCodes : [];
+            if (window.ERPWdMapping && typeof window.ERPWdMapping.findRule === 'function') {
+                const variantKey = (d.isMillennium && (p.name === 'WALL BRACKET' || p.name === 'END PLATE FOR HOOD'))
+                    ? `${p.name} (MILLENNIUM)`
+                    : p.name;
+                const rule = window.ERPWdMapping.findRule('FAA', 'PART', variantKey)
+                    || window.ERPWdMapping.findRule('FAA', 'PART', p.name);
+                if (rule) {
+                    dispName = window.ERPWdMapping.applyDisplayNamePreservingSuffix(p.name, rule);
+                    if (rule.code) {
+                        const col2 = detectOztechColorFamily(d.pcColor) || 'MF';
+                        effCode = window.ERPWdMapping.resolveRuleCode(rule, { col2 });
+                    }
+                    if (Array.isArray(rule.paired_codes) && rule.paired_codes.length > 0) {
+                        paired = rule.paired_codes;
+                    }
+                }
+            }
+            const pairedHtml = paired.length > 0
+                ? ` <span style="color:#0369a1;">(+ ${paired.map(c => esc(c)).join(', ')})</span>`
+                : '';
+            return effCode
+                ? `${esc(dispName)}<div style="font-family:'Consolas',monospace; font-size:10.5px; color:#1d4ed8; font-weight:900; margin-top:1px;">${esc(effCode)}${pairedHtml}</div>`
+                : esc(dispName);
+        };
         if (d.isTitanOpenOrTrendy) {
             const tubeDiaUpper = String(d.rollerTubeDia || '78mm').toUpperCase();
             const isPartOnly = /part\s*only/i.test(d.pcType);
@@ -6503,9 +6822,12 @@
                     ? `<span style="color:#64748b; font-weight:700; font-size:10.5px;">NO</span>`
                     : '');
             const mutedStyle = isZero ? 'color:#94a3b8; background:#f8fafc;' : '';
+            const codeBadgeHtml = it.code
+                ? `<div style="font-family:'Consolas',monospace; font-size:9px; font-weight:800; color:#1d4ed8;">${esc(it.code)}${(Array.isArray(it.pairedCodes) && it.pairedCodes.length) ? ` (+ ${it.pairedCodes.map(c => esc(c)).join(', ')})` : ''}</div>`
+                : '';
             return `
                 <td style="font-weight:700; font-size:10.5px; ${mutedStyle}">${idxNum}</td>
-                <td style="text-align:left; padding-left:6px; font-weight:800; font-size:11px; ${mutedStyle}">${esc(it.name)}${it.sub ? `<div style="font-size:9px; font-weight:600; color:#475569;">${esc(it.sub)}</div>` : ''}</td>
+                <td style="text-align:left; padding-left:6px; font-weight:800; font-size:11px; ${mutedStyle}">${esc(it.name)}${codeBadgeHtml}${it.sub ? `<div style="font-size:9px; font-weight:600; color:#475569;">${esc(it.sub)}</div>` : ''}</td>
                 <td style="font-weight:900; font-size:12px; ${mutedStyle}">${esc(dispLen)}</td>
                 <td style="font-weight:900; font-size:12px; ${mutedStyle}">${esc(dispQty)}</td>
                 <td style="${mutedStyle}">${coatBadge}</td>
@@ -6602,9 +6924,12 @@
                 boxBadge = `<span style="color:#64748b; font-weight:700; font-size:10px;">NO</span>`;
             }
             const mutedStyle = isZero ? 'color:#94a3b8; background:#f8fafc;' : '';
+            const codeBadgeHtml = it.code
+                ? `<div style="font-family:'Consolas',monospace; font-size:9px; font-weight:800; color:#1d4ed8;">${esc(it.code)}${(Array.isArray(it.pairedCodes) && it.pairedCodes.length) ? ` (+ ${it.pairedCodes.map(c => esc(c)).join(', ')})` : ''}</div>`
+                : '';
             return `
                 <td style="font-weight:700; font-size:10.5px; ${mutedStyle}">${idxNum}</td>
-                <td style="text-align:left; padding-left:6px; font-weight:800; font-size:11px; ${mutedStyle}">${esc(it.name)}${it.sub ? `<div style="font-size:9px; font-weight:600; color:#475569;">${esc(it.sub)}</div>` : ''}</td>
+                <td style="text-align:left; padding-left:6px; font-weight:800; font-size:11px; ${mutedStyle}">${esc(it.name)}${codeBadgeHtml}${it.sub ? `<div style="font-size:9px; font-weight:600; color:#475569;">${esc(it.sub)}</div>` : ''}</td>
                 <td style="font-weight:900; font-size:11.5px; ${mutedStyle}">${esc(dispLen)}</td>
                 <td style="font-weight:900; font-size:12px; ${mutedStyle}">${esc(dispQty)}</td>
                 <td style="${mutedStyle}">${boxBadge}</td>
@@ -7090,9 +7415,12 @@
                     ? `<span style="color:#64748b; font-weight:700; font-size:10.5px;">NO</span>`
                     : '');
             const mutedStyle = isZero ? 'color:#94a3b8; background:#f8fafc;' : '';
+            const codeBadgeHtml = it.code
+                ? `<div style="font-family:'Consolas',monospace; font-size:9px; font-weight:800; color:#1d4ed8;">${esc(it.code)}${(Array.isArray(it.pairedCodes) && it.pairedCodes.length) ? ` (+ ${it.pairedCodes.map(c => esc(c)).join(', ')})` : ''}</div>`
+                : '';
             return `
                 <td style="font-weight:700; font-size:10.5px; ${mutedStyle}">${idxNum}</td>
-                <td style="text-align:left; padding-left:6px; font-weight:800; font-size:11px; ${mutedStyle}">${esc(it.name)}${it.sub ? `<div style="font-size:9px; font-weight:600; color:#475569;">${esc(it.sub)}</div>` : ''}</td>
+                <td style="text-align:left; padding-left:6px; font-weight:800; font-size:11px; ${mutedStyle}">${esc(it.name)}${codeBadgeHtml}${it.sub ? `<div style="font-size:9px; font-weight:600; color:#475569;">${esc(it.sub)}</div>` : ''}</td>
                 <td style="font-weight:900; font-size:12px; ${mutedStyle}">${esc(dispLen)}</td>
                 <td style="font-weight:900; font-size:12px; ${mutedStyle}">${esc(dispQty)}</td>
                 <td style="${mutedStyle}">${coatBadge}</td>
@@ -7186,9 +7514,12 @@
                 boxBadge = `<span style="color:#64748b; font-weight:700; font-size:10px;">NO</span>`;
             }
             const mutedStyle = isZero ? 'color:#94a3b8; background:#f8fafc;' : '';
+            const codeBadgeHtml = it.code
+                ? `<div style="font-family:'Consolas',monospace; font-size:9px; font-weight:800; color:#1d4ed8;">${esc(it.code)}${(Array.isArray(it.pairedCodes) && it.pairedCodes.length) ? ` (+ ${it.pairedCodes.map(c => esc(c)).join(', ')})` : ''}</div>`
+                : '';
             return `
                 <td style="font-weight:700; font-size:10.5px; ${mutedStyle}">${idxNum}</td>
-                <td style="text-align:left; padding-left:6px; font-weight:800; font-size:11px; ${mutedStyle}">${esc(it.name)}${it.sub ? `<div style="font-size:9px; font-weight:600; color:#475569;">${esc(it.sub)}</div>` : ''}</td>
+                <td style="text-align:left; padding-left:6px; font-weight:800; font-size:11px; ${mutedStyle}">${esc(it.name)}${codeBadgeHtml}${it.sub ? `<div style="font-size:9px; font-weight:600; color:#475569;">${esc(it.sub)}</div>` : ''}</td>
                 <td style="font-weight:900; font-size:11.5px; ${mutedStyle}">${esc(dispLen)}</td>
                 <td style="font-weight:900; font-size:12px; ${mutedStyle}">${esc(dispQty)}</td>
                 <td style="${mutedStyle}">${boxBadge}</td>
@@ -7546,11 +7877,11 @@
                         const rPcStyle = rp.coating === 'POWDER COAT' ? 'background:#fef08a; color:#92400e;' : (rp.coating === 'IN STOCK' ? 'background:#dcfce7; color:#166534;' : 'color:#64748b;');
                         return `
                             <tr style="height:28px;">
-                                <td style="text-align:left; padding:3px 6px; font-weight:800; font-size:11px;">${esc(lp.name)}</td>
+                                <td style="text-align:left; padding:3px 6px; font-weight:800; font-size:11px;">${esc(lp.name)}${lp.code ? `<div style="font-family:'Consolas',monospace; font-size:9px; color:#1d4ed8;">${esc(lp.code)}</div>` : ''}</td>
                                 <td style="font-size:13px; font-weight:900; color:#1e40af;">${lp.len}MM</td>
                                 <td style="font-size:10.5px; font-weight:800; ${lPcStyle}">${esc(lp.coating)}</td>
                                 <td style="width:8px; border-top:none; border-bottom:none; background:#f8fafc;"></td>
-                                <td style="text-align:left; padding:3px 6px; font-weight:800; font-size:11px;">${esc(rp.name)}</td>
+                                <td style="text-align:left; padding:3px 6px; font-weight:800; font-size:11px;">${esc(rp.name)}${rp.code ? `<div style="font-family:'Consolas',monospace; font-size:9px; color:#1d4ed8;">${esc(rp.code)}</div>` : ''}</td>
                                 <td style="font-size:13px; font-weight:900; color:${rp.len === 'X' ? '#94a3b8' : '#1e40af'};">${rp.len === 'X' ? 'X' : `${rp.len}MM`}</td>
                                 <td style="font-size:10.5px; font-weight:800; ${rPcStyle}">${esc(rp.coating)}</td>
                             </tr>
@@ -8461,8 +8792,13 @@
                 ? `<span class="ozwd-pc-yes">PC</span>`
                 : `<span style="color:#cbd5e1; font-weight:700; font-size:9.5px;">-</span>`;
             const mutedCls = isZero ? 'ozwd-muted' : '';
+            const codeSpanHtml = it.code
+                ? (it.codeBase
+                    ? `<span class="ozwd-mono" style="color:#475569;" data-wd-oz-code-base="${esc(it.codeBase)}" data-wd-oz-code-len="${esc(String(it.len ?? ''))}" data-wd-oz-code-color="${esc(d.pcColor || '')}">${esc(it.code)}</span>`
+                    : `<span class="ozwd-mono" style="color:#475569;">${esc(it.code)}</span>`)
+                : '';
             const subLineParts = [
-                it.code ? `<span class="ozwd-mono" style="color:#475569;">${esc(it.code)}</span>` : '',
+                codeSpanHtml,
                 (it.sub && !isZero) ? `<span>${esc(it.sub)}</span>` : ''
             ].filter(Boolean);
             return `
@@ -8603,9 +8939,17 @@
                 ? `<span class="ozwd-pc-yes">PC</span>`
                 : `<span style="color:#cbd5e1; font-weight:700; font-size:9.5px;">-</span>`;
             const mutedCls = isZero ? 'ozwd-muted' : '';
+            const pairedStr = (Array.isArray(it.pairedCodes) && it.pairedCodes.length > 0)
+                ? ` <span style="color:#0369a1;">(+ ${it.pairedCodes.map(c => esc(c)).join(', ')})</span>`
+                : '';
+            const codeLineHtml = it.code
+                ? `<div class="ozwd-mono" style="font-size:8.6px; font-weight:700; color:#475569; margin-top:1px;">${esc(it.code)}${pairedStr}</div>`
+                : '';
             return `
                 ${renderOztechItemThumbTd(it, 'PART', isZero, sepCls)}
-                <td class="${mutedCls}" style="text-align:left; padding-left:6px; font-weight:800; font-size:11px;">${esc(it.name)}</td>
+                <td class="${mutedCls}" style="text-align:left; padding-left:6px; font-weight:800; font-size:11px;">
+                    ${esc(it.name)}${codeLineHtml}
+                </td>
                 <td class="ozwd-mono ${mutedCls}" style="font-weight:800; font-size:10.5px; color:#1e40af;">${esc(it.size || '')}</td>
                 <td class="${mutedCls}">
                     ${isZero ? `<span style="color:#cbd5e1; font-size:10.5px;">0</span>` : `<span class="ozwd-qty-pill">${esc(dispQty)}</span>`}
@@ -9223,7 +9567,7 @@
         if (job && job.item_index !== undefined && job.item_index !== null && job.item_index !== '') {
             q.set('item', String(job.item_index));
         }
-        q.set('v', '150');
+        q.set('v', '156');
 
         const targetUrl = `work-direction.html?${q.toString()}`;
         const opened = window.open(targetUrl, '_blank');

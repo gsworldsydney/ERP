@@ -205,9 +205,10 @@
     <script src="js/config.js?v=98"></script>
     <script src="js/i18n.js?v=114"></script>
     <script src="js/faa-arm-table.js?v=2"></script>
-    <script src="js/state.js?v=121"></script>
+    <script src="js/wd-mapping.js?v=2"></script>
+    <script src="js/state.js?v=124"></script>
     <script src="js/parts-master-data.js?v=108"></script>
-    <script src="js/work-direction.js?v=153"></script>
+    <script src="js/work-direction.js?v=156"></script>
     <script>
         (function () {
             'use strict';
@@ -606,6 +607,12 @@
                 }
 
                 bootstrapViewer(false);
+
+                window.addEventListener('erp-wd-mappings-changed', () => {
+                    if (activeCtx && activeCtx.job) {
+                        renderContext(activeCtx);
+                    }
+                });
             });
         })();
     </script>

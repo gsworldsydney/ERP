@@ -53,7 +53,7 @@
                 </a>
                 <a href="contacts.html" class="nav-item active" data-module="contacts" id="navItemContacts">
                     <i data-lucide="contact-2"></i>
-                    <span data-en="Contacts" data-ko="Contacts (거래처/직원)">Contacts</span>
+                    <span data-en="Contacts" data-ko="Contacts (거래처)">Contacts</span>
                     <span class="nav-badge" id="navTotalContacts">0</span>
                 </a>
                 <a href="orders.html" class="nav-item" data-module="orders" id="navItemOrders">
@@ -128,6 +128,29 @@
                     <span data-en="Settings" data-ko="Settings (환경설정)">Settings</span>
                 </a>
 
+                <div class="nav-section-title" id="navSectionSchedule" style="margin-top: 16px;" data-en="SCHEDULE &amp; HR" data-ko="일정 · 소통 · HR">SCHEDULE &amp; HR</div>
+                <a href="schedule.html?tab=schedule" class="nav-item" data-module="schedule" data-sched-tab="schedule" id="navItemSchedule">
+                    <i data-lucide="calendar-days"></i>
+                    <span data-en="Schedule &amp; Chat board" data-ko="Schedule &amp; Chat board">Schedule &amp; Chat board</span>
+                    <span class="nav-badge" id="navBadgeSchedule">0</span>
+                </a>
+                <a href="schedule.html?tab=hr&amp;subtab=attendance" class="nav-item" data-module="schedule" data-sched-tab="hr" id="navItemHr">
+                    <i data-lucide="users"></i>
+                    <span data-en="HR" data-ko="HR (인사 · 출퇴근)">HR</span>
+                    <span class="nav-badge" id="navBadgeHr">0</span>
+                </a>
+                <div class="nav-submenu" id="navSubmenuHr">
+                    <a href="schedule.html?tab=hr&amp;subtab=attendance" class="nav-subitem" data-hr-tab="attendance" id="navSubHrTimesheet">
+                        <i data-lucide="clock"></i>
+                        <span data-en="Timesheet" data-ko="Timesheet (출퇴근)">Timesheet</span>
+                    </a>
+                    <a href="schedule.html?tab=hr&amp;subtab=staff" class="nav-subitem" data-hr-tab="staff" id="navSubHrEmployees">
+                        <i data-lucide="id-card"></i>
+                        <span data-en="Employee Details" data-ko="Employee Details (직원정보)">Employee Details</span>
+                        <span class="nav-badge" id="navBadgeHrEmployees">0</span>
+                    </a>
+                </div>
+
                 <div class="nav-section-title" id="navSectionInventory" style="margin-top: 16px;" data-en="INVENTORY &amp; BOM" data-ko="재고 및 BOM 관리">INVENTORY &amp; BOM</div>
                 <a href="inventory.html" class="nav-item" data-module="inventory" id="navItemInventory">
                     <i data-lucide="package"></i>
@@ -188,7 +211,7 @@
             <section id="view-contacts" class="erp-view">
                 <header class="top-header">
                     <div class="header-left">
-                        <h2 data-en="Contacts Management" data-ko="Contacts Management (통합 거래처·직원 카드 관리)">Contacts Management</h2>
+                        <h2 data-en="Contacts Management" data-ko="Contacts Management (통합 거래처 카드 관리)">Contacts Management</h2>
                     </div>
                     <div class="header-actions">
                         <button class="btn btn-secondary" id="btnImportContacts" title="Import Contacts (Excel / CSV)" data-en-title="Import Contacts (Excel / CSV)" data-ko-title="연락처 가져오기 (Excel / CSV)">
@@ -206,8 +229,8 @@
                     </div>
                 </header>
 
-                <!-- Summary Cards (4 Categories) -->
-                <section class="category-cards">
+                <!-- Summary Cards (3 Categories: Customer, Supplier, Others — Employee moved to HR) -->
+                <section class="category-cards" style="grid-template-columns: repeat(3, 1fr);">
                     <div class="cat-card active" data-category="Customer">
                         <div class="cat-card-top">
                             <span class="cat-label">Customer</span>
@@ -224,15 +247,6 @@
                         </div>
                         <div class="cat-count" id="countSupplier">0</div>
                         <div class="cat-desc">Hardware · Motor · Powder Coat · Office</div>
-                    </div>
-
-                    <div class="cat-card" data-category="Employee">
-                        <div class="cat-card-top">
-                            <span class="cat-label">Employee</span>
-                            <div class="cat-icon employee"><i data-lucide="hard-hat"></i></div>
-                        </div>
-                        <div class="cat-count" id="countEmployee">0</div>
-                        <div class="cat-desc">Admin · Sales · Accounting · Factory</div>
                     </div>
 
                     <div class="cat-card" data-category="Others">
@@ -338,7 +352,6 @@
                         <select id="category" required>
                             <option value="Customer" data-en="Customer (Wholesale/Contractor/Retail)" data-ko="Customer (고객사/구매자)">Customer (Wholesale/Contractor/Retail)</option>
                             <option value="Supplier" data-en="Supplier (Parts/Material Vendor)" data-ko="Supplier (파트/자재 공급업체)">Supplier (Parts/Material Vendor)</option>
-                            <option value="Employee" data-en="Employee (Internal Staff)" data-ko="Employee (회사 내부 직원)">Employee (Internal Staff)</option>
                             <option value="Others" data-en="Others (One-time Vendor/Misc)" data-ko="Others (기타 1회성 거래업체)">Others (One-time Vendor/Misc)</option>
                         </select>
                     </div>
@@ -642,11 +655,11 @@
     </div>
 
     <!-- Core Scripts & Contacts Module -->
-    <script src="js/config.js?v=97"></script>
+    <script src="js/config.js?v=98"></script>
     <script src="js/i18n.js?v=115"></script>
-    <script src="js/state.js?v=112"></script>
-    <script src="js/contacts.js?v=118"></script>
-    <script src="js/app.js?v=178"></script>
+    <script src="js/state.js?v=124"></script>
+    <script src="js/contacts.js?v=119"></script>
+    <script src="js/app.js?v=185"></script>
     <script src="js/theme-motion.js?v=115"></script>
 </body>
 </html>

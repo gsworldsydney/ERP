@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Schedule &amp; Team — GSWORLD TOTAL ERP SYSTEM</title>
+    <title>Schedule &amp; Chat board / HR — GSWORLD TOTAL ERP SYSTEM</title>
     <!-- Pretendard & JetBrains Mono Fonts -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -14,7 +14,7 @@
     <script src="https://unpkg.com/lucide@latest"></script>
     <!-- Supabase JS CDN -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    <link rel="stylesheet" href="css/style.css?v=89">
+    <link rel="stylesheet" href="css/style.css?v=91">
     <link rel="stylesheet" href="css/dark-glass-theme.css?v=115">
 </head>
 <body data-page="schedule">
@@ -51,7 +51,7 @@
                 </a>
                 <a href="contacts.html" class="nav-item" data-module="contacts" id="navItemContacts">
                     <i data-lucide="contact-2"></i>
-                    <span data-en="Contacts" data-ko="Contacts (거래처/직원)">Contacts</span>
+                    <span data-en="Contacts" data-ko="Contacts (거래처)">Contacts</span>
                     <span class="nav-badge" id="navTotalContacts">0</span>
                 </a>
                 <a href="orders.html" class="nav-item" data-module="orders" id="navItemOrders">
@@ -73,12 +73,28 @@
                     <span data-en="Settings" data-ko="Settings (환경설정)">Settings</span>
                 </a>
 
-                <div class="nav-section-title" id="navSectionSchedule" style="margin-top: 16px;" data-en="SCHEDULE &amp; TEAM" data-ko="일정 및 업무공유">SCHEDULE &amp; TEAM</div>
-                <a href="schedule.html" class="nav-item active" data-module="schedule" id="navItemSchedule">
+                <div class="nav-section-title" id="navSectionSchedule" style="margin-top: 16px;" data-en="SCHEDULE &amp; HR" data-ko="일정 · 소통 · HR">SCHEDULE &amp; HR</div>
+                <a href="schedule.html?tab=schedule" class="nav-item active" data-module="schedule" data-sched-tab="schedule" id="navItemSchedule">
                     <i data-lucide="calendar-days"></i>
-                    <span data-en="Schedule &amp; Team" data-ko="공장일정 &amp; 업무공유">Schedule &amp; Team</span>
+                    <span data-en="Schedule &amp; Chat board" data-ko="Schedule &amp; Chat board">Schedule &amp; Chat board</span>
                     <span class="nav-badge" id="navBadgeSchedule">0</span>
                 </a>
+                <a href="schedule.html?tab=hr&amp;subtab=attendance" class="nav-item" data-module="schedule" data-sched-tab="hr" id="navItemHr">
+                    <i data-lucide="users"></i>
+                    <span data-en="HR" data-ko="HR (인사 · 출퇴근)">HR</span>
+                    <span class="nav-badge" id="navBadgeHr">0</span>
+                </a>
+                <div class="nav-submenu" id="navSubmenuHr">
+                    <a href="schedule.html?tab=hr&amp;subtab=attendance" class="nav-subitem" data-hr-tab="attendance" id="navSubHrTimesheet">
+                        <i data-lucide="clock"></i>
+                        <span data-en="Timesheet" data-ko="Timesheet (출퇴근)">Timesheet</span>
+                    </a>
+                    <a href="schedule.html?tab=hr&amp;subtab=staff" class="nav-subitem" data-hr-tab="staff" id="navSubHrEmployees">
+                        <i data-lucide="id-card"></i>
+                        <span data-en="Employee Details" data-ko="Employee Details (직원정보)">Employee Details</span>
+                        <span class="nav-badge" id="navBadgeHrEmployees">0</span>
+                    </a>
+                </div>
 
                 <div class="nav-section-title" id="navSectionInventory" style="margin-top: 16px;" data-en="INVENTORY &amp; BOM" data-ko="재고 및 BOM 관리">INVENTORY &amp; BOM</div>
                 <a href="inventory.html" class="nav-item" data-module="inventory" id="navItemInventory">
@@ -149,12 +165,13 @@
         </div>
     </div>
 
-    <!-- Core Scripts & Schedule Module -->
+    <!-- Core Scripts & Schedule / HR Modules -->
     <script src="js/config.js?v=98"></script>
     <script src="js/i18n.js?v=115"></script>
-    <script src="js/state.js?v=116"></script>
-    <script src="js/schedule.js?v=120"></script>
-    <script src="js/app.js?v=141"></script>
+    <script src="js/state.js?v=124"></script>
+    <script src="js/hr.js?v=5"></script>
+    <script src="js/schedule.js?v=122"></script>
+    <script src="js/app.js?v=185"></script>
     <script src="js/theme-motion.js?v=115"></script>
 </body>
 </html>

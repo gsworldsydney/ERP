@@ -298,7 +298,7 @@
                 <div class="header-actions">
                     <button type="button" class="btn btn-secondary" id="btnDashGoSchedule">
                         <i data-lucide="calendar-days"></i>
-                        <span>${tDash('Schedule & Team', '공장일정 & 업무공유')}</span>
+                        <span>${tDash('Schedule & Chat board', 'Schedule & Chat board')}</span>
                     </button>
                     <button type="button" class="btn btn-secondary" id="btnDashGoWorkStatus">
                         <i data-lucide="clipboard-list"></i>

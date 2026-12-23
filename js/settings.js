@@ -18,7 +18,8 @@
             { key: 'fabrics', label: t('4. Fabrics & Mesh ($/m²)', '4. Fabrics & Mesh (원단 서차지 DB)') },
             { key: 'upgrades', label: t('5. Upgrade Management', '5. Upgrade Management (업그레이드/기타 품목)') },
             { key: 'parts', label: t('6. Part Management', '6. Part Management (파트/브라켓 단가 관리)') },
-            { key: 'bom', label: t('7. BOM Auto-Deduction Rules', '7. BOM Auto-Deduction Rules (자동 차감 레시피)') }
+            { key: 'bom', label: t('7. BOM Auto-Deduction Rules', '7. BOM Auto-Deduction Rules (자동 차감 레시피)') },
+            { key: 'wd_mapping', label: t('8. WD Profile/Part Mapping', '8. WD Profile/Part Mapping (작업지시서 맵핑)') }
         ];
     }
 
@@ -67,6 +68,18 @@
     let partSearchQuery = '';
     let partStatusFilter = 'ALL';
     let editingPartNo = null;
+
+    // State for 8. Work Direction Profile/Part Mapping
+    let wdMapProductFilter = 'ALL';
+    let wdMapTypeFilter = 'ALL';
+    let wdMapStatusFilter = 'ALL'; // 'ALL' | 'MAPPED' | 'UNMAPPED' | 'AUTODEDUCT'
+    let wdMapSearchQuery = '';
+    let editingWdMapId = null;
+    let wdCatalogCache = []; // Combined Profile DB + Part DB entries for live code picker
+    let wdCatalogLoaded = false;
+    let wdCatalogLoading = false;
+    let wdCodePickerTarget = 'primary'; // 'primary' | 'paired'
+    let wdCodePickerQuery = '';
 
     // State for Awning Full Set Matrix Editor in 1. Product Lines & Pricing
     let selectedMatrixCategory = 'FAA';
@@ -929,9 +942,9 @@
         container.innerHTML = `
             <div class="module-header" style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:14px;gap:12px;flex-wrap:wrap;">
                 <div>
-                    <h2 style="font-size:20px;font-weight:800;color:#0f172a;">${t('7. Admin Settings & Master Configuration', '7. Admin Settings & Master Configuration (시스템 마스터 설정)')}</h2>
+                    <h2 style="font-size:20px;font-weight:800;color:#0f172a;">${t('Admin Settings & Master Configuration', 'Admin Settings & Master Configuration (시스템 마스터 설정)')}</h2>
                     <p style="font-size:12.5px;color:#64748b;margin-top:2px;">
-                        ${t('Manage Product Line Base Pricing, Powder Coat Colors, Motors, Fabrics, Upgrade Items, Parts & Brackets, and Auto-BOM Deduction Recipes.', '품목별 기본 단가, 파우더코팅 컬러, 모터/리모컨, 원단 서차지, 업그레이드, 파트/브라켓 단가 및 작업지시서 BOM 자동 차감 공식 관리')}
+                        ${t('Manage Product Line Base Pricing, Powder Coat Colors, Motors, Fabrics, Upgrade Items, Parts & Brackets, Auto-BOM Recipes, and Work Direction Profile/Part Mappings.', '품목별 기본 단가, 파우더코팅 컬러, 모터/리모컨, 원단 서차지, 업그레이드, 파트/브라켓 단가, BOM 자동 차감 및 작업지시서 프로파일/파트 맵핑 관리')}
                     </p>
                 </div>
             </div>
@@ -970,6 +983,7 @@
         if (activeSubTab === 'upgrades') return renderUpgradesTab();
         if (activeSubTab === 'parts') return renderPartsTab();
         if (activeSubTab === 'bom') return renderBomTab(settings);
+        if (activeSubTab === 'wd_mapping') return renderWdMappingTab();
         return renderProductsTab(settings);
     }
 
@@ -2673,6 +2687,670 @@
     }
 
     // ------------------------------------------------------------
+    // 8. Work Direction Profile & Part Mapping Editor
+    // ------------------------------------------------------------
+    function getWdMappingsList() {
+        if (window.ERPWdMapping && typeof window.ERPWdMapping.getAll === 'function') {
+            return window.ERPWdMapping.getAll();
+        }
+        return [];
+    }
+
+    function extractWdBaseCode(rawCode) {
+        const clean = String(rawCode || '').trim().toUpperCase();
+        if (!clean) return '';
+        const segs = clean.split('-');
+        if (segs.length >= 4 && /^[0-9A-Z.]{2,8}$/.test(segs[segs.length - 1])) {
+            return segs.slice(0, 3).join('-');
+        }
+        return clean;
+    }
+
+    function seedWdCatalogFromLocal() {
+        const byCode = new Map();
+        const addItem = (raw, fallbackType = 'PROFILE') => {
+            if (!raw) return;
+            const code = String(raw.code || raw.sku || '').trim().toUpperCase();
+            if (!code) return;
+            const typeRaw = String(raw.item_type || raw.type || fallbackType).trim().toUpperCase();
+            const itemType = (typeRaw === 'PART' || typeRaw === 'BRACKET' || typeRaw === 'IDLER') ? 'PART' : 'PROFILE';
+            const prev = byCode.get(code);
+            byCode.set(code, {
+                code,
+                baseCode: extractWdBaseCode(code),
+                item_type: itemType,
+                product: String(raw.product || (prev ? prev.product : '') || '').trim().toUpperCase(),
+                name: String(raw.part_name_eng || raw.partNameEng || raw.name || (prev ? prev.name : '') || '').trim(),
+                colour: String(raw.colour || raw.color || (prev ? prev.colour : '') || '').trim(),
+                length: String(raw.length || raw.length_mm || raw.size || (prev ? prev.length : '') || '').trim(),
+                img: String(raw.img || (prev ? prev.img : '') || '').trim()
+            });
+        };
+
+        if (window.ERPState && Array.isArray(window.ERPState.inventory)) {
+            window.ERPState.inventory.forEach(it => addItem(it, it.item_type || 'PROFILE'));
+        }
+        [
+            { key: 'gsworld_erp_profiles_db_v1', kind: 'PROFILE' },
+            { key: 'gsworld_erp_parts_db_v1', kind: 'PART' },
+            { key: 'smart_factory_master_catalog_v1', kind: '' }
+        ].forEach(({ key, kind }) => {
+            try {
+                const raw = localStorage.getItem(key);
+                if (!raw) return;
+                const parsed = JSON.parse(raw);
+                const arr = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.items) ? parsed.items : []);
+                if (Array.isArray(arr)) arr.forEach(it => addItem(it, kind || it.item_type || it.type || 'PROFILE'));
+            } catch (_) {}
+        });
+
+        wdCatalogCache = Array.from(byCode.values()).sort((a, b) => a.code.localeCompare(b.code));
+        return wdCatalogCache;
+    }
+
+    function getWdSupabaseClient() {
+        if (window.erpSupabaseClient) return window.erpSupabaseClient;
+        if (window.ERPState && typeof window.ERPState._getSharedSupabaseClient === 'function') {
+            const s = window.ERPState._getSharedSupabaseClient();
+            if (s) return s;
+        }
+        try {
+            let cfg = null;
+            const raw = localStorage.getItem('gsworld_erp_supabase_config');
+            if (raw) cfg = JSON.parse(raw);
+            if ((!cfg || !cfg.url || !cfg.key) && typeof DEFAULT_SUPABASE_CONFIG !== 'undefined') {
+                cfg = DEFAULT_SUPABASE_CONFIG;
+            }
+            if (cfg && cfg.url && cfg.key && window.supabase && typeof window.supabase.createClient === 'function') {
+                const cleanUrl = String(cfg.url).trim().replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '');
+                window.erpSupabaseClient = window.supabase.createClient(cleanUrl, String(cfg.key).trim());
+                return window.erpSupabaseClient;
+            }
+        } catch (_) {}
+        return null;
+    }
+
+    async function ensureWdCatalogHydrated(forceReload = false) {
+        if (wdCatalogCache.length === 0) {
+            seedWdCatalogFromLocal();
+        }
+        if ((wdCatalogLoaded && !forceReload) || wdCatalogLoading) return;
+        const sb = getWdSupabaseClient();
+        if (!sb) return;
+        wdCatalogLoading = true;
+        try {
+            const [profRes, partRes, legacyRes, partFallbackRes] = await Promise.all([
+                sb.from('profile_catalog').select('*').range(0, 4999),
+                sb.from('part_catalog').select('*').range(0, 4999),
+                sb.from('catalog_items').select('*').range(0, 4999),
+                sb.from('erp_settings').select('setting_value').eq('setting_key', 'part_inventory_db_v1').maybeSingle()
+            ]);
+            const byCode = new Map();
+            wdCatalogCache.forEach(it => byCode.set(it.code, it));
+            const mergeRows = (rows, fallbackKind) => {
+                if (!Array.isArray(rows)) return;
+                rows.forEach(r => {
+                    if (!r || !(r.code || r.sku)) return;
+                    const code = String(r.code || r.sku).trim().toUpperCase();
+                    if (!code) return;
+                    const rawType = String(r.item_type || r.type || fallbackKind || 'PROFILE').trim().toUpperCase();
+                    const kind = (rawType === 'PART' || rawType === 'BRACKET' || rawType === 'IDLER') ? 'PART' : 'PROFILE';
+                    const prev = byCode.get(code);
+                    byCode.set(code, {
+                        code,
+                        baseCode: extractWdBaseCode(code),
+                        item_type: kind,
+                        product: String(r.product || (prev ? prev.product : '') || '').trim().toUpperCase(),
+                        name: String(r.part_name_eng || r.partNameEng || r.name || (prev ? prev.name : '') || '').trim(),
+                        colour: String(r.colour || r.color || (prev ? prev.colour : '') || '').trim(),
+                        length: String(r.size || r.length || r.length_mm || (prev ? prev.length : '') || '').trim(),
+                        img: String(r.img || (prev ? prev.img : '') || '').trim()
+                    });
+                });
+            };
+            let anySuccess = false;
+            if (legacyRes && !legacyRes.error && Array.isArray(legacyRes.data)) {
+                mergeRows(legacyRes.data, 'PROFILE');
+                anySuccess = true;
+            }
+            if (partFallbackRes && !partFallbackRes.error && partFallbackRes.data && Array.isArray(partFallbackRes.data.setting_value)) {
+                mergeRows(partFallbackRes.data.setting_value, 'PART');
+                anySuccess = true;
+            }
+            if (profRes && !profRes.error && Array.isArray(profRes.data)) {
+                mergeRows(profRes.data, 'PROFILE');
+                anySuccess = true;
+            }
+            if (partRes && !partRes.error && Array.isArray(partRes.data)) {
+                mergeRows(partRes.data, 'PART');
+                anySuccess = true;
+            }
+            wdCatalogCache = Array.from(byCode.values()).sort((a, b) => a.code.localeCompare(b.code));
+            if (anySuccess) wdCatalogLoaded = true;
+            if (activeSubTab === 'wd_mapping') {
+                const container = document.getElementById('view-settings');
+                if (container) {
+                    const tbody = container.querySelector('#setWdMapTableBody');
+                    const pickerEl = container.querySelector('#setWdCodePickerList');
+                    const catCountEl = container.querySelector('#setWdCatalogCountBadge');
+                    if (catCountEl) catCountEl.textContent = `DB: ${wdCatalogCache.length} codes`;
+                    if (tbody) {
+                        const filtered = filterWdMappings(getWdMappingsList());
+                        tbody.innerHTML = renderWdMappingRowsHtml(filtered);
+                        bindWdMappingRowButtons(container);
+                    }
+                    if (pickerEl) {
+                        pickerEl.innerHTML = renderWdCodePickerItemsHtml(wdCodePickerQuery, (container.querySelector('#setWdMapType') || {}).value || '');
+                        bindWdCodePickerButtons(container);
+                    }
+                }
+            }
+        } catch (err) {
+            console.warn('[SettingsModule] WD catalog hydration warning:', err);
+        } finally {
+            wdCatalogLoading = false;
+        }
+    }
+
+    function lookupWdCatalogPreview(codeStr, itemType = '') {
+        const clean = String(codeStr || '').trim().toUpperCase();
+        if (!clean) return null;
+        if (wdCatalogCache.length === 0) seedWdCatalogFromLocal();
+        const base = extractWdBaseCode(clean);
+        const isBaseMatch = (c) => (c.baseCode === base || c.code.startsWith(`${clean}-`) || c.code.startsWith(`${base}-`));
+
+        const exact = wdCatalogCache.find(c => c.code === clean);
+        if (exact) {
+            if (exact.img) return exact;
+            // Borrow thumbnail from a sibling colour/length variant sharing the same baseCode if available
+            const siblingWithImg = wdCatalogCache.find(c => isBaseMatch(c) && c.img && (!itemType || c.item_type === itemType))
+                || wdCatalogCache.find(c => isBaseMatch(c) && c.img);
+            return siblingWithImg ? { ...exact, img: siblingWithImg.img } : exact;
+        }
+
+        // For Base Code mappings (e.g. OZ-PMA-A56), prefer a matching variant that HAS an image registered
+        const sameTypeCandidates = wdCatalogCache.filter(c => isBaseMatch(c) && (!itemType || c.item_type === itemType));
+        const anyCandidates = sameTypeCandidates.length > 0 ? sameTypeCandidates : wdCatalogCache.filter(c => isBaseMatch(c));
+        if (anyCandidates.length === 0) return null;
+        return anyCandidates.find(c => c.img) || anyCandidates[0];
+    }
+
+    function filterWdMappings(list) {
+        const q = String(wdMapSearchQuery || '').trim().toLowerCase();
+        return (list || []).filter(item => {
+            if (!item) return false;
+            if (wdMapProductFilter !== 'ALL' && item.product !== wdMapProductFilter) return false;
+            if (wdMapTypeFilter !== 'ALL' && item.item_type !== wdMapTypeFilter) return false;
+            if (wdMapStatusFilter === 'MAPPED' && !item.code) return false;
+            if (wdMapStatusFilter === 'UNMAPPED' && item.code) return false;
+            if (wdMapStatusFilter === 'AUTODEDUCT' && !item.auto_deduct) return false;
+            if (!q) return true;
+            const hay = [
+                item.product,
+                item.item_type,
+                item.wd_key,
+                item.display_name,
+                item.code,
+                (item.paired_codes || []).join(' '),
+                item.notes
+            ].join(' ').toLowerCase();
+            return hay.includes(q);
+        });
+    }
+
+    function getWdMatchModeBadge(mode) {
+        const map = {
+            EXACT: { label: 'EXACT', bg: '#eff6ff', color: '#1d4ed8', border: '#93c5fd', tip: 'Exact SKU code' },
+            COLOR_LENGTH: { label: 'COLOR+LEN', bg: '#f0fdf4', color: '#15803d', border: '#86efac', tip: 'Auto-resolve by Colour & Cut Length' },
+            COLOR_ONLY: { label: 'COLOR', bg: '#fef3c7', color: '#b45309', border: '#fcd34d', tip: 'Auto-append Order Colour suffix (WH/BL/CH/WO/MF)' },
+            BASE_CODE: { label: 'BASE', bg: '#f1f5f9', color: '#475569', border: '#cbd5e1', tip: 'Base code for Display & Image lookup' }
+        };
+        const m = map[mode] || map.EXACT;
+        return `<span title="${escapeHtml(m.tip)}" style="display:inline-block;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:800;background:${m.bg};color:${m.color};border:1px solid ${m.border};">${m.label}</span>`;
+    }
+
+    function renderWdMappingRowsHtml(filtered) {
+        if (!filtered || filtered.length === 0) {
+            return `<tr><td colspan="7" style="text-align:center;padding:28px;color:#64748b;font-weight:600;">${t('No mapping rules match the current filter.', '조건에 맞는 작업지시서 맵핑 항목이 없습니다.')}</td></tr>`;
+        }
+        return filtered.map(item => {
+            const isEditRow = editingWdMapId === item.id;
+            const cat = lookupWdCatalogPreview(item.code, item.item_type);
+            const imgHtml = (cat && cat.img)
+                ? `<img src="${escapeHtml(cat.img)}" alt="${escapeHtml(item.code)}" style="width:34px;height:26px;object-fit:contain;border-radius:4px;border:1px solid #e2e8f0;background:#fff;display:block;margin:0 auto;">`
+                : `<div style="width:34px;height:26px;border-radius:4px;border:1px dashed #cbd5e1;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:9px;font-weight:700;margin:0 auto;">${item.code ? 'DB' : '-'}</div>`;
+            const isRenamed = item.display_name && item.wd_key && item.display_name.toUpperCase() !== item.wd_key.toUpperCase();
+            const typeBg = item.item_type === 'PROFILE' ? '#e0f2fe' : '#f3e8ff';
+            const typeColor = item.item_type === 'PROFILE' ? '#0369a1' : '#7e22ce';
+            const pairedHtml = (Array.isArray(item.paired_codes) && item.paired_codes.length > 0)
+                ? `<div style="margin-top:3px;display:flex;flex-wrap:wrap;gap:3px;">${item.paired_codes.map(pc => `<span style="font-family:var(--font-mono);font-size:10.5px;font-weight:800;color:#0369a1;background:#e0f2fe;padding:1px 5px;border-radius:4px;border:1px solid #bae6fd;">+ ${escapeHtml(pc)}</span>`).join('')}</div>`
+                : '';
+
+            return `
+                <tr style="${isEditRow ? 'background:rgba(37,99,235,0.08);' : ''}">
+                    <td style="text-align:center;padding:6px 4px;">${imgHtml}</td>
+                    <td>
+                        <span style="display:inline-block;padding:2px 6px;border-radius:4px;font-size:10.5px;font-weight:800;background:#0f172a;color:#fff;margin-right:4px;">${escapeHtml(item.product)}</span>
+                        <span style="display:inline-block;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:800;background:${typeBg};color:${typeColor};">${escapeHtml(item.item_type)}</span>
+                    </td>
+                    <td>
+                        <div style="font-weight:800;color:#0f172a;font-size:12.5px;">${escapeHtml(item.display_name || item.wd_key)}</div>
+                        ${isRenamed ? `<div style="font-size:10.5px;color:#64748b;">WD Key: <span style="font-family:var(--font-mono);">${escapeHtml(item.wd_key)}</span></div>` : ''}
+                        ${item.notes ? `<div style="font-size:11px;color:#64748b;margin-top:1px;">${escapeHtml(item.notes)}</div>` : ''}
+                    </td>
+                    <td>
+                        ${item.code
+                            ? `<div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;"><span class="card-id-code" style="font-size:11.5px;">${escapeHtml(item.code)}</span>${getWdMatchModeBadge(item.match_mode)}</div>`
+                            : `<span style="font-size:11px;color:#94a3b8;font-style:italic;">${t('Not Mapped', '미연결')}</span>`}
+                        ${cat && cat.name ? `<div style="font-size:10.5px;color:#475569;margin-top:2px;">DB: ${escapeHtml(cat.name)}${cat.colour ? ` · ${escapeHtml(cat.colour)}` : ''}${cat.length ? ` · ${escapeHtml(cat.length)}` : ''}</div>` : ''}
+                    </td>
+                    <td>
+                        ${pairedHtml || '<span style="color:#cbd5e1;font-size:11px;">-</span>'}
+                    </td>
+                    <td style="text-align:center;">
+                        <button type="button" class="btn-mini set-wd-toggle-deduct" data-wd-id="${escapeHtml(item.id)}" style="padding:2px 8px;font-size:10.5px;font-weight:800;${item.auto_deduct ? 'background:#dcfce7;color:#15803d;border-color:#86efac;' : 'background:#f1f5f9;color:#64748b;border-color:#cbd5e1;'}">
+                            ${item.auto_deduct ? 'BOM ON' : 'OFF'}
+                        </button>
+                    </td>
+                    <td style="text-align:right;white-space:nowrap;">
+                        <button type="button" class="btn-mini set-wd-edit-btn" data-wd-id="${escapeHtml(item.id)}" style="margin-right:4px;">${t('Edit', '수정')}</button>
+                        <button type="button" class="btn-mini set-wd-del-btn" data-wd-id="${escapeHtml(item.id)}" style="color:#dc2626;">${t('Delete', '삭제')}</button>
+                    </td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    function renderWdCodePickerItemsHtml(query = '', typeFilter = '') {
+        if (wdCatalogCache.length === 0) seedWdCatalogFromLocal();
+        const q = String(query || '').trim().toLowerCase();
+        const tf = String(typeFilter || '').trim().toUpperCase();
+        const matches = wdCatalogCache.filter(it => {
+            if (tf && (tf === 'PROFILE' || tf === 'PART') && it.item_type !== tf) return false;
+            if (!q) return true;
+            return `${it.code} ${it.baseCode} ${it.name} ${it.product} ${it.colour} ${it.length}`.toLowerCase().includes(q);
+        }).slice(0, 30);
+
+        if (matches.length === 0) {
+            return `<div style="padding:10px;font-size:11.5px;color:#64748b;text-align:center;">${t('No matching Profile/Part DB codes found.', '일치하는 Profile/Part DB 코드가 없습니다.')}</div>`;
+        }
+        return matches.map(it => {
+            const resolvedImg = it.img || (it.baseCode
+                ? ((wdCatalogCache.find(c => c.baseCode === it.baseCode && c.img && c.item_type === it.item_type) || wdCatalogCache.find(c => c.baseCode === it.baseCode && c.img) || {}).img || '')
+                : '');
+            const imgEl = resolvedImg
+                ? `<img src="${escapeHtml(resolvedImg)}" style="width:28px;height:22px;object-fit:contain;border-radius:3px;border:1px solid #e2e8f0;background:#fff;flex-shrink:0;">`
+                : `<span style="width:28px;height:22px;display:inline-flex;align-items:center;justify-content:center;border:1px dashed #cbd5e1;border-radius:3px;font-size:8.5px;color:#94a3b8;flex-shrink:0;">${it.item_type === 'PROFILE' ? 'PR' : 'PT'}</span>`;
+            const showBaseBtn = it.baseCode && it.baseCode !== it.code;
+            return `
+                <div style="display:flex;align-items:center;gap:7px;padding:5px 7px;border-bottom:1px solid #f1f5f9;font-size:11.5px;">
+                    ${imgEl}
+                    <div style="min-width:0;flex:1;">
+                        <div style="font-family:var(--font-mono);font-weight:800;color:#0f172a;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(it.code)}</div>
+                        <div style="font-size:10.5px;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(it.name || '-')}${it.colour ? ` · ${escapeHtml(it.colour)}` : ''}${it.length ? ` · ${escapeHtml(it.length)}` : ''}</div>
+                    </div>
+                    <div style="display:flex;gap:3px;flex-shrink:0;">
+                        <button type="button" class="btn-mini set-wd-pick-code" data-pick-code="${escapeHtml(it.code)}" style="padding:2px 6px;font-size:10px;font-weight:800;background:#eff6ff;color:#1d4ed8;border-color:#93c5fd;">${t('Exact', '정확')}</button>
+                        ${showBaseBtn ? `<button type="button" class="btn-mini set-wd-pick-code" data-pick-code="${escapeHtml(it.baseCode)}" style="padding:2px 6px;font-size:10px;font-weight:800;background:#f0fdf4;color:#15803d;border-color:#86efac;">${t('Base', '기본')}</button>` : ''}
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    function exportWdMappingsSheet() {
+        const list = getWdMappingsList();
+        const aoa = [['ID', 'Product', 'Type', 'WD_Key', 'Display_Name', 'Mapped_Code', 'Match_Mode', 'Paired_Codes', 'Auto_Deduct', 'Notes']];
+        list.forEach(m => {
+            aoa.push([
+                m.id || '',
+                m.product || 'OZTECH',
+                m.item_type || 'PART',
+                m.wd_key || '',
+                m.display_name || '',
+                m.code || '',
+                m.match_mode || 'EXACT',
+                (m.paired_codes || []).join(', '),
+                m.auto_deduct ? 'YES' : 'NO',
+                m.notes || ''
+            ]);
+        });
+        const dateTag = new Date().toISOString().slice(0, 10);
+        const f = downloadSingleSheetWorkbook(aoa, 'WD_Profile_Part_Mapping', `WD_Profile_Part_Mapping_${dateTag}`, [24, 12, 10, 32, 32, 22, 14, 24, 12, 36]);
+        statusMessage = t(`Exported ${list.length} Work Direction mappings: ${f}`, `작업지시서 맵핑 ${list.length}건을 엑셀로 내보냈습니다: ${f}`);
+        render();
+    }
+
+    async function importWdMappingsSheet(file) {
+        if (!file || !window.ERPWdMapping) return;
+        try {
+            const aoa = await readFirstSheetAoAFromFile(file);
+            if (!Array.isArray(aoa) || aoa.length < 2) {
+                alert(t('No mapping rows found in the uploaded file.', '업로드된 파일에 맵핑 데이터가 없습니다.'));
+                return;
+            }
+            const nextList = [];
+            for (let i = 1; i < aoa.length; i++) {
+                const r = aoa[i] || [];
+                const wdKey = String(r[3] || '').trim();
+                const displayName = String(r[4] || wdKey).trim();
+                if (!wdKey && !displayName) continue;
+                nextList.push(window.ERPWdMapping.normalizeItem({
+                    id: String(r[0] || '').trim(),
+                    product: String(r[1] || 'OZTECH').trim(),
+                    item_type: String(r[2] || 'PART').trim(),
+                    wd_key: wdKey || displayName,
+                    display_name: displayName || wdKey,
+                    code: String(r[5] || '').trim(),
+                    match_mode: String(r[6] || '').trim(),
+                    paired_codes: String(r[7] || '').trim(),
+                    auto_deduct: String(r[8] || 'NO').trim(),
+                    notes: String(r[9] || '').trim(),
+                    active: true
+                }, i));
+            }
+            if (nextList.length === 0) {
+                alert(t('No valid mapping rows found. Columns: ID, Product, Type, WD_Key, Display_Name, Mapped_Code, Match_Mode, Paired_Codes, Auto_Deduct, Notes', '유효한 맵핑 행이 없습니다.'));
+                return;
+            }
+            editingWdMapId = null;
+            const res = await window.ERPWdMapping.saveAll(nextList, { source: 'settings-wd-mapping', syncCloud: true });
+            statusMessage = res.cloudOk
+                ? t(`Imported ${nextList.length} WD mappings & synced to Supabase!`, `작업지시서 맵핑 ${nextList.length}건을 불러와 Supabase에 동기화했습니다!`)
+                : t(`Imported ${nextList.length} WD mappings locally.`, `작업지시서 맵핑 ${nextList.length}건을 로컬에 반영했습니다.`);
+            render();
+        } catch (err) {
+            alert(t('Failed to import mappings: ' + err.message, '맵핑 가져오기 오류: ' + err.message));
+        }
+    }
+
+    function renderWdMappingTab() {
+        ensureWdCatalogHydrated();
+        const allList = getWdMappingsList();
+        const filtered = filterWdMappings(allList);
+        const mappedCount = allList.filter(x => x.code).length;
+        const autoDeductCount = allList.filter(x => x.auto_deduct).length;
+        const productsSet = Array.from(new Set(['OZTECH', 'FAA', 'LOUVRE', 'TRUSCREEN', ...allList.map(x => x.product).filter(Boolean)]));
+        const editObj = editingWdMapId ? allList.find(x => x.id === editingWdMapId) : null;
+        const isEditing = Boolean(editObj);
+        const formType = editObj ? editObj.item_type : (wdMapTypeFilter !== 'ALL' ? wdMapTypeFilter : 'PART');
+        const formProd = editObj ? editObj.product : (wdMapProductFilter !== 'ALL' ? wdMapProductFilter : 'OZTECH');
+
+        return `
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;background:#fff;padding:12px 16px;border-radius:10px;border:1px solid #cbd5e1;margin-bottom:14px;">
+                <div>
+                    <div style="font-size:14.5px;font-weight:800;color:#0f172a;">
+                        🔗 ${t('Work Direction Profile & Part Code Mapping', '작업지시서 프로파일 / 파트 코드 맵핑 관리')}
+                    </div>
+                    <div style="font-size:12px;color:#64748b;margin-top:2px;">
+                        ${t('Configure display names, Profile/Part DB codes, Colour+Length auto-matching, and Paired-Set Auto-BOM deductions directly in the ERP. Changes apply immediately to Work Directions & Inventory Auto-BOM.', '작업지시서에 표시되는 프로파일·파트의 명칭, DB 코드(고정/색상·길이 자동매칭), 세트 동반 재고차감 코드를 프로그램에서 직접 관리합니다. 저장 즉시 작업지시서와 Auto-BOM에 반영됩니다.')}
+                    </div>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <span id="setWdCatalogCountBadge" style="font-size:11.5px;font-weight:800;padding:4px 9px;border-radius:999px;background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;">
+                        DB: ${wdCatalogCache.length} codes
+                    </span>
+                    <span style="font-size:11.5px;font-weight:800;padding:4px 9px;border-radius:999px;background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;">
+                        ${t(`Mapped ${mappedCount}/${allList.length} · BOM ${autoDeductCount}`, `맵핑 ${mappedCount}/${allList.length} · 자동차감 ${autoDeductCount}`)}
+                    </span>
+                    <button type="button" class="btn-mini" id="setBtnSyncWdMappings" style="background:#eff6ff;color:#1d4ed8;border-color:#93c5fd;font-weight:800;">☁️ ${t('Cloud Sync', '클라우드 동기화')}</button>
+                    <button type="button" class="btn-mini" id="setBtnExportWdMappings" style="background:#f0fdfa;color:#0f766e;border-color:#14b8a6;font-weight:800;">📤 ${t('Export Excel', '엑셀 내보내기')}</button>
+                    <button type="button" class="btn-mini" id="setBtnImportWdMappings" style="background:#eff6ff;color:#1d4ed8;border-color:#60a5fa;font-weight:800;">📥 ${t('Import Excel/CSV', '가져오기')}</button>
+                    <input type="file" id="setWdMappingImportFile" accept=".xlsx,.xls,.csv" style="display:none;">
+                    <button type="button" class="btn-mini" id="setBtnResetWdMappings" style="color:#b45309;border-color:#fcd34d;background:#fffbeb;font-weight:700;">↺ ${t('Reset Defaults', '기본값 복원')}</button>
+                </div>
+            </div>
+
+            <!-- Filter Bar -->
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:14px;">
+                <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
+                    <button type="button" class="btn-mini" data-wd-prod="ALL" style="padding:6px 12px;font-weight:800;${wdMapProductFilter === 'ALL' ? 'background:#0f172a;color:#fff;border-color:#0f172a;' : 'background:#fff;color:#334155;border-color:#cbd5e1;'}">ALL (${allList.length})</button>
+                    ${productsSet.map(p => {
+                        const cnt = allList.filter(x => x.product === p).length;
+                        const act = wdMapProductFilter === p;
+                        return `<button type="button" class="btn-mini" data-wd-prod="${escapeHtml(p)}" style="padding:6px 12px;font-weight:800;${act ? 'background:#1d4ed8;color:#fff;border-color:#1d4ed8;' : 'background:#fff;color:#334155;border-color:#cbd5e1;'}">${escapeHtml(p)} (${cnt})</button>`;
+                    }).join('')}
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                    <div style="display:inline-flex;background:#fff;border:1px solid #cbd5e1;border-radius:7px;padding:2px;">
+                        ${['ALL', 'PROFILE', 'PART'].map(tp => `
+                            <button type="button" data-wd-type="${tp}" style="border:none;padding:4px 10px;border-radius:5px;font-size:11.5px;font-weight:800;cursor:pointer;${wdMapTypeFilter === tp ? 'background:#2563eb;color:#fff;' : 'background:transparent;color:#475569;'}">${tp}</button>
+                        `).join('')}
+                    </div>
+                    <select id="setWdMapStatusFilter" style="padding:5px 9px;border:1px solid #cbd5e1;border-radius:7px;font-size:12px;font-weight:700;background:#fff;">
+                        <option value="ALL" ${wdMapStatusFilter === 'ALL' ? 'selected' : ''}>${t('Status: ALL', '전체 상태')}</option>
+                        <option value="MAPPED" ${wdMapStatusFilter === 'MAPPED' ? 'selected' : ''}>${t('Mapped Code Only', '코드 연결됨')}</option>
+                        <option value="UNMAPPED" ${wdMapStatusFilter === 'UNMAPPED' ? 'selected' : ''}>${t('Unmapped Only', '미연결 항목만')}</option>
+                        <option value="AUTODEDUCT" ${wdMapStatusFilter === 'AUTODEDUCT' ? 'selected' : ''}>${t('Auto-BOM ON Only', '자동 차감 ON만')}</option>
+                    </select>
+                    <input type="text" id="setWdMapSearchInput" value="${escapeHtml(wdMapSearchQuery)}" placeholder="${t('Search name, code, paired...', '명칭, 코드, 동반코드 검색...')}" style="width:210px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:7px;font-size:12px;">
+                </div>
+            </div>
+
+            <div style="display:grid;grid-template-columns:390px 1fr;gap:16px;align-items:start;">
+                <!-- Left Panel: Add / Edit Mapping + Live Profile/Part DB Code Picker -->
+                <div class="table-container" style="padding:16px;">
+                    <div class="panel-header" style="display:flex;justify-content:space-between;align-items:center;">
+                        <span>${isEditing ? t(`EDIT MAPPING (${editObj.wd_key})`, `맵핑 수정 (${editObj.wd_key})`) : t('ADD NEW MAPPING RULE', '새 작업지시서 맵핑 추가')}</span>
+                        ${isEditing ? `<button type="button" class="btn-mini" id="setWdCancelEditBtn">${t('Cancel', '취소')}</button>` : ''}
+                    </div>
+                    <form id="setWdMappingForm" style="display:flex;flex-direction:column;gap:10px;">
+                        <style>
+                            #setWdMappingForm .wd-map-field {
+                                display: flex;
+                                flex-direction: column;
+                                gap: 4px;
+                                min-width: 0;
+                            }
+                            #setWdMappingForm .wd-map-field label {
+                                font-size: 11.5px;
+                                font-weight: 700;
+                                color: #334155;
+                                display: flex;
+                                justify-content: space-between;
+                                align-items: center;
+                                gap: 6px;
+                            }
+                            #setWdMappingForm .wd-map-field input[type="text"],
+                            #setWdMappingForm .wd-map-field select {
+                                width: 100%;
+                                box-sizing: border-box;
+                                padding: 7px 10px;
+                                border: 1px solid #cbd5e1;
+                                border-radius: 6px;
+                                font-size: 12.5px;
+                                color: #0f172a;
+                                background: #ffffff;
+                            }
+                            #setWdMappingForm .wd-map-field input[type="text"]:focus,
+                            #setWdMappingForm .wd-map-field select:focus {
+                                outline: none;
+                                border-color: #2563eb;
+                                box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.14);
+                            }
+                        </style>
+                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                            <div class="wd-map-field">
+                                <label><span>${t('Product', '제품군')} <span class="req">*</span></span></label>
+                                <select id="setWdMapProduct" required>
+                                    ${['OZTECH', 'FAA', 'LOUVRE', 'TRUSCREEN', 'WA', 'GENIUS'].map(p => `<option value="${p}" ${formProd === p ? 'selected' : ''}>${p}</option>`).join('')}
+                                </select>
+                            </div>
+                            <div class="wd-map-field">
+                                <label><span>${t('Type', '구분')} <span class="req">*</span></span></label>
+                                <select id="setWdMapType" required>
+                                    <option value="PROFILE" ${formType === 'PROFILE' ? 'selected' : ''}>PROFILE (프로파일)</option>
+                                    <option value="PART" ${formType === 'PART' ? 'selected' : ''}>PART (파트/부품)</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="wd-map-field">
+                            <label><span>${t('Work Direction Key (Original Item Name)', '작업지시서 기준 키 (원본 항목명)')} <span class="req">*</span></span></label>
+                            <input type="text" id="setWdMapKey" required value="${escapeHtml(editObj ? editObj.wd_key : '')}" placeholder="${t('e.g. MIDDLE BAR, SLIDER SMALL', '예: MIDDLE BAR, SLIDER SMALL')}" style="font-family:var(--font-mono);font-weight:700;">
+                            <small style="font-size:10.5px;color:#64748b;line-height:1.35;">${t('Matches Work Direction item name (suffixes like LEFT/RIGHT/END are auto-preserved).', '작업지시서 항목명과 매칭됩니다. (LEFT/RIGHT/END 등 접미사는 자동 유지)')}</small>
+                        </div>
+
+                        <div class="wd-map-field">
+                            <label><span>${t('Display Name on Work Direction', '작업지시서 표시 명칭')} <span class="req">*</span></span></label>
+                            <input type="text" id="setWdMapDisplayName" required value="${escapeHtml(editObj ? editObj.display_name : '')}" placeholder="${t('e.g. LED MIDDLE END PLUG', '예: LED MIDDLE END PLUG')}">
+                        </div>
+
+                        <div class="wd-map-field">
+                            <label>
+                                <span>${t('Mapped DB Code (Exact or Base)', '연결 DB 코드 (정확코드 또는 기본코드)')}</span>
+                                <button type="button" class="btn-mini" id="setWdPickForPrimary" style="padding:2px 8px;font-size:10.5px;flex-shrink:0;${wdCodePickerTarget === 'primary' ? 'background:#1d4ed8;color:#fff;border-color:#1d4ed8;' : ''}">${t('Pick from DB ↓', 'DB에서 선택 ↓')}</button>
+                            </label>
+                            <input type="text" id="setWdMapCode" value="${escapeHtml(editObj ? editObj.code : '')}" placeholder="${t('e.g. OZ-PCH-H42-EAPA or OZ-PMA-A59', '예: OZ-PCH-H42-EAPA 또는 OZ-PMA-A59')}" style="font-family:var(--font-mono);font-weight:800;text-transform:uppercase;">
+                        </div>
+
+                        <div class="wd-map-field">
+                            <label><span>${t('Code Match Mode', '코드 매칭 방식')}</span></label>
+                            <select id="setWdMapMatchMode">
+                                <option value="EXACT" ${(editObj?.match_mode || (formType === 'PART' ? 'EXACT' : 'BASE_CODE')) === 'EXACT' ? 'selected' : ''}>EXACT — ${t('Fixed SKU Code as entered', '고정 코드 (입력한 SKU 그대로 적용)')}</option>
+                                <option value="COLOR_LENGTH" ${editObj?.match_mode === 'COLOR_LENGTH' ? 'selected' : ''}>COLOR_LENGTH — ${t('Auto-match by Colour & Cut Length', '색상 + 커팅길이 자동 매칭 (Profile DB)')}</option>
+                                <option value="COLOR_ONLY" ${editObj?.match_mode === 'COLOR_ONLY' ? 'selected' : ''}>COLOR_ONLY — ${t('Auto-append Order Colour suffix (WH/BL/CH/WO/MF)', '오더 색상 접미사 자동 결합 (WH/BL/CH/WO/MF)')}</option>
+                                <option value="BASE_CODE" ${(editObj?.match_mode || (formType === 'PROFILE' ? 'BASE_CODE' : '')) === 'BASE_CODE' ? 'selected' : ''}>BASE_CODE — ${t('Base Code link (Display & Image)', '기본 코드 연결 (표시 및 이미지 매칭)')}</option>
+                            </select>
+                        </div>
+
+                        <div class="wd-map-field">
+                            <label>
+                                <span>${t('Paired Deduction Codes (Comma-separated)', '세트 동반 차감 코드 (쉼표 구분)')}</span>
+                                <button type="button" class="btn-mini" id="setWdPickForPaired" style="padding:2px 8px;font-size:10.5px;flex-shrink:0;${wdCodePickerTarget === 'paired' ? 'background:#0369a1;color:#fff;border-color:#0369a1;' : ''}">${t('+ Add from DB ↓', '+ DB에서 추가 ↓')}</button>
+                            </label>
+                            <input type="text" id="setWdMapPairedCodes" value="${escapeHtml(editObj ? (editObj.paired_codes || []).join(', ') : '')}" placeholder="${t('e.g. OZ-PCH-H47-EAPA', '예: OZ-PCH-H47-EAPA')}" style="font-family:var(--font-mono);font-weight:700;text-transform:uppercase;">
+                            <small style="font-size:10.5px;color:#64748b;line-height:1.35;">${t('Deducted together with the same quantity whenever this item is deducted.', '메인 항목이 차감될 때 동일 수량으로 함께 차감되는 세트 부품 코드입니다.')}</small>
+                        </div>
+
+                        <div class="wd-map-field">
+                            <label><span>${t('Notes / Remarks', '메모 / 설명')}</span></label>
+                            <input type="text" id="setWdMapNotes" value="${escapeHtml(editObj ? editObj.notes : '')}" placeholder="${t('Optional description...', '선택 메모...')}">
+                        </div>
+
+                        <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;color:#0f172a;background:#f8fafc;padding:8px 10px;border-radius:7px;border:1px solid #e2e8f0;cursor:pointer;">
+                            <input type="checkbox" id="setWdMapAutoDeduct" ${editObj ? (editObj.auto_deduct ? 'checked' : '') : (formType === 'PART' ? 'checked' : '')} style="width:16px;height:16px;">
+                            <span>${t('Enable Auto-BOM Stock Deduction for this item', '이 항목의 Auto-BOM 재고 자동 차감 활성화')}</span>
+                        </label>
+
+                        <button type="submit" class="btn btn-primary" style="justify-content:center;margin-top:2px;">
+                            ${isEditing ? `💾 ${t('Save Mapping & Sync', '맵핑 저장 및 동기화')}` : `+ ${t('Add Mapping & Sync', '맵핑 추가 및 동기화')}`}
+                        </button>
+                    </form>
+
+                    <!-- Live Profile DB / Part DB Code Picker -->
+                    <div style="margin-top:14px;padding-top:12px;border-top:1px dashed #cbd5e1;">
+                        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                            <span style="font-size:11.5px;font-weight:800;color:#1e293b;">
+                                🔎 ${t('Profile / Part DB Live Code Picker', 'Profile / Part DB 코드 빠른 검색')}
+                                <span id="setWdPickerTargetTag" style="font-size:10px;padding:1px 6px;border-radius:4px;margin-left:4px;background:${wdCodePickerTarget === 'paired' ? '#e0f2fe' : '#eff6ff'};color:${wdCodePickerTarget === 'paired' ? '#0369a1' : '#1d4ed8'};">
+                                    → ${wdCodePickerTarget === 'paired' ? t('Paired Code', '동반 코드') : t('Main Code', '메인 코드')}
+                                </span>
+                            </span>
+                        </div>
+                        <input type="text" id="setWdCodePickerSearch" value="${escapeHtml(wdCodePickerQuery)}" placeholder="${t('Type code or part name (e.g. OZ-PCH, A59, SLIDER)...', '코드 또는 부품명 검색 (예: OZ-PCH, A59, SLIDER)...')}" style="width:100%;padding:6px 9px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;margin-bottom:6px;">
+                        <div id="setWdCodePickerList" style="max-height:220px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:7px;background:#fff;">
+                            ${renderWdCodePickerItemsHtml(wdCodePickerQuery, formType)}
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Right Panel: Mapping Table -->
+                <div class="table-container" style="padding:16px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+                        <div class="panel-header" style="margin:0;border:none;">
+                            ${t('WORK DIRECTION MAPPING LIST', '작업지시서 프로파일 / 파트 맵핑 목록')}
+                        </div>
+                        <span id="setWdMapCountLabel" style="font-size:12px;font-weight:700;color:#475569;">
+                            ${t(`Showing ${filtered.length} of ${allList.length}`, `${allList.length}건 중 ${filtered.length}건 표시`)}
+                        </span>
+                    </div>
+                    <div style="max-height:680px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:8px;">
+                        <table class="erp-table" style="font-size:12px;margin:0;">
+                            <thead style="position:sticky;top:0;z-index:2;background:#f8fafc;">
+                                <tr>
+                                    <th style="width:46px;text-align:center;">IMG</th>
+                                    <th style="width:128px;">${t('Product / Type', '제품 / 구분')}</th>
+                                    <th>${t('Work Direction Name', '작업지시서 명칭')}</th>
+                                    <th style="width:235px;">${t('Mapped DB Code & Mode', '연결 DB 코드 / 방식')}</th>
+                                    <th style="width:145px;">${t('Paired Set', '동반 차감')}</th>
+                                    <th style="width:76px;text-align:center;">BOM</th>
+                                    <th style="width:118px;text-align:right;">${t('Action', '관리')}</th>
+                                </tr>
+                            </thead>
+                            <tbody id="setWdMapTableBody">
+                                ${renderWdMappingRowsHtml(filtered)}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+    function bindWdMappingRowButtons(container) {
+        container.querySelectorAll('.set-wd-edit-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                editingWdMapId = btn.getAttribute('data-wd-id');
+                wdCodePickerTarget = 'primary';
+                render();
+                const formEl = document.getElementById('setWdMappingForm');
+                if (formEl) formEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            });
+        });
+        container.querySelectorAll('.set-wd-del-btn').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                if (!window.ERPWdMapping) return;
+                const id = btn.getAttribute('data-wd-id');
+                const list = getWdMappingsList();
+                const target = list.find(x => x.id === id);
+                if (!target) return;
+                if (!confirm(t(`Delete mapping [${target.product} · ${target.display_name || target.wd_key}]?`, `맵핑 [${target.product} · ${target.display_name || target.wd_key}]을(를) 삭제하시겠습니까?`))) return;
+                const nextList = list.filter(x => x.id !== id);
+                if (editingWdMapId === id) editingWdMapId = null;
+                const res = await window.ERPWdMapping.saveAll(nextList, { source: 'settings-wd-mapping', syncCloud: true });
+                statusMessage = res.cloudOk
+                    ? t(`Deleted mapping [${target.wd_key}] & synced to Supabase.`, `맵핑 [${target.wd_key}] 삭제 및 동기화 완료.`)
+                    : t(`Deleted mapping [${target.wd_key}].`, `맵핑 [${target.wd_key}] 삭제 완료.`);
+                render();
+            });
+        });
+        container.querySelectorAll('.set-wd-toggle-deduct').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                if (!window.ERPWdMapping) return;
+                const id = btn.getAttribute('data-wd-id');
+                const nextList = getWdMappingsList().map(x => x.id === id ? { ...x, auto_deduct: !x.auto_deduct } : x);
+                await window.ERPWdMapping.saveAll(nextList, { source: 'settings-wd-mapping', syncCloud: true });
+                render();
+            });
+        });
+    }
+
+    function bindWdCodePickerButtons(container) {
+        container.querySelectorAll('.set-wd-pick-code').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const code = btn.getAttribute('data-pick-code') || '';
+                if (!code) return;
+                if (wdCodePickerTarget === 'paired') {
+                    const pairedInp = container.querySelector('#setWdMapPairedCodes');
+                    if (pairedInp) {
+                        const cur = window.ERPWdMapping ? window.ERPWdMapping.normalizePairedCodes(pairedInp.value) : [];
+                        if (!cur.includes(code)) cur.push(code);
+                        pairedInp.value = cur.join(', ');
+                        pairedInp.focus();
+                    }
+                } else {
+                    const codeInp = container.querySelector('#setWdMapCode');
+                    if (codeInp) {
+                        codeInp.value = code;
+                        codeInp.focus();
+                    }
+                }
+            });
+        });
+    }
+
+    // ------------------------------------------------------------
     // Event Binding
     // ------------------------------------------------------------
     function bindSettingsEvents(container, settings) {
@@ -4043,6 +4721,189 @@
             });
         }
         bindPartCatalogRowActions();
+
+        // 8) Work Direction Profile & Part Mapping Events
+        container.querySelectorAll('[data-wd-prod]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                wdMapProductFilter = btn.getAttribute('data-wd-prod') || 'ALL';
+                render();
+            });
+        });
+        container.querySelectorAll('[data-wd-type]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                wdMapTypeFilter = btn.getAttribute('data-wd-type') || 'ALL';
+                render();
+            });
+        });
+        const wdStatusSel = container.querySelector('#setWdMapStatusFilter');
+        if (wdStatusSel) {
+            wdStatusSel.addEventListener('change', () => {
+                wdMapStatusFilter = wdStatusSel.value;
+                render();
+            });
+        }
+        const wdSearchInp = container.querySelector('#setWdMapSearchInput');
+        if (wdSearchInp) {
+            wdSearchInp.addEventListener('input', () => {
+                wdMapSearchQuery = wdSearchInp.value;
+                const all = getWdMappingsList();
+                const filtered = filterWdMappings(all);
+                const tbody = container.querySelector('#setWdMapTableBody');
+                const cntEl = container.querySelector('#setWdMapCountLabel');
+                if (tbody) tbody.innerHTML = renderWdMappingRowsHtml(filtered);
+                if (cntEl) cntEl.textContent = t(`Showing ${filtered.length} of ${all.length}`, `${all.length}건 중 ${filtered.length}건 표시`);
+                bindWdMappingRowButtons(container);
+            });
+        }
+        const wdCancelBtn = container.querySelector('#setWdCancelEditBtn');
+        if (wdCancelBtn) {
+            wdCancelBtn.addEventListener('click', () => {
+                editingWdMapId = null;
+                render();
+            });
+        }
+        const wdPickPrimaryBtn = container.querySelector('#setWdPickForPrimary');
+        const wdPickPairedBtn = container.querySelector('#setWdPickForPaired');
+        const updateWdPickerTargetUi = (nextTarget) => {
+            wdCodePickerTarget = nextTarget;
+            const tag = container.querySelector('#setWdPickerTargetTag');
+            if (tag) {
+                tag.textContent = `→ ${nextTarget === 'paired' ? t('Paired Code', '동반 코드') : t('Main Code', '메인 코드')}`;
+                tag.style.background = nextTarget === 'paired' ? '#e0f2fe' : '#eff6ff';
+                tag.style.color = nextTarget === 'paired' ? '#0369a1' : '#1d4ed8';
+            }
+            if (wdPickPrimaryBtn) {
+                wdPickPrimaryBtn.style.background = nextTarget === 'primary' ? '#1d4ed8' : '';
+                wdPickPrimaryBtn.style.color = nextTarget === 'primary' ? '#fff' : '';
+                wdPickPrimaryBtn.style.borderColor = nextTarget === 'primary' ? '#1d4ed8' : '';
+            }
+            if (wdPickPairedBtn) {
+                wdPickPairedBtn.style.background = nextTarget === 'paired' ? '#0369a1' : '';
+                wdPickPairedBtn.style.color = nextTarget === 'paired' ? '#fff' : '';
+                wdPickPairedBtn.style.borderColor = nextTarget === 'paired' ? '#0369a1' : '';
+            }
+            const searchEl = container.querySelector('#setWdCodePickerSearch');
+            if (searchEl) searchEl.focus();
+        };
+        if (wdPickPrimaryBtn) wdPickPrimaryBtn.addEventListener('click', () => updateWdPickerTargetUi('primary'));
+        if (wdPickPairedBtn) wdPickPairedBtn.addEventListener('click', () => updateWdPickerTargetUi('paired'));
+
+        const wdPickerSearch = container.querySelector('#setWdCodePickerSearch');
+        const wdTypeSel = container.querySelector('#setWdMapType');
+        const refreshWdCodePicker = () => {
+            const listEl = container.querySelector('#setWdCodePickerList');
+            if (!listEl) return;
+            const typeVal = wdTypeSel ? wdTypeSel.value : '';
+            listEl.innerHTML = renderWdCodePickerItemsHtml(wdCodePickerQuery, typeVal);
+            bindWdCodePickerButtons(container);
+        };
+        if (wdPickerSearch) {
+            wdPickerSearch.addEventListener('input', () => {
+                wdCodePickerQuery = wdPickerSearch.value;
+                refreshWdCodePicker();
+            });
+        }
+        if (wdTypeSel) {
+            wdTypeSel.addEventListener('change', refreshWdCodePicker);
+        }
+
+        const wdForm = container.querySelector('#setWdMappingForm');
+        if (wdForm) {
+            wdForm.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                if (!window.ERPWdMapping) return;
+                const product = ((container.querySelector('#setWdMapProduct') || {}).value || 'OZTECH').trim().toUpperCase();
+                const item_type = ((container.querySelector('#setWdMapType') || {}).value || 'PART').trim().toUpperCase();
+                const wd_key = ((container.querySelector('#setWdMapKey') || {}).value || '').trim().toUpperCase();
+                const display_name = ((container.querySelector('#setWdMapDisplayName') || {}).value || '').trim() || wd_key;
+                const code = ((container.querySelector('#setWdMapCode') || {}).value || '').trim().toUpperCase();
+                const match_mode = ((container.querySelector('#setWdMapMatchMode') || {}).value || 'EXACT').trim().toUpperCase();
+                const paired_codes = ((container.querySelector('#setWdMapPairedCodes') || {}).value || '').trim();
+                const notes = ((container.querySelector('#setWdMapNotes') || {}).value || '').trim();
+                const auto_deduct = Boolean((container.querySelector('#setWdMapAutoDeduct') || {}).checked);
+                if (!wd_key) return;
+
+                const list = getWdMappingsList();
+                const newItem = window.ERPWdMapping.normalizeItem({
+                    id: editingWdMapId || undefined,
+                    product,
+                    item_type,
+                    wd_key,
+                    display_name,
+                    code,
+                    match_mode,
+                    paired_codes,
+                    auto_deduct,
+                    notes,
+                    active: true
+                }, list.length + 1);
+
+                let nextList;
+                if (editingWdMapId) {
+                    nextList = list.map(x => x.id === editingWdMapId ? newItem : x);
+                } else {
+                    const dupIdx = list.findIndex(x => x.product === product && x.item_type === item_type && x.wd_key === wd_key);
+                    if (dupIdx >= 0) {
+                        newItem.id = list[dupIdx].id;
+                        nextList = list.map((x, idx) => idx === dupIdx ? newItem : x);
+                    } else {
+                        nextList = [...list, newItem];
+                    }
+                }
+                const wasEdit = Boolean(editingWdMapId);
+                editingWdMapId = null;
+                const res = await window.ERPWdMapping.saveAll(nextList, { source: 'settings-wd-mapping', syncCloud: true });
+                statusMessage = wasEdit
+                    ? t(`Updated mapping [${display_name} → ${code || 'Unmapped'}]${res.cloudOk ? ' & synced to Supabase!' : '.'}`, `맵핑 [${display_name} → ${code || '미연결'}] 수정${res.cloudOk ? ' 및 Supabase 동기화 완료!' : ' 완료.'}`)
+                    : t(`Added mapping [${display_name} → ${code || 'Unmapped'}]${res.cloudOk ? ' & synced to Supabase!' : '.'}`, `맵핑 [${display_name} → ${code || '미연결'}] 추가${res.cloudOk ? ' 및 Supabase 동기화 완료!' : ' 완료.'}`);
+                render();
+            });
+        }
+
+        const btnSyncWd = container.querySelector('#setBtnSyncWdMappings');
+        if (btnSyncWd) {
+            btnSyncWd.addEventListener('click', async () => {
+                if (!window.ERPWdMapping) return;
+                await ensureWdCatalogHydrated(true);
+                const res = await window.ERPWdMapping.syncFromSupabase(true);
+                statusMessage = res.ok
+                    ? t(`Synced ${res.list.length} Work Direction mappings from Supabase.`, `Supabase에서 작업지시서 맵핑 ${res.list.length}건을 동기화했습니다.`)
+                    : t('No cloud mapping record found yet — saving current mappings to Supabase...', '클라우드 맵핑 기록이 없어 현재 맵핑을 Supabase에 업로드합니다...');
+                if (!res.ok) {
+                    await window.ERPWdMapping.saveAll(getWdMappingsList(), { source: 'settings-wd-mapping', syncCloud: true });
+                    statusMessage = t('Uploaded current Work Direction mappings to Supabase!', '현재 작업지시서 맵핑을 Supabase에 업로드했습니다!');
+                }
+                render();
+            });
+        }
+        const btnExportWd = container.querySelector('#setBtnExportWdMappings');
+        if (btnExportWd) btnExportWd.addEventListener('click', exportWdMappingsSheet);
+
+        const btnImportWd = container.querySelector('#setBtnImportWdMappings');
+        const wdFileInp = container.querySelector('#setWdMappingImportFile');
+        if (btnImportWd && wdFileInp) {
+            btnImportWd.addEventListener('click', () => {
+                wdFileInp.value = '';
+                wdFileInp.click();
+            });
+            wdFileInp.addEventListener('change', (e) => {
+                const f = e.target.files && e.target.files[0];
+                if (f) importWdMappingsSheet(f);
+            });
+        }
+        const btnResetWd = container.querySelector('#setBtnResetWdMappings');
+        if (btnResetWd) {
+            btnResetWd.addEventListener('click', async () => {
+                if (!window.ERPWdMapping) return;
+                if (!confirm(t('Restore all Work Direction Profile & Part mappings to factory defaults and sync to Supabase?', '작업지시서 프로파일/파트 맵핑을 초기 기본값으로 복원하고 Supabase에 반영하시겠습니까?'))) return;
+                await window.ERPWdMapping.resetToDefault();
+                editingWdMapId = null;
+                statusMessage = t('Restored default Work Direction mappings & synced to Supabase.', '작업지시서 기본 맵핑이 복원되어 Supabase에 동기화되었습니다.');
+                render();
+            });
+        }
+        bindWdMappingRowButtons(container);
+        bindWdCodePickerButtons(container);
     }
 
     function escapeHtml(str) {
@@ -4054,7 +4915,7 @@
     }
 
     function setSubTab(tabKey) {
-        const validKeys = ['products', 'colors', 'motors', 'fabrics', 'upgrades', 'parts', 'bom'];
+        const validKeys = ['products', 'colors', 'motors', 'fabrics', 'upgrades', 'parts', 'bom', 'wd_mapping'];
         activeSubTab = validKeys.includes(tabKey) ? tabKey : 'products';
         render();
     }
@@ -4093,6 +4954,11 @@
     window.addEventListener('erp-part-catalog-changed', (e) => {
         if (e && e.detail && e.detail.source === 'settings-parts') return;
         if (activeSubTab === 'parts') render();
+    });
+
+    window.addEventListener('erp-wd-mappings-changed', (e) => {
+        if (e && e.detail && e.detail.source === 'settings-wd-mapping') return;
+        if (activeSubTab === 'wd_mapping') render();
     });
 
     window.addEventListener('erp-language-changed', () => {

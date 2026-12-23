@@ -161,19 +161,28 @@ function hydrateCalcSpecStateFromOrderItem(item, parentOrder = null) {
     calcSpecState.qty = Math.max(1, parseInt(spec.qty ?? ord.qty ?? 1, 10) || 1);
 
     if (calcSpecState.category === 'OZTECH') {
-        const savedOzMod = String(spec.oztech_module ?? ord.oztech_module ?? '').toLowerCase();
-        if (savedOzMod === 'single' || savedOzMod === 'double' || savedOzMod === 'triple') {
-            calcSpecState.oztechModule = savedOzMod;
-        } else if (calcSpecState.widthMm > 9000) calcSpecState.oztechModule = 'triple';
-        else if (calcSpecState.widthMm > 5000) calcSpecState.oztechModule = 'double';
-        else calcSpecState.oztechModule = 'single';
-
-        const savedModCount = calcSpecState.oztechModule === 'triple' ? 3 : (calcSpecState.oztechModule === 'double' ? 2 : 1);
-        const savedSizeMode = String(spec.oztech_module_size_mode ?? ord.oztech_module_size_mode ?? 'EVEN').trim().toUpperCase();
+        const rawSavedOzMod = String(spec.oztech_module ?? ord.oztech_module ?? '').trim();
         const savedWidthsRaw = Array.isArray(spec.oztech_module_widths)
             ? spec.oztech_module_widths
             : (Array.isArray(ord.oztech_module_widths) ? ord.oztech_module_widths : []);
         const savedWidthsClean = savedWidthsRaw.map(v => Math.round(Number(v) || 0)).filter(v => v > 0);
+
+        if (rawSavedOzMod) {
+            calcSpecState.oztechModule = normalizeOztechModuleKey(rawSavedOzMod);
+        } else if (savedWidthsClean.length === 3) {
+            calcSpecState.oztechModule = 'triple';
+        } else if (savedWidthsClean.length === 2) {
+            calcSpecState.oztechModule = 'double';
+        } else if (calcSpecState.widthMm > 9000) {
+            calcSpecState.oztechModule = 'triple';
+        } else if (calcSpecState.widthMm > 5000) {
+            calcSpecState.oztechModule = 'double';
+        } else {
+            calcSpecState.oztechModule = 'single';
+        }
+
+        const savedModCount = getOztechModuleCount(calcSpecState.oztechModule);
+        const savedSizeMode = String(spec.oztech_module_size_mode ?? ord.oztech_module_size_mode ?? 'EVEN').trim().toUpperCase();
         if (savedModCount >= 2 && savedSizeMode === 'UNEVEN' && savedWidthsClean.length === savedModCount) {
             calcSpecState.oztechModuleSizeMode = 'UNEVEN';
             calcSpecState.oztechModuleWidths = savedWidthsClean;
@@ -1565,10 +1574,17 @@ function getLouvreFlexModuleByWidth(widthMm) {
 }
 
 // Helper: OZTECH Module Count & Even/Uneven Width Split Helpers
-function getOztechModuleCount(modStr) {
+function normalizeOztechModuleKey(modStr) {
     const clean = String(modStr || '').trim().toLowerCase();
-    if (clean === 'triple' || clean === '3') return 3;
-    if (clean === 'double' || clean === '2') return 2;
+    if (clean === 'triple' || clean === '3' || clean.includes('triple') || clean.includes('3bay') || clean.includes('3-bay') || clean.includes('3 module')) return 'triple';
+    if (clean === 'double' || clean === '2' || clean.includes('double') || clean.includes('2bay') || clean.includes('2-bay') || clean.includes('2 module')) return 'double';
+    return 'single';
+}
+
+function getOztechModuleCount(modStr) {
+    const key = normalizeOztechModuleKey(modStr);
+    if (key === 'triple') return 3;
+    if (key === 'double') return 2;
     return 1;
 }
 
@@ -1653,6 +1669,23 @@ function updateOztechModuleSizeLiveUi() {
         const diff = sumW - rafterWidth;
         const isMatch = !hasZero && diff === 0 && rafterWidth > 0;
 
+        for (let i = 0; i < modCount; i++) {
+            const inpEl = document.getElementById(`ordOzModWidth${i + 1}`);
+            if (!inpEl) continue;
+            const val = widths[i] || 0;
+            if (isMatch) {
+                inpEl.style.borderColor = '#10b981';
+                inpEl.style.background = '#f0fdf4';
+            } else if (val <= 0 || diff !== 0) {
+                inpEl.style.borderColor = '#ef4444';
+                inpEl.style.background = '#fef2f2';
+            } else {
+                inpEl.style.borderColor = '#60a5fa';
+                inpEl.style.background = '#eff6ff';
+            }
+            inpEl.style.boxShadow = '';
+        }
+
         if (isMatch) {
             statusEl.innerHTML = `
                 <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; padding:6px 10px; border-radius:6px; background:#ecfdf5; border:1px solid #a7f3d0; color:#047857; font-size:12px; font-weight:700;">
@@ -1673,9 +1706,14 @@ function updateOztechModuleSizeLiveUi() {
             statusEl.innerHTML = `
                 <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; padding:6px 10px; border-radius:6px; background:#fef2f2; border:1px solid #fecaca; color:#dc2626; font-size:12px; font-weight:700;">
                     <span>⚠️ ${msg}</span>
-                    <button type="button" id="btnOzModAutoBalance" style="padding:3px 9px; border-radius:5px; border:1px solid #f87171; background:#ffffff; color:#b91c1c; font-size:11px; font-weight:800; cursor:pointer; white-space:nowrap;">
-                        ${tOrders(`Auto-fill Module ${modCount}`, `모듈 ${modCount} 자동 맞춤`)}
-                    </button>
+                    <div style="display:inline-flex; align-items:center; gap:6px;">
+                        <button type="button" id="btnOzModAutoBalance" style="padding:3px 9px; border-radius:5px; border:1px solid #f87171; background:#ffffff; color:#b91c1c; font-size:11px; font-weight:800; cursor:pointer; white-space:nowrap;">
+                            ${tOrders(`Auto-fill Module ${modCount}`, `모듈 ${modCount} 자동 맞춤`)}
+                        </button>
+                        <button type="button" id="btnOzModResetEven" style="padding:3px 9px; border-radius:5px; border:1px solid #cbd5e1; background:#ffffff; color:#334155; font-size:11px; font-weight:700; cursor:pointer; white-space:nowrap;">
+                            ${tOrders('Reset Even', '균등 맞춤')}
+                        </button>
+                    </div>
                 </div>
             `;
             const autoBtn = document.getElementById('btnOzModAutoBalance');
@@ -1692,8 +1730,76 @@ function updateOztechModuleSizeLiveUi() {
                     recalculateNewOrderForm('spec');
                 });
             }
+            const resetEvenBtn = document.getElementById('btnOzModResetEven');
+            if (resetEvenBtn) {
+                resetEvenBtn.addEventListener('click', () => {
+                    const evenArr = buildEvenOztechModuleWidths(rafterWidth, modCount);
+                    s.oztechModuleWidths = [...evenArr];
+                    evenArr.forEach((v, idx) => {
+                        const inp = document.getElementById(`ordOzModWidth${idx + 1}`);
+                        if (inp) inp.value = String(v);
+                    });
+                    updateOztechModuleSizeLiveUi();
+                    recalculateNewOrderForm('spec');
+                });
+            }
         }
     }
+}
+
+function validateOztechModuleWidths() {
+    if (calcSpecState.orderKind === 'others' || calcSpecState.orderKind === 'parts') return true;
+    if (calcSpecState.category !== 'OZTECH') return true;
+    const modCount = getOztechModuleCount(calcSpecState.oztechModule);
+    if (modCount < 2 || calcSpecState.oztechModuleSizeMode !== 'UNEVEN') return true;
+
+    const domWidthEl = document.getElementById('ordWidthMm');
+    if (domWidthEl && String(domWidthEl.value).trim() !== '') {
+        const parsedW = parseInt(domWidthEl.value, 10);
+        if (!isNaN(parsedW) && parsedW > 0) calcSpecState.widthMm = parsedW;
+    }
+
+    const { totalW, ohL, ohR, rafterWidth } = getOztechRafterSystemWidth(calcSpecState, true);
+    const hasOh = (ohL > 0 || ohR > 0);
+    const widths = getActiveOztechModuleWidths(calcSpecState, true);
+    const sumW = widths.reduce((acc, v) => acc + v, 0);
+    const firstZeroIdx = widths.findIndex(v => v <= 0);
+    const diff = sumW - rafterWidth;
+
+    if (firstZeroIdx !== -1 || diff !== 0 || rafterWidth <= 0) {
+        updateOztechModuleSizeLiveUi();
+        const targetEn = hasOh
+            ? `Rafter Width (${rafterWidth.toLocaleString()} mm = ${totalW.toLocaleString()} − O.H L:${ohL}/R:${ohR})`
+            : `Total Width (${rafterWidth.toLocaleString()} mm)`;
+        const targetKo = hasOh
+            ? `라프터 너비(${rafterWidth.toLocaleString()} mm = ${totalW.toLocaleString()} − O.H 좌:${ohL}/우:${ohR})`
+            : `총 너비(${rafterWidth.toLocaleString()} mm)`;
+        const diffStr = diff > 0 ? `+${diff.toLocaleString()} mm` : `${diff.toLocaleString()} mm`;
+        const msg = firstZeroIdx !== -1
+            ? tOrders(
+                `UNEVEN Module Size: Please enter a valid width (> 0 mm) for all ${modCount} modules.\nCurrent Sum: ${sumW.toLocaleString()} mm / Required ${targetEn}`,
+                `UNEVEN 모듈 사이즈: ${modCount}개 모듈의 너비(0mm 초과)를 모두 입력해주세요.\n현재 합계: ${sumW.toLocaleString()} mm / 기준 ${targetKo}`
+            )
+            : tOrders(
+                `UNEVEN Module Widths (${widths.map(v => v.toLocaleString()).join(' + ')} = ${sumW.toLocaleString()} mm) must equal ${targetEn}.\nDifference: ${diffStr}`,
+                `UNEVEN 각 모듈 너비의 합(${widths.map(v => v.toLocaleString()).join(' + ')} = ${sumW.toLocaleString()} mm)이 ${targetKo}와 일치해야 합니다.\n차이: ${diffStr}`
+            );
+        alert(msg);
+        const boxEl = document.getElementById('ordOzModuleSizeBox');
+        if (boxEl) {
+            boxEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        const focusIdx = firstZeroIdx !== -1 ? firstZeroIdx : (modCount - 1);
+        const focusInp = document.getElementById(`ordOzModWidth${focusIdx + 1}`);
+        if (focusInp) {
+            focusInp.style.borderColor = '#ef4444';
+            focusInp.style.boxShadow = '0 0 0 3px rgba(239,68,68,0.22)';
+            focusInp.focus();
+            focusInp.select();
+        }
+        return false;
+    }
+    return true;
 }
 
 function validateOztechRequiredCodes() {
@@ -3321,7 +3427,7 @@ function renderOrderListTabHtml(orders) {
             const tipText = total > 1
                 ? `${step.label}: ${doneCount}/${total} ${isAllDone ? 'Completed' : (isPartial ? 'Partial' : 'Pending')}`
                 : `${step.label}: ${isAllDone ? 'Completed' : 'Pending'}`;
-            return `<span title="${escapeOrdersHtml(tipText)}" style="display:inline-flex; align-items:center; justify-content:center; width:19px; height:19px; box-sizing:border-box; border:1px solid #94a3b8; background:#ffffff; padding:1.5px; ${idx > 0 ? 'margin-left:-1px;' : ''}"><span style="display:block; width:100%; height:100%; background:${fillBg};"></span></span>`;
+            return `<span title="${escapeOrdersHtml(tipText)}" style="display:inline-flex; align-items:center; justify-content:center; width:17px; height:17px; box-sizing:border-box; border:1px solid #94a3b8; background:#ffffff; padding:1.5px; ${idx > 0 ? 'margin-left:-1px;' : ''}"><span style="display:block; width:100%; height:100%; background:${fillBg};"></span></span>`;
         }).join('');
 
         return `<div class="erp-stage-progress-bar" style="display:inline-flex; align-items:center; vertical-align:middle;">${boxesHtml}</div>`;
@@ -3341,9 +3447,9 @@ function renderOrderListTabHtml(orders) {
     const renderXeroCellHtml = (order) => {
         if (order && (order.xero_invoice_id || order.xero_invoice_no || order.xero_synced)) {
             const refLabel = order.xero_invoice_no || 'Synced';
-            return `<span class="badge" style="background:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; font-weight:800; font-size:10.5px; padding:2px 7px; white-space:nowrap;" title="${escapeOrdersHtml(order.xero_invoice_id ? `Xero ID: ${order.xero_invoice_id}` : 'Synced with Xero')}">✓ ${escapeOrdersHtml(refLabel)}</span>`;
+            return `<span class="badge" style="background:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; font-weight:800; font-size:10px; padding:2px 6px; white-space:nowrap;" title="${escapeOrdersHtml(order.xero_invoice_id ? `Xero ID: ${order.xero_invoice_id}` : 'Synced with Xero')}">✓ ${escapeOrdersHtml(refLabel)}</span>`;
         }
-        return `<span style="display:inline-flex; align-items:center; font-size:10.5px; font-weight:700; color:#94a3b8; background:#f8fafc; border:1px dashed #cbd5e1; border-radius:999px; padding:2px 8px; white-space:nowrap;" title="${tOrders('Xero integration planned — Not synced yet', '추후 Xero 시스템 연동 예정 (미연동)')}">${tOrders('Not Synced', '미연동')}</span>`;
+        return `<span style="display:inline-flex; align-items:center; font-size:10px; font-weight:700; color:#94a3b8; background:#f8fafc; border:1px dashed #cbd5e1; border-radius:999px; padding:2px 6px; white-space:nowrap;" title="${tOrders('Xero integration planned — Not synced yet', '추후 Xero 시스템 연동 예정 (미연동)')}">${tOrders('Not Synced', '미연동')}</span>`;
     };
 
     const rowsHtml = filtered.map(o => {
@@ -3354,28 +3460,27 @@ function renderOrderListTabHtml(orders) {
         const docTheme = getDocTypeTheme(o.doc_type || 'QUOTE');
         const isOrderType = docTheme.code === 'ORDER' || docTheme.code === 'INVOICE';
 
-        const sourceBadge = o.source === 'Portal'
-            ? `<span class="badge badge-portal" style="background:#f0fdf4; color:#15803d; border:1px solid #bbf7d0; font-size:10.5px; padding:2px 6px;">Portal·${escapeOrdersHtml(docTheme.code)}</span>`
-            : `<span class="badge" style="background:${docTheme.bg}; color:${docTheme.fg}; border:1px solid ${docTheme.border}; font-weight:800; font-size:10.5px; padding:2px 6px;">${escapeOrdersHtml(docTheme.code)}</span>`;
-
         const payBadge = o.payment_status === 'Paid'
-            ? `<span class="badge badge-paid" style="background:#dcfce7; color:#166534; white-space:nowrap;">Paid</span>`
+            ? `<span class="badge badge-paid" style="background:#dcfce7; color:#166534; font-size:10.5px; padding:2px 6px; white-space:nowrap;">Paid</span>`
             : (o.payment_status === 'Partial'
-                ? `<span class="badge" style="background:#fef3c7; color:#b45309; white-space:nowrap;">Partial ($${Number(o.paid_amount || 0).toFixed(0)})</span>`
-                : `<span class="badge badge-unpaid" style="background:#fee2e2; color:#991b1b; white-space:nowrap;">Unpaid</span>`);
+                ? `<span class="badge" style="background:#fef3c7; color:#b45309; font-size:10.5px; padding:2px 6px; white-space:nowrap;">Partial</span>`
+                : `<span class="badge badge-unpaid" style="background:#fee2e2; color:#991b1b; font-size:10.5px; padding:2px 6px; white-space:nowrap;">Unpaid</span>`);
 
-        // Single-line Product Summary (Product name only — Specs removed)
+        // Single-line Product Summary (Compact for zero horizontal scroll)
         const firstItem = orderItems[0] || o;
         const firstModelTitle = firstItem.product_model
             ? `${firstItem.product_code} — ${firstItem.product_model}`
             : (firstItem.product_code || 'FAA');
         const totalQty = orderItems.reduce((sum, it) => sum + (Number(it.qty) || 1), 0);
+        const multiItemTooltip = isMultiItem
+            ? `${firstModelTitle} (+${orderItems.length - 1} more · ${orderItems.length} items · ${totalQty}EA)`
+            : `${firstModelTitle}${totalQty > 1 ? ` × ${totalQty}EA` : ''}`;
         const singleLineProductHtml = `
-            <div style="display:flex; align-items:center; gap:6px; white-space:nowrap;">
-                <strong style="color:#1e40af; font-size:12.5px;">${escapeOrdersHtml(firstModelTitle)}</strong>
+            <div title="${escapeOrdersHtml(multiItemTooltip)}" style="display:flex; align-items:center; gap:5px; max-width:205px; overflow:hidden; white-space:nowrap;">
+                <strong style="color:#1e40af; font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeOrdersHtml(firstModelTitle)}</strong>
                 ${isMultiItem
-                    ? `<span class="badge" style="background:#dbeafe; color:#1d4ed8; border:1px solid #93c5fd; font-weight:800; font-size:11px; padding:2px 7px;">+${orderItems.length - 1} ${tOrders(`more (${orderItems.length} items · ${totalQty}EA)`, `외 (총 ${orderItems.length}건 · ${totalQty}EA)`)}</span>`
-                    : (totalQty > 1 ? `<span style="font-size:11.5px; color:#64748b; font-weight:600;">× ${totalQty}EA</span>` : '')
+                    ? `<span class="badge" style="background:#dbeafe; color:#1d4ed8; border:1px solid #93c5fd; font-weight:800; font-size:10px; padding:1px 5px; flex-shrink:0;">+${orderItems.length - 1}</span>`
+                    : (totalQty > 1 ? `<span style="font-size:11px; color:#64748b; font-weight:600; flex-shrink:0;">×${totalQty}</span>` : '')
                 }
             </div>
         `;
@@ -3424,21 +3529,21 @@ function renderOrderListTabHtml(orders) {
         if (!isMultiItem) {
             const r0 = itemResolvedList[0];
             if (r0.itemJobNo) {
-                singleLineWdHtml = `<span class="card-id-code" style="background:#ecfdf5; color:#047857;">${escapeOrdersHtml(r0.itemJobNo)}</span>`;
+                singleLineWdHtml = `<span class="card-id-code" style="background:#ecfdf5; color:#047857; font-size:11.5px; padding:2px 6px;">${escapeOrdersHtml(r0.itemJobNo)}</span>`;
             } else if (isOrderType) {
-                singleLineWdHtml = `<span class="badge" style="background:#fef3c7; color:#b45309; white-space:nowrap;">${tOrders('Unissued', '미발행')}</span>`;
+                singleLineWdHtml = `<span class="badge" style="background:#fef3c7; color:#b45309; font-size:10.5px; padding:2px 6px; white-space:nowrap;">${tOrders('Unissued', '미발행')}</span>`;
             } else {
-                singleLineWdHtml = `<span class="badge" style="background:#f1f5f9; color:#64748b; border:1px solid #cbd5e1; white-space:nowrap;">${tOrders(`ORDER Only (${docTheme.code})`, `ORDER 전용 (${docTheme.code})`)}</span>`;
+                singleLineWdHtml = `<span style="color:#94a3b8; font-size:11.5px; font-weight:700;" title="${tOrders(`ORDER Only (${docTheme.code})`, `ORDER 전용 (${docTheme.code})`)}">-</span>`;
             }
         } else {
             if (issuedCount === orderItems.length) {
-                singleLineWdHtml = `<span class="badge" style="background:#dcfce7; color:#166534; border:1px solid #86efac; font-weight:800; white-space:nowrap;">✓ ${tOrders(`Issued ${issuedCount}/${orderItems.length}`, `발행 ${issuedCount}/${orderItems.length}`)}</span>`;
+                singleLineWdHtml = `<span class="badge" style="background:#dcfce7; color:#166534; border:1px solid #86efac; font-weight:800; font-size:10.5px; padding:2px 6px; white-space:nowrap;" title="${tOrders(`Issued ${issuedCount}/${orderItems.length}`, `발행 ${issuedCount}/${orderItems.length}`)}">✓ ${issuedCount}/${orderItems.length}</span>`;
             } else if (issuedCount > 0) {
-                singleLineWdHtml = `<span class="badge" style="background:#dbeafe; color:#1e40af; border:1px solid #93c5fd; font-weight:800; white-space:nowrap;">⚡ ${tOrders(`Issued ${issuedCount}/${orderItems.length}`, `부분 ${issuedCount}/${orderItems.length}`)}</span>`;
+                singleLineWdHtml = `<span class="badge" style="background:#dbeafe; color:#1e40af; border:1px solid #93c5fd; font-weight:800; font-size:10.5px; padding:2px 6px; white-space:nowrap;" title="${tOrders(`Issued ${issuedCount}/${orderItems.length}`, `부분 ${issuedCount}/${orderItems.length}`)}">⚡ ${issuedCount}/${orderItems.length}</span>`;
             } else if (isOrderType) {
-                singleLineWdHtml = `<span class="badge" style="background:#fef3c7; color:#b45309; white-space:nowrap;">${tOrders(`Unissued (0/${orderItems.length})`, `미발행 (0/${orderItems.length})`)}</span>`;
+                singleLineWdHtml = `<span class="badge" style="background:#fef3c7; color:#b45309; font-size:10.5px; padding:2px 6px; white-space:nowrap;">${tOrders(`0/${orderItems.length}`, `미발행 0/${orderItems.length}`)}</span>`;
             } else {
-                singleLineWdHtml = `<span class="badge" style="background:#f1f5f9; color:#64748b; border:1px solid #cbd5e1; white-space:nowrap;">${tOrders(`ORDER Only (${docTheme.code})`, `ORDER 전용 (${docTheme.code})`)}</span>`;
+                singleLineWdHtml = `<span style="color:#94a3b8; font-size:11.5px; font-weight:700;" title="${tOrders(`ORDER Only (${docTheme.code})`, `ORDER 전용 (${docTheme.code})`)}">-</span>`;
             }
         }
 
@@ -3583,43 +3688,41 @@ function renderOrderListTabHtml(orders) {
 
         return `
             <tr class="sales-summary-row" data-order-id="${escapeOrdersHtml(orderKey)}" title="${tOrders('Click row to expand/collapse item details', '클릭하면 세부 작업 내역이 펼쳐지거나 접힙니다')}" style="cursor:pointer; border-left: 4px solid ${docTheme.rowBorder}; background:${isExpanded ? '#eff6ff' : '#ffffff'}; transition:background 0.12s ease;">
-                <td style="white-space:nowrap; padding-top:9px; padding-bottom:9px;">
-                    <div style="display:inline-flex; align-items:center; gap:6px;">
-                        <span style="font-size:11px; color:${isExpanded ? '#1d4ed8' : '#64748b'}; font-weight:900; width:12px; display:inline-block;">${isExpanded ? '▼' : '▶'}</span>
-                        <span class="card-id-code" style="background:${docTheme.bg}; color:${docTheme.fg}; border:1px solid ${docTheme.border};">${escapeOrdersHtml(o.sales_no || o.order_no)}</span>
-                        ${sourceBadge}
+                <td style="white-space:nowrap;">
+                    <div style="display:inline-flex; align-items:center; gap:5px;">
+                        <span style="font-size:10px; color:${isExpanded ? '#1d4ed8' : '#64748b'}; font-weight:900; width:10px; display:inline-block;">${isExpanded ? '▼' : '▶'}</span>
+                        <span class="card-id-code" title="${escapeOrdersHtml((o.source === 'Portal' ? 'Portal · ' : '') + docTheme.code)}" style="background:${docTheme.bg}; color:${docTheme.fg}; border:1.5px solid ${docTheme.border}; font-weight:800; font-size:11.5px; padding:2px 7px;">${escapeOrdersHtml(o.sales_no || o.order_no)}</span>
                     </div>
                 </td>
-                <td style="white-space:nowrap; max-width:220px; overflow:hidden; text-overflow:ellipsis; padding-top:9px; padding-bottom:9px;" title="${escapeOrdersHtml(o.customer_name)} (${escapeOrdersHtml(o.customer_card_id)})">
-                    <strong style="color:#0f172a;">${escapeOrdersHtml(o.customer_name)}</strong>
-                    ${o.customer_card_id ? `<span style="font-size:11px; color:#64748b; margin-left:4px;">(${escapeOrdersHtml(o.customer_card_id)})</span>` : ''}
+                <td style="white-space:nowrap; max-width:155px; overflow:hidden; text-overflow:ellipsis;" title="${escapeOrdersHtml(o.customer_name)}${o.customer_card_id ? ` (${escapeOrdersHtml(o.customer_card_id)})` : ''}">
+                    <strong style="color:#0f172a; font-size:12px;">${escapeOrdersHtml(o.customer_name)}</strong>
                 </td>
-                <td style="white-space:nowrap; padding-top:9px; padding-bottom:9px; font-size:12px; color:#475569; font-weight:600;">
+                <td style="white-space:nowrap; max-width:105px; overflow:hidden; text-overflow:ellipsis; font-size:11.5px; color:#475569; font-weight:600;" title="${escapeOrdersHtml(o.po_reference || '-')}">
                     ${escapeOrdersHtml(o.po_reference || '-')}
                 </td>
-                <td style="white-space:nowrap; padding-top:9px; padding-bottom:9px;">
+                <td style="white-space:nowrap;">
                     ${singleLineProductHtml}
                 </td>
-                <td class="text-right money-val" style="white-space:nowrap; padding-top:9px; padding-bottom:9px;" title="Ex GST: $${Number(o.subtotal || 0).toFixed(2)}">
+                <td class="text-right money-val" style="white-space:nowrap; font-size:12px;" title="Ex GST: $${Number(o.subtotal || 0).toFixed(2)}">
                     <strong>$${Number(o.total_amount || 0).toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
                 </td>
-                <td class="text-center" style="white-space:nowrap; padding-top:9px; padding-bottom:9px;">${payBadge}</td>
-                <td style="white-space:nowrap; padding-top:9px; padding-bottom:9px;">
+                <td class="text-center" style="white-space:nowrap;">${payBadge}</td>
+                <td style="white-space:nowrap;">
                     ${singleLineWdHtml}
                 </td>
-                <td style="white-space:nowrap; padding-top:9px; padding-bottom:9px;">
+                <td style="white-space:nowrap;">
                     ${singleLineStageHtml}
                 </td>
-                <td class="text-center" style="white-space:nowrap; padding-top:9px; padding-bottom:9px;">
+                <td class="text-center" style="white-space:nowrap;">
                     ${xeroBadgeHtml}
                 </td>
-                <td class="text-right" style="white-space:nowrap; padding-top:9px; padding-bottom:9px;">
-                    <div class="row-actions" style="display:inline-flex; align-items:center; justify-content:flex-end; gap:5px; flex-wrap:nowrap;">
+                <td class="text-right" style="white-space:nowrap;">
+                    <div class="row-actions" style="display:inline-flex; align-items:center; justify-content:flex-end; gap:4px; flex-wrap:nowrap;">
                         ${!isMultiItem ? renderItemWorkDirBtn(itemResolvedList[0], false) : ''}
-                        <button type="button" class="btn-mini btn-edit-order" data-order-id="${escapeOrdersHtml(orderKey)}" title="${tOrders('Edit Order / Change Type', '오더 수정 / 상태 변경')}" style="background:#fff; color:#0f172a; border-color:#94a3b8; font-weight:700; white-space:nowrap;">
+                        <button type="button" class="btn-mini btn-edit-order" data-order-id="${escapeOrdersHtml(orderKey)}" title="${tOrders('Edit Order / Change Type', '오더 수정 / 상태 변경')}" style="background:#fff; color:#0f172a; border-color:#94a3b8; font-weight:700; white-space:nowrap; padding:3px 7px; font-size:11px;">
                             ✏️ ${tOrders('Edit', '수정')}
                         </button>
-                        <button type="button" class="btn-row delete btn-delete-order" data-order-id="${escapeOrdersHtml(orderKey)}" title="${tOrders('Delete Order', '오더 삭제')}">
+                        <button type="button" class="btn-row delete btn-delete-order" data-order-id="${escapeOrdersHtml(orderKey)}" title="${tOrders('Delete Order', '오더 삭제')}" style="width:26px; height:26px;">
                             <i data-lucide="trash-2"></i>
                         </button>
                     </div>
@@ -3682,13 +3785,20 @@ function renderOrderListTabHtml(orders) {
         </section>
 
         <section class="table-container">
-            <div style="display:flex; align-items:center; justify-content:flex-end; padding:8px 14px; background:#f8fafc; border-bottom:1px solid #e2e8f0;">
+            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; padding:7px 12px; background:#f8fafc; border-bottom:1px solid #e2e8f0;">
+                <div style="display:inline-flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:11.5px; font-weight:700; color:#475569;">
+                    <span style="color:#64748b;">Sales# Colour:</span>
+                    <span style="display:inline-flex; align-items:center; gap:4px;"><span style="width:10px; height:10px; border-radius:2px; background:#dbeafe; border:1.5px solid #3b82f6; display:inline-block;"></span><span style="color:#1d4ed8;">ORDER</span></span>
+                    <span style="display:inline-flex; align-items:center; gap:4px;"><span style="width:10px; height:10px; border-radius:2px; background:#f3e8ff; border:1.5px solid #c084fc; display:inline-block;"></span><span style="color:#6b21a8;">QUOTE</span></span>
+                    <span style="display:inline-flex; align-items:center; gap:4px;"><span style="width:10px; height:10px; border-radius:2px; background:#dcfce7; border:1.5px solid #22c55e; display:inline-block;"></span><span style="color:#15803d;">INVOICE</span></span>
+                    <span style="display:inline-flex; align-items:center; gap:4px;"><span style="width:10px; height:10px; border-radius:2px; background:#fef3c7; border:1.5px solid #f59e0b; display:inline-block;"></span><span style="color:#b45309;">PENDING</span></span>
+                </div>
                 ${renderStageLegendHtml()}
             </div>
-            <table class="erp-table">
+            <table class="erp-table sales-register-table">
                 <thead>
                     <tr>
-                        <th>Sales# / Type</th>
+                        <th>Sales#</th>
                         <th>Customer</th>
                         <th>PO Ref</th>
                         <th>Product</th>
@@ -4751,7 +4861,7 @@ function renderCalcSpecControls() {
                     `}
 
                     <!-- Row 1.5 (OZTECH 2-Module / 3-Module Only): MODULE SIZE (EVEN / UNEVEN) + Divider before FABRIC -->
-                    ${(s.category === 'OZTECH' && (s.oztechModule === 'double' || s.oztechModule === 'triple')) ? (() => {
+                    ${(s.category === 'OZTECH' && getOztechModuleCount(s.oztechModule) >= 2) ? (() => {
                         const modCount = getOztechModuleCount(s.oztechModule);
                         const isUneven = s.oztechModuleSizeMode === 'UNEVEN';
                         const { totalW, ohL, ohR, rafterWidth } = getOztechRafterSystemWidth(s, false);
@@ -4782,13 +4892,13 @@ function renderCalcSpecControls() {
                             <div id="ordOzModuleSumStatus" style="margin-top:8px;"></div>
                         ` : '';
                         return `
-                            <div id="ordOzModuleSizeBox" style="padding:10px 12px; border-radius:8px; background:#f8fafc; border:1px solid #e2e8f0;">
+                            <div id="ordOzModuleSizeBox" style="padding:10px 12px; border-radius:8px; background:#f8fafc; border:1.5px solid ${isUneven ? '#93c5fd' : '#cbd5e1'};">
                                 <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
                                     <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-                                        <span style="font-size:11.5px; font-weight:800; color:#334155; letter-spacing:0.02em;">MODULE SIZE (${modCount} MODULES)</span>
-                                        <div style="display:inline-flex; gap:6px;">
-                                            <button type="button" class="ord-pill-btn calc-oz-modsize-btn ${!isUneven ? 'active' : ''}" data-modsize="EVEN" style="padding:5px 14px; font-size:12px;">EVEN</button>
-                                            <button type="button" class="ord-pill-btn calc-oz-modsize-btn ${isUneven ? 'active' : ''}" data-modsize="UNEVEN" style="padding:5px 14px; font-size:12px;">UNEVEN</button>
+                                        <span style="font-size:11.5px; font-weight:800; color:#1e293b; letter-spacing:0.02em;">MODULE SIZE (${modCount === 3 ? 'TRIPLE · 3 MODULES' : 'DOUBLE · 2 MODULES'})</span>
+                                        <div role="radiogroup" aria-label="OZTECH Module Size Mode" style="display:inline-flex; gap:6px;">
+                                            <button type="button" role="radio" aria-checked="${!isUneven ? 'true' : 'false'}" class="ord-pill-btn calc-oz-modsize-btn ${!isUneven ? 'active' : ''}" data-modsize="EVEN" style="padding:5px 14px; font-size:12px;">EVEN</button>
+                                            <button type="button" role="radio" aria-checked="${isUneven ? 'true' : 'false'}" class="ord-pill-btn calc-oz-modsize-btn ${isUneven ? 'active' : ''}" data-modsize="UNEVEN" style="padding:5px 14px; font-size:12px;">UNEVEN</button>
                                         </div>
                                     </div>
                                     ${!isUneven ? `
@@ -5193,10 +5303,18 @@ function bindCalcSpecControlEvents() {
             if (!availMods.includes(s.oztechModule)) s.oztechModule = availMods[0] || 'single';
             s.widthMm = 4000;
             s.dropMm = 4000;
-            if (s.oztechModule !== 'single') {
+            const nextModCnt = getOztechModuleCount(s.oztechModule);
+            if (nextModCnt >= 2) {
                 const mCfg = (nextProd?.moduleConfig && nextProd.moduleConfig[s.oztechModule]) || db.oztechModules[s.oztechModule] || {};
                 const minW = mCfg.widths?.[0] || mCfg.minWidth || 4000;
                 if (s.widthMm < minW) s.widthMm = minW;
+                if (s.oztechModuleSizeMode === 'UNEVEN') {
+                    const { rafterWidth } = getOztechRafterSystemWidth(s, false);
+                    s.oztechModuleWidths = buildEvenOztechModuleWidths(rafterWidth, nextModCnt);
+                }
+            } else {
+                s.oztechModuleSizeMode = 'EVEN';
+                s.oztechModuleWidths = [];
             }
             renderCalcSpecControls();
             renderCalcBracketsBox();
@@ -5212,6 +5330,14 @@ function bindCalcSpecControlEvents() {
             const nextProd = db.products[s.oztechModel];
             const availMods = getOrderedOzModules(nextProd);
             if (!availMods.includes(s.oztechModule)) s.oztechModule = availMods[0] || 'single';
+            const nextModCnt = getOztechModuleCount(s.oztechModule);
+            if (nextModCnt < 2) {
+                s.oztechModuleSizeMode = 'EVEN';
+                s.oztechModuleWidths = [];
+            } else if (s.oztechModuleSizeMode === 'UNEVEN' && (!Array.isArray(s.oztechModuleWidths) || s.oztechModuleWidths.length !== nextModCnt)) {
+                const { rafterWidth } = getOztechRafterSystemWidth(s, false);
+                s.oztechModuleWidths = buildEvenOztechModuleWidths(rafterWidth, nextModCnt);
+            }
             renderCalcSpecControls();
             renderCalcBracketsBox();
             recalculateNewOrderForm('product');
@@ -5256,6 +5382,13 @@ function bindCalcSpecControlEvents() {
             }
             renderCalcSpecControls();
             recalculateNewOrderForm('spec');
+            if (nextMode === 'UNEVEN') {
+                const firstModInp = document.getElementById('ordOzModWidth1');
+                if (firstModInp) {
+                    firstModInp.focus();
+                    firstModInp.select();
+                }
+            }
         });
     });
 
@@ -5464,6 +5597,14 @@ function bindCalcSpecControlEvents() {
             const maxW = mCfg.overhangMaxWidth || mCfg.maxWidth || 15000;
             if (s.widthMm < minW) s.widthMm = minW;
             if (s.widthMm > maxW) s.widthMm = mCfg.maxWidth || maxW;
+            const newCnt = getOztechModuleCount(s.oztechModule);
+            if (newCnt < 2) {
+                s.oztechModuleSizeMode = 'EVEN';
+                s.oztechModuleWidths = [];
+            } else if (s.oztechModuleSizeMode === 'UNEVEN') {
+                const { rafterWidth } = getOztechRafterSystemWidth(s, false);
+                s.oztechModuleWidths = buildEvenOztechModuleWidths(rafterWidth, newCnt);
+            }
             renderCalcSpecControls();
             recalculateNewOrderForm('spec');
         });
@@ -6724,7 +6865,7 @@ function renderSalesOrderItemsListCard() {
                 <strong style="color:#0f172a;">${escapeOrdersHtml(it.product_code)} — ${escapeOrdersHtml(it.product_model || it.product_code)}</strong>
                 ${(it.product_code === 'Others' || it.product_code === 'Parts')
                     ? `<div style="font-size:11.5px; color:#475569;">${escapeOrdersHtml(it.matched_tier || 'Whole Price')} · $${fmt(it.unit_price)} × ${it.qty}</div>`
-                    : `<div style="font-size:11.5px; color:#475569;">${it.width_mm} × ${it.drop_mm} mm${it.arm_length_summary ? ` (${escapeOrdersHtml(it.arm_length_summary)})` : ''}${it.overhang_summary ? ` (${escapeOrdersHtml(it.overhang_summary)})` : ''}${it.height_summary ? ` (${escapeOrdersHtml(it.height_summary)})` : ''}${Number(it.excluded_post_qty) > 0 ? ` · Excl. Posts: ${Number(it.excluded_post_qty)}` : ''} · ${escapeOrdersHtml(it.frame_color)} · ${escapeOrdersHtml(it.motor_type)}${it.led_summary && it.led_summary !== 'No LED' ? ` · LED: ${escapeOrdersHtml(it.led_summary)}` : ''}${it.valance_summary ? ` · ${escapeOrdersHtml(it.valance_summary)}` : ''}</div>`
+                    : `<div style="font-size:11.5px; color:#475569;">${it.width_mm} × ${it.drop_mm} mm${it.arm_length_summary ? ` (${escapeOrdersHtml(it.arm_length_summary)})` : ''}${it.overhang_summary ? ` (${escapeOrdersHtml(it.overhang_summary)})` : ''}${it.oztech_module_widths_summary ? ` · Module: ${escapeOrdersHtml(it.oztech_module_widths_summary)}` : ''}${it.height_summary ? ` (${escapeOrdersHtml(it.height_summary)})` : ''}${Number(it.excluded_post_qty) > 0 ? ` · Excl. Posts: ${Number(it.excluded_post_qty)}` : ''} · ${escapeOrdersHtml(it.frame_color)} · ${escapeOrdersHtml(it.motor_type)}${it.led_summary && it.led_summary !== 'No LED' ? ` · LED: ${escapeOrdersHtml(it.led_summary)}` : ''}${it.valance_summary ? ` · ${escapeOrdersHtml(it.valance_summary)}` : ''}</div>`
                 }
                 ${it.notes ? `<div style="font-size:11px; color:#0369a1;">${escapeOrdersHtml(it.notes)}</div>` : ''}
             </td>
@@ -6879,6 +7020,7 @@ function renderSalesOrderItemsListCard() {
 }
 
 function addProductLineItemToCurrentSalesOrder() {
+    if (!validateOztechModuleWidths()) return;
     if (!validateOztechRequiredCodes()) return;
     const calc = recalculateNewOrderForm('add_item');
     if (!calc) return;
@@ -6968,7 +7110,10 @@ async function createNewOrderRecord(autoGenerateJob = false) {
     const isOthersMode = calcSpecState.orderKind === 'others';
     const isPartsMode = calcSpecState.orderKind === 'parts';
     if (currentSalesOrderItems.length === 0 || editingItemIdx !== null) {
-        if (!isOthersMode && !isPartsMode && !validateOztechRequiredCodes()) return null;
+        if (!isOthersMode && !isPartsMode) {
+            if (!validateOztechModuleWidths()) return null;
+            if (!validateOztechRequiredCodes()) return null;
+        }
     }
     const calc = isPartsMode
         ? buildCurrentPartsOrderItem()

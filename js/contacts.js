@@ -279,18 +279,19 @@ async function seedSampleDataToDb() {
 // 3. UI Rendering & Filtering
 // ============================================================
 function updateSummaryCounts() {
-    const total = contactsList.length;
     const countCust = contactsList.filter(c => c.category === 'Customer').length;
     const countSupp = contactsList.filter(c => c.category === 'Supplier').length;
     const countEmp = contactsList.filter(c => c.category === 'Employee').length;
     const countOth = contactsList.filter(c => c.category === 'Others').length;
+    const nonEmpTotal = countCust + countSupp + countOth;
 
     const setElText = (id, val) => {
         const el = document.getElementById(id);
         if (el) el.textContent = val;
     };
-    setElText('navTotalContacts', total);
-    setElText('countAll', total);
+    setElText('navTotalContacts', nonEmpTotal);
+    setElText('navBadgeHr', contactsList.filter(c => c.category === 'Employee' && (c.status || 'Active') !== 'Inactive').length);
+    setElText('countAll', nonEmpTotal);
     setElText('countCustomer', countCust);
     setElText('countSupplier', countSupp);
     setElText('countEmployee', countEmp);
@@ -308,7 +309,13 @@ function getFilteredContacts() {
     const st = stateFilter ? stateFilter.value : 'ALL';
     const stat = statusFilter ? statusFilter.value : 'ALL';
 
+    if (selectedCategory === 'Employee') {
+        selectedCategory = 'Customer';
+    }
+
     return contactsList.filter(item => {
+        // Employee records are now managed exclusively in the dedicated HR tab
+        if (String(item.category || '').trim().toLowerCase() === 'employee') return false;
         if (selectedCategory !== 'ALL' && item.category !== selectedCategory) return false;
         if (cType !== 'ALL' && item.card_type !== cType) return false;
         if (st !== 'ALL' && (item.state || '').toUpperCase() !== st) return false;
@@ -1828,6 +1835,16 @@ window.ContactsModule = {
         notifyContactsChanged();
     },
     openModalByCardId: (cardId) => {
+        const list = window.ContactsModule.getContacts();
+        const found = list.find(c => c.card_id === cardId);
+        if (found && String(found.category || '').trim().toLowerCase() === 'employee') {
+            if (window.ERPApp && typeof window.ERPApp.switchModule === 'function') {
+                window.ERPApp.switchModule('schedule', { tab: 'hr', subtab: 'staff' });
+            } else {
+                window.location.href = 'schedule.html?tab=hr&subtab=staff';
+            }
+            return;
+        }
         if (!document.getElementById('contactModal')) {
             sessionStorage.setItem('gsworld_open_contact_card_id', cardId);
             if (window.ERPApp && typeof window.ERPApp.switchModule === 'function') {
@@ -1837,8 +1854,6 @@ window.ContactsModule = {
             }
             return;
         }
-        const list = window.ContactsModule.getContacts();
-        const found = list.find(c => c.card_id === cardId);
         if (found) openContactModal(found);
     }
 };

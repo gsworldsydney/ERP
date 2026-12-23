@@ -264,6 +264,7 @@
     function apply3dBlocksAndCatalogToErpState(blocks = [], profileCatalogItems = [], options = {}) {
         if (!window.ERPState) return 0;
         const includeUnplacedCatalog = options.includeUnplacedCatalog !== false;
+        const fromSupabase = Boolean(options.fromSupabase);
         const explicitPartsList = Array.isArray(options.partCatalogItems) ? options.partCatalogItems : null;
 
         // Normalize Profile catalog rows and Part catalog rows separately
@@ -354,7 +355,7 @@
                     material: 'A6063-T5',
                     mold_no: cat.moldNo || '',
                     weight_kg: cat.weight || '',
-                    img: cat.img || '',
+                    img: cat.img || (!fromSupabase && prev && prev.img ? prev.img : ''),
                     product_lines: prodLines,
                     rack_locations: [],
                     source_3d: true
@@ -418,7 +419,7 @@
                 material: 'Hardware / Component',
                 mold_no: '',
                 weight_kg: '',
-                img: cat.img || '',
+                img: cat.img || (!fromSupabase && prev && prev.img ? prev.img : ''),
                 product_lines: prodLines,
                 rack_locations: [],
                 location: resolvedLoc,
@@ -509,7 +510,7 @@
                         material: p.material || 'A6063-T5',
                         mold_no: (catMatch && catMatch.moldNo) || '',
                         weight_kg: (catMatch && catMatch.weight) || '',
-                        img: (catMatch && catMatch.img) || '',
+                        img: (catMatch && catMatch.img) || (!fromSupabase && prev && prev.img ? prev.img : ''),
                         product_lines: prodLines,
                         rack_locations: [],
                         source_3d: true
@@ -745,6 +746,7 @@
                     const count = apply3dBlocksAndCatalogToErpState(blocks, normalizedProfilesList, {
                         includeUnplacedCatalog: true,
                         partCatalogItems: normalizedPartsList,
+                        fromSupabase: true,
                         silentUi: true
                     });
                     uiState.last3dSyncAt = new Date().toLocaleTimeString('en-AU');
@@ -1295,11 +1297,12 @@
         return code === 'PGRST204' || code === '42703' || msg.includes('could not find the') || msg.includes('column') && msg.includes('does not exist');
     }
 
-    function buildPartCatalogDbRow(p, fallbackNo = 1, includeNewCols = true) {
+    function buildPartCatalogDbRow(p, fallbackNo = 1, includeNewCols = true, allowEmptyImg = true) {
         const now = new Date().toISOString();
         const sizeClean = String((p.size && p.size !== '-') ? p.size : ((p.length_mm && p.length_mm !== '-') ? p.length_mm : (p.length || ''))).trim();
         const colClean = String((p.colour && p.colour !== '-') ? p.colour : '').trim();
         const partSubtype = inferPartSubtype(p, p.sku || p.code);
+        const imgVal = String(p.img || '').trim();
         const base = {
             code: String(p.sku || p.code || '').trim(),
             item_no: (Number(p.item_no ?? p.no) && Number(p.item_no ?? p.no) < 9999) ? Number(p.item_no ?? p.no) : fallbackNo,
@@ -1317,9 +1320,11 @@
             min_qty: Math.max(0, Number(p.min_qty) || 0),
             unit_cost: Number(p.unit_cost) || 15,
             location: String(p.location || 'Parts Shelf'),
-            img: String(p.img || ''),
             updated_at: now
         };
+        if (imgVal || allowEmptyImg) {
+            base.img = imgVal;
+        }
         if (includeNewCols) {
             base.size = sizeClean;
             base.part_type = partSubtype;
@@ -1583,7 +1588,7 @@
             min_qty: safeMin
         };
 
-        const partRow = buildPartCatalogDbRow(partObj, nextPartNo, true);
+        const partRow = buildPartCatalogDbRow(partObj, nextPartNo, true, Boolean(payload.allowEmptyImg));
         const upsertRes = await upsertPartCatalogRowsResilient(sbClient, [partRow]);
         if (!upsertRes.ok) {
             if (upsertRes.missingTable) {
@@ -1635,6 +1640,7 @@
             const profNo = (Number(invItem.item_no) && Number(invItem.item_no) < 9999)
                 ? Number(invItem.item_no)
                 : (existingProfiles.reduce((mx, p) => Math.max(mx, (Number(p.item_no) < 9999 ? Number(p.item_no) : 0)), 0) + 1);
+            const profImgVal = String(invItem.img || '').trim();
             const profBaseRow = {
                 code: knownDbCode,
                 item_no: profNo,
@@ -1648,9 +1654,11 @@
                 length: String((invItem.length_mm && invItem.length_mm !== '-') ? String(invItem.length_mm).replace(/mm$/i, '') : ''),
                 mold_no: String(invItem.mold_no || ''),
                 weight: String(invItem.weight_kg || ''),
-                img: String(invItem.img || ''),
                 updated_at: now
             };
+            if (profImgVal || payload.allowEmptyImg) {
+                profBaseRow.img = profImgVal;
+            }
             let { error: profCatErr } = await sbClient.from('profile_catalog').upsert([{
                 ...profBaseRow,
                 unit_cost: Number(invItem.unit_cost) || 38
@@ -1851,7 +1859,8 @@
             targetQty: safeQty,
             targetMinQty: safeMin,
             preferredRackId: prefRack,
-            preferredTier: prefTier
+            preferredTier: prefTier,
+            allowEmptyImg: Boolean(options.allowEmptyImg)
         });
 
         if (runningSkuWorkers.has(skuKey)) return true;
@@ -2062,6 +2071,8 @@
         window.ERPState.saveInventoryItem(mergedPayload, editId);
         persistSeparatedLocalStores(window.ERPState.inventory || []);
         if (mergedPayload && mergedPayload.sku) {
+            const explicitlyClearedImg = Boolean(itemPayload._imgExplicitlyCleared)
+                || Boolean(existing && existing.img && Object.prototype.hasOwnProperty.call(itemPayload, 'img') && !String(itemPayload.img || '').trim());
             syncExactSkuTo3dSupabase(
                 mergedPayload.sku,
                 Number(mergedPayload.stock_qty) || 0,
@@ -2069,7 +2080,8 @@
                 {
                     itemType: resolvedType,
                     preferredRackId: itemPayload.preferred_rack_id || '',
-                    preferredTier: itemPayload.preferred_tier || 1
+                    preferredTier: itemPayload.preferred_tier || 1,
+                    allowEmptyImg: explicitlyClearedImg
                 }
             );
         }

@@ -27,7 +27,8 @@
 | `schedule.html` / `js/schedule.js` | 공장 일정 캘린더(작업지시서 ETD 드래그 날짜 변경 + 일반 일정 추가) 및 직원 업무 공유 채팅/포스팅 보드 |
 | `inventory.html` / `js/inventory.js` | Profile DB / Part DB(상단 고정 레이아웃), Auto-BOM, `inventory3d/index.html` iframe 호스트 |
 | `inventory3d/index.html` / `inventory3d/app.js` / `inventory3d/styles.css` | **Inventory Status**(Profile/Part 구분 탭, 사진 확대, Excel Location Import/Export) 및 **3D MAP**(Three.js 창고 랙 맵) |
-| `settings.html` / `js/settings.js` | 7개 관리 탭 (Product Lines, Frame/PC Colors, Motors & Controls, Fabrics & Mesh, Upgrade Management, Part Management, BOM Rules) |
+| `settings.html` / `js/settings.js` | 8개 관리 탭 (Product Lines, Frame/PC Colors, Motors & Controls, Fabrics & Mesh, Upgrade Management, Part Management, BOM Rules, **WD Profile/Part Mapping**) |
+| `js/wd-mapping.js` | 작업지시서 프로파일/파트 코드 맵핑 마스터 (`gsworld_erp_wd_mappings_v1` + Supabase `erp_settings.erp_wd_mappings`), 작업지시서 및 Auto-BOM 실시간 연동 |
 | `js/price-data.js` | 전 제품 가격표, Powder Coat 옵션, Motor/Sensor, Fabric/Mesh 요율 (Settings 탭과 실시간 양방향 연동) |
 | `js/upgrade-data.js` | Others(Upgrade) 품목 마스터 (`UG001~UG133`, `localStorage` + `erp_settings`) |
 | `js/part-catalog.js` | New Order → Parts 용 418개 부품 카탈로그 (`Part No. 1~760`, `localStorage` + `erp_settings`) |
@@ -78,7 +79,7 @@
   - Grand Louvre 모터 힘은 항상 `2500N` 고정
 
 ### 3-2. Settings (`js/settings.js`)
-7개 탭 순서 (System / Data Reset 탭 제거됨):
+8개 탭 순서 (System / Data Reset 탭 제거됨):
 1. `1. Product Lines & Pricing` — `price-data.js` 실시간 연동
 2. `2. Frame / Powder Coat Colors ($)` — `price-data.js` 실시간 연동 (추가/수정/삭제)
 3. `3. Motors & Controls ($)` — FAA 표준 모터, 14개 모델별 모터, 센서/리모컨 + LouvreFlex Becker Dimmer 실시간 연동
@@ -86,6 +87,7 @@
 5. `5. Upgrade Management` — `js/upgrade-data.js` (`gsworld_erp_upgrades_v1` + Supabase `erp_settings.upgrade_catalog_v1`)
 6. `6. Part Management` — `js/part-catalog.js` (`gsworld_erp_part_catalog_v2` + Supabase `erp_settings.part_catalog_v1`)
 7. `7. BOM Auto-Deduction Rules`
+8. `8. WD Profile/Part Mapping` — `js/wd-mapping.js` (`gsworld_erp_wd_mappings_v1` + Supabase `erp_settings.erp_wd_mappings`). OZTECH / FAA / LOUVRE / TRUSCREEN 작업지시서 프로파일·파트의 표시 명칭, 연결 DB 코드(`EXACT` / `COLOR_LENGTH` / `COLOR_ONLY` / `BASE_CODE`), 동반 차감 세트 코드(`paired_codes`), Auto-BOM 차감 ON/OFF를 UI에서 직접 편집(Profile/Part DB 라이브 코드 피커 + Excel Export/Import 포함).
 
 > **참고:** 5번(Upgrade)과 6번(Part Catalog)은 현재 `localStorage` + Supabase `erp_settings` JSON 키로 이미 클라우드 동기화되고 있으며, 추후 품목이 수천 건 이상 늘어나거나 별도 쿼리가 필요해지면 전용 테이블로 승격 가능.
 
@@ -120,6 +122,8 @@
   - `ADD MID BAR`: Light Middle Bar 추가 시 `4-1` 파트 `+2`, 일반 Middle Bar 추가 시 `4` 파트 `+2`
   - **프로파일 커팅 / 파트리스트:** `CHK` 및 `KIT` 열 삭제, 이름 앞 이미지 표시. 명칭·코드 매핑:
     - `GUTTER` (`OZ-PMA-A63`), `TERA RAFTER` (`OZ-PMA-A60`), `FRONT POST` (`OZ-PMA-A54`), `TOP HOOD SUPPORT BAR` (`OZ-PKO-A82`)
+    - `MIDDLE BAR` (`OZ-PMA-A59`), `LED MIDDLE BAR` (`OZ-PMA-A57`), `LED MIDDLE BAR COVER (END / MID / DISTANCE / -MID JOINT)` (`OZ-PMA-A58`) — Profile DB(`profile_catalog`)의 실제 재고 색상·길이에 맞춰 코드 자동 지정
+    - **OZTECH Part 코드 및 Auto-BOM 세트 차감:** `SLIDER SMALL` (`OZ-PCH-H42-EAPA`), `SLIDER BIG` (`OZ-PCH-H43-EAPA`), `SLIDER LOCKING KIT` (`OZ-PCH-H44-EAMF`), `SLIDER FIXING PLATE` (`OZ-PCH-H74-EAPA`), `LED MIDDLE END PLUG` (`OZ-PCH-H45-EAPA` + 세트 차감 `OZ-PCH-H47-EAPA`), `NORMAL MIDDLE END PLUG` (`OZ-PCH-H46-EAPA` + 세트 차감 `OZ-PCH-H47-EAPA`), `PULLER BAR END PLUG` (`OZ-PCH-H48-EAPA` + 세트 차감 `OZ-PCH-H49-EAPA`)
     - `MOTOR BOX SUPPORT BAR` + `TOP HOOD SUPPORT BAR` 분리 (싱글: M1 / 더블: M1+T1 / 트리플: M1+T2, 더블모터 시 T1→M1 전환, 파우더코팅 미적용)
 
 ### 4-3. LOUVRE — 4페이지 팩
@@ -149,9 +153,12 @@
 - 이미지 등록/수정 기능 + 모달에서 `MAKER`, `ORIGIN`, `NO.` 편집 가능
 - **상단 영역 고정 레이아웃 (최근 완료):** 헤더·KPI·서브탭·검색/필터 바 + 테이블 `thead` 고정, 테이블 본문만 독립 스크롤 + 재렌더링 시 스크롤 위치 보존
 
-### 5-3. Schedule & Team (`schedule.html`, `js/schedule.js`)
-- `Settings` 아래 독립 탭으로 배치 (`Dashboard`에는 금주 일정만 표시)
-- 작업지시서 ETD 표시(제품군별 색상 레이블, 드래그 앤 드롭 날짜 변경), 일반 업무 일정 추가/수정/삭제, 직원 업무 공유 채팅/포스팅 보드
+### 5-3. Schedule & Chat board & HR (`schedule.html`, `js/schedule.js`, `js/hr.js`)
+- `Settings` 아래 `SCHEDULE & HR` 섹션으로 독립 배치 (`Schedule & Chat board` + `HR` 두 독립 메뉴 + 상단 탭 전환, `Dashboard`에는 금주 일정만 표시)
+- **Schedule & Chat board**: 작업지시서 ETD 표시(제품군별 색상 레이블, 드래그 앤 드롭 날짜 변경), 일반 업무 일정 추가/수정/삭제, 직원 업무 공유 채팅/포스팅 보드
+- **HR** (사이드바 `HR` 하위 메뉴로 **`Timesheet`** · **`Employee Details`** 2개 탭 분리):
+  - **Timesheet (`subtab=attendance`)**: 실시간 시계, 본인 `Clock In (출근)` / `Clock Out (퇴근)` 버튼, **공장 중심 반경 1km GPS 위치 제한(`erp_hr_geofence_v1`, `allow="geolocation"`)**, **시간 편집·수동 추가는 Level C 이상 관리자(Level A/B/C) 전용**, 기간별 조회(원클릭 프리셋 + 시작/종료일), 기본 근무 기준 **1일 7.6시간(7시간 36분) · 점심 60분(12:00~13:00, 급여제외) · 휴게 24분** 자동 적용, 7.60h 기준 대비 과부족(`vs 7.6h`) 표시, 관리자 오늘 전 직원 출퇴근 실시간 현황판 및 기간별 직원 급여 근무시간 집계, CSV 내보내기, Supabase `erp_settings` (`erp_hr_attendance_v1`) 클라우드 동기화
+  - **Employee Details (`subtab=staff`)**: 기존 `contacts` 테이블(`category === 'Employee'`)과 100% 연동 유지 — Card ID(`EM...`), 부서/직무, 권한등급(`Level A~F`), ERP ID/Password, 근무시작일·근무년월 자동 계산, 비상연락처, 인사 이력 로그 관리 (`Contacts`에서는 `Customer`/`Supplier`/`Others` 3개 카테고리만 표시)
 
 ---
 
@@ -161,13 +168,18 @@
 
 | 대상 | 현재 버전 | 참조 파일 |
 | :--- | :--- | :--- |
-| `js/app.js` | `v=178` (embed `v=197`) | `index.html`, `orders.html`, `contacts.html`, `inventory.html` 등 + `js/app.js` L1022 |
-| `js/orders.js` | `v=142` | `orders.html` |
-| `js/contacts.js` | `v=118` | `contacts.html`, `orders.html` |
-| `js/work-direction.js` | `v=153` | `orders.html`, `workstatus.html`, `work-direction.html` |
-| `js/inventory.js` | `v=143` | `inventory.html` |
+| `js/app.js` | `v=185` (embed `v=206`) | `index.html`, `orders.html`, `contacts.html`, `schedule.html`, `inventory.html`, `settings.html` 등 + `js/app.js` |
+| `js/orders.js` | `v=144` | `orders.html` |
+| `js/contacts.js` | `v=119` | `contacts.html`, `orders.html` |
+| `js/schedule.js` | `v=122` | `schedule.html`, `index.html` |
+| `js/hr.js` | `v=5` | `schedule.html` |
+| `js/dashboard.js` | `v=122` | `index.html` |
+| `js/state.js` | `v=124` | `index.html`, `orders.html`, `contacts.html`, `schedule.html`, `workstatus.html`, `work-direction.html`, `inventory.html`, `settings.html` |
+| `js/work-direction.js` | `v=156` | `orders.html`, `workstatus.html`, `work-direction.html` |
+| `js/wd-mapping.js` | `v=2` | `settings.html`, `orders.html`, `workstatus.html`, `work-direction.html`, `inventory.html`, `index.html` |
+| `js/inventory.js` | `v=144` | `inventory.html` |
 | `inventory3d/app.js` | `v=55` | `inventory3d/index.html`, `js/inventory.js` (`iframeParams`) |
-| `js/settings.js` | `v=95` | `settings.html` |
+| `js/settings.js` | `v=97` | `settings.html` |
 | `js/part-catalog.js` | `v=2` | `orders.html`, `settings.html` |
 | `js/upgrade-data.js` | `v=1` | `orders.html`, `settings.html` |
 | `js/price-data.js` | `v=91` | `orders.html`, `settings.html` |
