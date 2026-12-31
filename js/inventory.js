@@ -21,8 +21,16 @@
         return enText;
     }
 
-    // Only Level A employees can view Unit Cost & Valuation
+    // Check whether active employee's level is allowed to view Unit Cost & Stock Valuation
     function canCurrentUserViewUnitCost() {
+        const checkByLevel = (lvlRaw, isAdminFlag) => {
+            const lvl = String(lvlRaw || '').trim();
+            if (window.ERPLevelConfig && typeof window.ERPLevelConfig.hasFeature === 'function' && lvl) {
+                const resolved = window.ERPLevelConfig.getLevel(lvl);
+                if (resolved) return Boolean(resolved.can_view_unit_cost);
+            }
+            return lvl === 'Level A' || lvl === 'Admin' || Boolean(isAdminFlag);
+        };
         try {
             let emp = (window.ERPApp && typeof window.ERPApp.getActiveEmployee === 'function')
                 ? window.ERPApp.getActiveEmployee()
@@ -34,13 +42,11 @@
             if (rawSession) {
                 const parsedSession = JSON.parse(rawSession);
                 if (emp && parsedSession && (emp.login_id === parsedSession.login_id || emp.card_id === parsedSession.card_id)) {
-                    const lvl = String(emp.level || emp.role || '').trim();
-                    return lvl === 'Level A' || lvl === 'Admin' || Boolean(emp.is_admin);
+                    return checkByLevel(emp.level || emp.role, emp.is_admin);
                 }
                 if (parsedSession) {
                     const sLvl = String(parsedSession.level || parsedSession.employee_level || parsedSession.role || '').trim();
-                    if (sLvl === 'Level A' || sLvl === 'Admin' || Boolean(parsedSession.is_admin)) return true;
-                    if (['Level B', 'Level C', 'Level D', 'Level E', 'Level F'].includes(sLvl)) return false;
+                    if (sLvl) return checkByLevel(sLvl, parsedSession.is_admin);
 
                     const rawContacts = localStorage.getItem('gsworld_erp_contacts_v2') || localStorage.getItem('gsworld_erp_contacts');
                     if (rawContacts) {
@@ -50,9 +56,8 @@
                             ? contacts.find(c => String(c.login_id || '').trim().toLowerCase() === loginKey || String(c.card_id || '').trim().toLowerCase() === loginKey)
                             : null;
                         if (matched) {
-                            const cLvl = String(matched.employee_level || matched.role || '').trim();
-                            if (cLvl === 'Level A' || Boolean(matched.is_admin)) return true;
-                            if (['Level B', 'Level C', 'Level D', 'Level E', 'Level F'].includes(cLvl)) return false;
+                            const cLvl = String(matched.role || matched.discount_note || matched.employee_level || '').trim();
+                            if (cLvl) return checkByLevel(cLvl, matched.is_admin);
                             if (String(matched.card_type || '').toLowerCase().includes('admin')) return true;
                             return false;
                         }
@@ -61,8 +66,7 @@
             }
 
             if (emp) {
-                const lvl = String(emp.level || emp.role || '').trim();
-                return lvl === 'Level A' || lvl === 'Admin' || Boolean(emp.is_admin);
+                return checkByLevel(emp.level || emp.role, emp.is_admin);
             }
         } catch (_) {}
         return false;

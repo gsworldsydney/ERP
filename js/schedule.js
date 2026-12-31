@@ -1798,9 +1798,6 @@
             <header class="page-header" style="margin-bottom:14px;">
                 <div>
                     <h2>${tSch('Schedule & Chat board', 'Schedule & Chat board (공장 일정 & 직원 업무공유)')}</h2>
-                    <p class="subtitle">
-                        ${tSch('Manage production ETD schedules, general work tasks & real-time staff updates', '제품별 출고예정일(ETD), 일반 업무 일정 관리 및 직원 간 실시간 업무 공유')}
-                    </p>
                 </div>
                 <div class="header-actions" style="display:flex; gap:8px; flex-wrap:wrap;">
                     <button type="button" class="btn btn-primary" id="btnSchedHeaderAddTask">

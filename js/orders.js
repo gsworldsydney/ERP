@@ -30,6 +30,8 @@ function stripAutoAppendedOrderNotes(rawNotes) {
         .replace(/\s*\[Dispatch:\s*[^\]]*\]/gi, '')
         .replace(/\s*\[Valance:\s*[^\]]*\]/gi, '')
         .replace(/\s*\[Arm Length:\s*[^\]]*\]/gi, '')
+        .replace(/\s*\[WA Options:\s*[^\]]*\]/gi, '')
+        .replace(/\s*\[Skin Options:\s*[^\]]*\]/gi, '')
         .replace(/\s*\[Overhang:\s*[^\]]*\]/gi, '')
         .replace(/\s*\[(?:Front H|Height):\s*[^\]]*\]/gi, '')
         .trim();
@@ -86,12 +88,17 @@ function hydrateCalcSpecStateFromOrderItem(item, parentOrder = null) {
         || (!spec.order_kind && String(ord.order_kind || '').toLowerCase() === 'kit_only')
         || String(spec.fabric_spec || '').includes('KIT Only')
         || String(spec.product_model || '').includes('(KIT)');
-    calcSpecState.orderKind = isSavedKitOrder ? 'kit_only' : 'full_set';
-
     const pCode = String(spec.product_code || ord.product_code || 'FAA').trim();
+    const isSavedSkinOrder = pCode.toUpperCase() === 'SKIN ONLY'
+        || String(spec.order_kind || '').toLowerCase() === 'skin_only'
+        || (!spec.order_kind && String(ord.order_kind || '').toLowerCase() === 'skin_only');
+    calcSpecState.orderKind = isSavedKitOrder ? 'kit_only' : (isSavedSkinOrder ? 'skin_only' : 'full_set');
+
     if (isSavedKitOrder) {
         calcSpecState.category = 'FAA';
         calcSpecState.supplyType = 'kit';
+    } else if (isSavedSkinOrder) {
+        calcSpecState.category = 'SKIN ONLY';
     } else if (pCode === 'OZTECH') {
         calcSpecState.category = 'OZTECH';
     } else if (pCode === 'Louvre') {
@@ -146,6 +153,8 @@ function hydrateCalcSpecStateFromOrderItem(item, parentOrder = null) {
                 if (matchedProd && matchedProd.group) calcSpecState.dropAGroup = matchedProd.group;
             } else if (calcSpecState.category === 'WINDOW AWNINGS') {
                 calcSpecState.windowAwningModel = matchedKey;
+            } else if (calcSpecState.category === 'SKIN ONLY') {
+                calcSpecState.skinModel = matchedKey;
             } else if (calcSpecState.category === 'OZTECH') {
                 calcSpecState.oztechModel = matchedKey;
                 if (matchedProd && matchedProd.group) calcSpecState.oztechGroup = matchedProd.group;
@@ -211,9 +220,32 @@ function hydrateCalcSpecStateFromOrderItem(item, parentOrder = null) {
     calcSpecState.oztechOverhangRightMm = editOhR;
     calcSpecState.dispatchType = spec.dispatch_type || ord.dispatch_type || '';
 
-    calcSpecState.faaValance = Boolean(spec.valance_enabled || (spec.valance_type && spec.valance_type !== 'No Valance'));
-    calcSpecState.faaValanceType = (spec.valance_type && spec.valance_type !== 'No Valance') ? spec.valance_type : 'Straight';
+    calcSpecState.faaValance = Boolean(spec.valance_enabled || (spec.valance_type && spec.valance_type !== 'No Valance' && spec.valance_type !== 'NONE'));
+    calcSpecState.faaValanceType = (spec.valance_type && spec.valance_type !== 'No Valance' && spec.valance_type !== 'NONE') ? spec.valance_type : 'Straight';
     calcSpecState.faaValanceLength = spec.valance_length_mm ? String(spec.valance_length_mm).replace(/mm$/i, '') : '180';
+
+    // Window Awnings specific fields
+    calcSpecState.waArmMm = (spec.wa_arm_mm !== undefined && spec.wa_arm_mm !== null && spec.wa_arm_mm !== '')
+        ? Number(spec.wa_arm_mm) || 0
+        : (calcSpecState.category === 'WINDOW AWNINGS' && spec.arm_length_mm ? Number(spec.arm_length_mm) || 0 : 0);
+    calcSpecState.waValance = (calcSpecState.category === 'WINDOW AWNINGS' && spec.valance_enabled && spec.valance_type && spec.valance_type !== 'No Valance' && spec.valance_type !== 'NONE')
+        ? spec.valance_type
+        : 'NONE';
+    calcSpecState.waValanceLength = spec.valance_length_mm ? String(spec.valance_length_mm).replace(/mm$/i, '') : '180';
+    calcSpecState.waShape = String(spec.wa_shape || 'TYPE A').trim() || 'TYPE A';
+    calcSpecState.waTopType = String(spec.wa_top_type || '').trim();
+    calcSpecState.waJBar = String(spec.wa_j_bar || 'NONE').trim() || 'NONE';
+    calcSpecState.waOptionsText = String(spec.wa_options || '').trim();
+
+    // SKIN ONLY specific fields
+    calcSpecState.skinLighting = String(spec.skin_lighting || 'No').trim() || 'No';
+    calcSpecState.skinBackFlap = String(spec.skin_back_flap || 'No').trim() || 'No';
+    calcSpecState.skinGeniusType = String(spec.skin_genius_type || 'PIVOT').trim() || 'PIVOT';
+    calcSpecState.skinValance = (calcSpecState.category === 'SKIN ONLY' && spec.valance_enabled && spec.valance_type && spec.valance_type !== 'No Valance' && spec.valance_type !== 'NONE')
+        ? spec.valance_type
+        : 'NONE';
+    calcSpecState.skinValanceLength = spec.valance_length_mm ? String(spec.valance_length_mm).replace(/mm$/i, '') : '180';
+    calcSpecState.skinOptionsText = String(spec.skin_options || '').trim();
     const rawSavedTray = (spec.fabric_tray !== undefined && spec.fabric_tray !== null && spec.fabric_tray !== '')
         ? spec.fabric_tray
         : (ord.fabric_tray || '');
@@ -260,7 +292,8 @@ function hydrateCalcSpecStateFromOrderItem(item, parentOrder = null) {
         .trim()
         .toLowerCase();
     if (db && cleanFabTitle && !/no fabric|kit only|louvre/i.test(cleanFabTitle)) {
-        const fabDict = calcSpecState.category === 'OZTECH' ? (db.oztechFabrics || {}) : (db.fabrics || {});
+        const useOzFabs = calcSpecState.category === 'OZTECH' || (calcSpecState.category === 'SKIN ONLY' && calcSpecState.skinModel === 'skin_oztech');
+        const fabDict = useOzFabs ? (db.oztechFabrics || {}) : (db.fabrics || {});
         for (const [fk, fv] of Object.entries(fabDict)) {
             if (fv && fv.name && cleanFabTitle.includes(fv.name.toLowerCase())) {
                 calcSpecState.fabricKey = fk;
@@ -271,7 +304,13 @@ function hydrateCalcSpecStateFromOrderItem(item, parentOrder = null) {
 
     // Operation, Motor Brand & Control Side
     const rawMotor = String(spec.motor_type || ord.motor_type || 'Motorised (Somfy)').trim();
-    if (/spring/i.test(rawMotor)) {
+    if (/rope/i.test(rawMotor)) {
+        calcSpecState.operation = 'rope_pulley';
+    } else if (/tape/i.test(rawMotor)) {
+        calcSpecState.operation = 'tape';
+    } else if (/cord/i.test(rawMotor)) {
+        calcSpecState.operation = 'cord';
+    } else if (/spring/i.test(rawMotor)) {
         calcSpecState.operation = 'spring';
     } else if (/manual/i.test(rawMotor)) {
         calcSpecState.operation = 'manual';
@@ -289,9 +328,13 @@ function hydrateCalcSpecStateFromOrderItem(item, parentOrder = null) {
     const rawLed = String(spec.led_summary || ord.led_summary || '').toUpperCase();
     const validSavedLed = !rawLed.includes('(N/A');
     if (calcSpecState.category === 'FAA') {
-        if (validSavedLed && rawLed.includes('MAXI')) calcSpecState.faaLed = 'maxi_led';
-        else if (validSavedLed && rawLed.includes('ARM')) calcSpecState.faaLed = 'arm_led';
+        const hasArm = validSavedLed && rawLed.includes('ARM');
+        const hasMaxi = validSavedLed && rawLed.includes('MAXI');
+        if (hasArm && hasMaxi) calcSpecState.faaLed = 'arm_maxi_led';
+        else if (hasMaxi) calcSpecState.faaLed = 'maxi_led';
+        else if (hasArm) calcSpecState.faaLed = 'arm_led';
         else calcSpecState.faaLed = 'none';
+        sanitizeFaaLedState(calcSpecState);
     } else if (calcSpecState.category === 'OZTECH') {
         if (validSavedLed && rawLed.includes('UNILED')) calcSpecState.oztechMainLed = 'uniled';
         else if (validSavedLed && rawLed.includes('MAXI')) calcSpecState.oztechMainLed = 'maxi_led';
@@ -1407,7 +1450,6 @@ function renderOrdersModule() {
         <header class="top-header">
             <div class="header-left">
                 <h2>${activeSubTitle}</h2>
-                ${activeOrdersTab === 'order-list' ? '' : `<p>${tOrders('Customer Order Entry · Automatic Sales# (S26000001) · Online Portal Orders · Factory Job Sheet', '고객 오더 등록 · Sales# 자동 채번 (S26000001) · 온라인 포탈 주문 승인 · 작업지시서')}</p>`}
             </div>
             ${activeOrdersTab === 'new-order' ? '' : `
             <div class="header-actions">
@@ -1554,11 +1596,26 @@ const ORDER_KIND_OPTIONS = [
 
 const FULL_SET_CATEGORIES = [
     { key: 'FAA', label: 'FAA' },
+    { key: 'OZTECH', label: 'OZTECH' },
+    { key: 'LOUVRE', label: 'LOUVRE' },
     { key: 'DROP A', label: 'DROP AWNING' },
     { key: 'WINDOW AWNINGS', label: 'WINDOW AWNINGS' },
-    { key: 'OZTECH', label: 'OZTECH' },
-    { key: 'LOUVRE', label: 'LOUVRE' }
+    { key: 'SKIN ONLY', label: 'SKIN ONLY' }
 ];
+
+function getDynamicFullSetCategories() {
+    const db = getCalcDb();
+    if (window.ERPPriceDB && typeof window.ERPPriceDB.getOrderedCategoryEntries === 'function') {
+        const entries = window.ERPPriceDB.getOrderedCategoryEntries(db);
+        if (entries.length > 0) {
+            return entries.map(e => ({
+                key: e.key,
+                label: String(e.short || e.label || e.key).toUpperCase()
+            }));
+        }
+    }
+    return FULL_SET_CATEGORIES;
+}
 
 const LOUVRE_FLEX_MODULES = [
     { key: 'single', label: 'SINGLE MODULE', minW: 500, maxW: 3500, defaultW: 3000 },
@@ -1802,6 +1859,135 @@ function validateOztechModuleWidths() {
     return true;
 }
 
+function showOrderValidationErrorModal({ title, message, missingItems = [], focusElId = '' } = {}) {
+    let modal = document.getElementById('ordValidationErrorModal');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'ordValidationErrorModal';
+        modal.className = 'modal-backdrop hidden';
+        modal.style.zIndex = '2200';
+        modal.innerHTML = `
+            <div class="modal" style="max-width:440px; width:92vw; border-top:4px solid #dc2626;">
+                <div class="modal-header" style="background:rgba(220,38,38,0.07); border-bottom:1px solid rgba(220,38,38,0.2);">
+                    <h3 id="ordValErrTitle" style="color:#dc2626; display:flex; align-items:center; gap:8px; margin:0; font-size:16px; font-weight:800;">
+                        <span>⚠️ Required Input Error</span>
+                    </h3>
+                    <button type="button" class="btn-close" id="btnCloseOrdValErrModal">&times;</button>
+                </div>
+                <div class="modal-body" style="padding:18px 20px; display:flex; flex-direction:column; gap:12px;">
+                    <div id="ordValErrMsg" style="font-size:13.5px; font-weight:700; color:var(--text, #0f172a); line-height:1.5;"></div>
+                    <ul id="ordValErrList" style="margin:0; padding:10px 14px 10px 28px; border-radius:8px; background:rgba(239,68,68,0.08); border:1px solid rgba(239,68,68,0.28); color:#b91c1c; font-size:13px; font-weight:800; display:flex; flex-direction:column; gap:5px;"></ul>
+                </div>
+                <div class="modal-footer" style="padding:12px 20px; display:flex; justify-content:flex-end;">
+                    <button type="button" class="btn btn-primary" id="btnOkOrdValErrModal" style="background:#dc2626; border-color:#dc2626; min-width:96px; font-weight:800;">OK</button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(modal);
+    }
+
+    const titleEl = modal.querySelector('#ordValErrTitle');
+    const msgEl = modal.querySelector('#ordValErrMsg');
+    const listEl = modal.querySelector('#ordValErrList');
+    const okBtn = modal.querySelector('#btnOkOrdValErrModal');
+    const closeBtn = modal.querySelector('#btnCloseOrdValErrModal');
+
+    if (titleEl) titleEl.innerHTML = `<span>⚠️ ${escapeOrdersHtml(title || tOrders('Required Input Missing', '필수 입력 항목 누락'))}</span>`;
+    if (msgEl) msgEl.textContent = message || tOrders('Please fill in all required dimensions before continuing.', '필수 치수 항목을 입력한 뒤 진행해 주세요.');
+    if (listEl) {
+        if (Array.isArray(missingItems) && missingItems.length > 0) {
+            listEl.style.display = 'flex';
+            listEl.innerHTML = missingItems.map(item => `<li>${escapeOrdersHtml(item)}</li>`).join('');
+        } else {
+            listEl.style.display = 'none';
+            listEl.innerHTML = '';
+        }
+    }
+    if (okBtn) okBtn.textContent = tOrders('OK', '확인');
+
+    const closeModal = () => {
+        modal.classList.add('hidden');
+        document.removeEventListener('keydown', onEsc);
+        if (focusElId) {
+            const targetEl = document.getElementById(focusElId);
+            if (targetEl) {
+                targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                setTimeout(() => {
+                    targetEl.focus();
+                    if (typeof targetEl.select === 'function') targetEl.select();
+                }, 80);
+            }
+        }
+    };
+    const onEsc = (e) => {
+        if (e.key === 'Escape') closeModal();
+    };
+
+    if (okBtn) okBtn.onclick = closeModal;
+    if (closeBtn) closeBtn.onclick = closeModal;
+    modal.onclick = (e) => { if (e.target === modal) closeModal(); };
+    document.addEventListener('keydown', onEsc);
+
+    modal.classList.remove('hidden');
+    if (okBtn) setTimeout(() => okBtn.focus(), 40);
+}
+
+function formatDimInputVal(v) {
+    if (v === '' || v === null || v === undefined) return '';
+    const n = Number(v);
+    return (!isNaN(n) && n > 0) ? String(n) : '';
+}
+
+function validateRequiredDimensionsWithModal() {
+    if (calcSpecState.orderKind === 'others' || calcSpecState.orderKind === 'parts') return true;
+    const widthEl = document.getElementById('ordWidthMm');
+    const dropEl = document.getElementById('ordDropMm');
+    const rawW = widthEl ? String(widthEl.value || '').trim() : String(calcSpecState.widthMm ?? '').trim();
+    const rawD = dropEl ? String(dropEl.value || '').trim() : String(calcSpecState.dropMm ?? '').trim();
+    const parsedW = rawW === '' ? NaN : parseFloat(rawW);
+    const parsedD = rawD === '' ? NaN : parseFloat(rawD);
+
+    const missingWidth = !rawW || isNaN(parsedW) || parsedW <= 0;
+    const missingDrop = !rawD || isNaN(parsedD) || parsedD <= 0;
+
+    if (widthEl) {
+        widthEl.style.borderColor = missingWidth ? '#ef4444' : '#cbd5e1';
+        widthEl.style.boxShadow = missingWidth ? '0 0 0 3px rgba(239,68,68,0.2)' : '';
+    }
+    if (dropEl) {
+        dropEl.style.borderColor = missingDrop ? '#ef4444' : '#cbd5e1';
+        dropEl.style.boxShadow = missingDrop ? '0 0 0 3px rgba(239,68,68,0.2)' : '';
+    }
+
+    if (!missingWidth && !missingDrop) {
+        calcSpecState.widthMm = Math.round(parsedW);
+        calcSpecState.dropMm = Math.round(parsedD);
+        return true;
+    }
+
+    const isProjCat = ['FAA', 'OZTECH', 'LOUVRE'].includes(calcSpecState.category)
+        || (calcSpecState.category === 'SKIN ONLY' && calcSpecState.skinModel === 'skin_oztech');
+    const dropLabel = isProjCat
+        ? tOrders('Projection (mm) — Required', '돌출 Projection (mm) — 필수 입력')
+        : tOrders('Drop (mm) — Required', '돌출/길이 Drop (mm) — 필수 입력');
+    const widthLabel = tOrders('Width (mm) — Required', '너비 Width (mm) — 필수 입력');
+
+    const missingItems = [];
+    if (missingWidth) missingItems.push(widthLabel);
+    if (missingDrop) missingItems.push(dropLabel);
+
+    showOrderValidationErrorModal({
+        title: tOrders('Required Size Missing', '필수 치수 입력 오류'),
+        message: tOrders(
+            'Width and Projection/Drop are required fields for all products. Please enter valid values (mm) before saving or adding the item.',
+            '모든 제품은 너비(Width)와 돌출/길이(Projection/Drop)가 필수 입력 항목입니다. 아래 항목을 입력한 뒤 다시 시도해 주세요.'
+        ),
+        missingItems,
+        focusElId: missingWidth ? 'ordWidthMm' : 'ordDropMm'
+    });
+    return false;
+}
+
 function validateOztechRequiredCodes() {
     if (calcSpecState.orderKind === 'others' || calcSpecState.orderKind === 'parts') return true;
     if (calcSpecState.category !== 'OZTECH') return true;
@@ -1844,6 +2030,159 @@ function validateOztechRequiredCodes() {
 // Holds multiple product line items added to a single Sales# before saving
 let currentSalesOrderItems = [];
 
+function getFaaDualLedCapability(state = calcSpecState) {
+    const s = state || calcSpecState;
+    const isMotorised = s.operation === 'motorised';
+    const motor = String(s.motorKey || '').trim().toLowerCase();
+    const widthMm = Number(s.widthMm) || 0;
+    const projMm = Number(s.dropMm) || 0;
+
+    if (isMotorised && (motor === 'becker' || motor === 'somfy')) {
+        return {
+            allowBoth: true,
+            requiresExtraLightBox: true,
+            reason: 'becker_somfy',
+            motorName: motor === 'becker' ? 'Becker' : 'Somfy'
+        };
+    }
+    if (isMotorised && motor === 'alpha') {
+        const withinLimit = widthMm > 0 && widthMm < 3500 && projMm > 0 && projMm < 2000;
+        return {
+            allowBoth: withinLimit,
+            requiresExtraLightBox: false,
+            reason: withinLimit ? 'alpha_small' : 'alpha_size_limit',
+            motorName: 'Alpha'
+        };
+    }
+    return {
+        allowBoth: false,
+        requiresExtraLightBox: false,
+        reason: isMotorised ? 'motor_not_supported' : 'manual',
+        motorName: isMotorised ? (motor.toUpperCase() || 'Motor') : 'Manual Gear'
+    };
+}
+
+function getFaaLedFlags(faaLedVal) {
+    const val = String(faaLedVal || 'none').trim().toLowerCase();
+    return {
+        arm: val === 'arm_led' || val === 'arm_maxi_led',
+        maxi: val === 'maxi_led' || val === 'arm_maxi_led',
+        both: val === 'arm_maxi_led'
+    };
+}
+
+function sanitizeFaaLedState(state = calcSpecState) {
+    const s = state || calcSpecState;
+    if (!s || s.category !== 'FAA') return false;
+    if (!['none', 'arm_led', 'maxi_led', 'arm_maxi_led'].includes(s.faaLed)) {
+        s.faaLed = 'none';
+        return true;
+    }
+    if (s.faaLed === 'arm_maxi_led') {
+        const cap = getFaaDualLedCapability(s);
+        if (!cap.allowBoth) {
+            const projMm = Number(s.dropMm) || 0;
+            s.faaLed = projMm > 3100 ? 'maxi_led' : 'arm_led';
+            return true;
+        }
+    }
+    return false;
+}
+
+function buildFaaLedHintHtml(state = calcSpecState) {
+    const s = state || calcSpecState;
+    const cap = getFaaDualLedCapability(s);
+    const flags = getFaaLedFlags(s.faaLed);
+    const projMm = Number(s.dropMm) || 0;
+    const armProjWarn = flags.arm && projMm > 3100
+        ? `<div style="margin-top:4px; font-size:11px; font-weight:700; color:#b45309;">⚠️ ${tOrders('ARM LED is supported up to 3,100mm projection.', 'ARM LED는 돌출 3,100mm 이하 제품에만 적용 가능합니다.')}</div>`
+        : '';
+
+    if (flags.both && cap.requiresExtraLightBox) {
+        return `
+            <div style="margin-top:6px; padding:5px 9px; border-radius:6px; border:1px solid #93c5fd; background:#eff6ff; color:#1d4ed8; font-size:11.5px; font-weight:700; line-height:1.35;">
+                ✓ ${tOrders(
+                    `ARM LED + MAXI LED Active (${cap.motorName}) — Additional Light Box required`,
+                    `ARM LED + MAXI LED 동시 선택 (${cap.motorName}) — 추가 라이트박스(Extra Light Box) 제작 적용`
+                )}
+            </div>
+            ${armProjWarn}
+        `;
+    }
+    if (flags.both && cap.reason === 'alpha_small') {
+        return `
+            <div style="margin-top:6px; padding:5px 9px; border-radius:6px; border:1px solid #86efac; background:#f0fdf4; color:#15803d; font-size:11.5px; font-weight:700; line-height:1.35;">
+                ✓ ${tOrders(
+                    'ARM LED + MAXI LED Active (Alpha · Width < 3,500mm & Projection < 2,000mm)',
+                    'ARM LED + MAXI LED 동시 선택 (Alpha · 너비 3.5m 미만 & 돌출 2m 미만)'
+                )}
+            </div>
+            ${armProjWarn}
+        `;
+    }
+    if (cap.allowBoth && cap.requiresExtraLightBox) {
+        return `
+            <div style="margin-top:6px; font-size:11px; color:#1e40af; font-weight:600; line-height:1.35;">
+                💡 ${tOrders(
+                    `${cap.motorName}: ARM LED & MAXI LED can be selected together (+ Additional Light Box)`,
+                    `${cap.motorName}: ARM LED와 MAXI LED 동시 선택 가능 (추가 라이트박스 적용)`
+                )}
+            </div>
+            ${armProjWarn}
+        `;
+    }
+    if (cap.allowBoth && cap.reason === 'alpha_small') {
+        return `
+            <div style="margin-top:6px; font-size:11px; color:#15803d; font-weight:600; line-height:1.35;">
+                💡 ${tOrders(
+                    'Alpha (< 3.5m Width & < 2.0m Projection): ARM LED & MAXI LED can be selected together',
+                    'Alpha (너비 3.5m 미만 & 돌출 2m 미만): ARM LED와 MAXI LED 동시 선택 가능'
+                )}
+            </div>
+            ${armProjWarn}
+        `;
+    }
+    if (cap.reason === 'alpha_size_limit') {
+        return `
+            <div style="margin-top:6px; font-size:11px; color:#64748b; font-weight:600; line-height:1.35;">
+                ℹ️ ${tOrders(
+                    'Alpha dual LED (ARM + MAXI) requires Width < 3,500mm & Projection < 2,000mm.',
+                    'Alpha 모터는 너비 3.5m 미만 및 돌출 2m 미만일 때만 ARM + MAXI LED 동시 선택이 가능합니다.'
+                )}
+            </div>
+            ${armProjWarn}
+        `;
+    }
+    return `
+        <div style="margin-top:6px; font-size:11px; color:#64748b; font-weight:600; line-height:1.35;">
+            ℹ️ ${tOrders(
+                'Dual LED (ARM + MAXI) is available with Becker / Somfy (+ Extra Light Box), or Alpha (< 3.5m W & < 2.0m Proj).',
+                'ARM + MAXI LED 동시 선택은 Becker / Somfy(추가 라이트박스) 또는 Alpha(너비 3.5m 미만 & 돌출 2m 미만)에서 가능합니다.'
+            )}
+        </div>
+        ${armProjWarn}
+    `;
+}
+
+function syncFaaLedUiInPlace() {
+    if (calcSpecState.category !== 'FAA') return false;
+    const changed = sanitizeFaaLedState(calcSpecState);
+    const flags = getFaaLedFlags(calcSpecState.faaLed);
+    document.querySelectorAll('.calc-faa-led-btn').forEach(btn => {
+        const val = btn.dataset.led || 'none';
+        const isSelected = val === 'none'
+            ? calcSpecState.faaLed === 'none'
+            : (val === 'arm_led' ? flags.arm : flags.maxi);
+        btn.classList.toggle('active', isSelected);
+        btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+    });
+    const hintBox = document.getElementById('calcFaaLedHintBox');
+    if (hintBox) {
+        hintBox.innerHTML = buildFaaLedHintHtml(calcSpecState);
+    }
+    return changed;
+}
+
 function createDefaultCalcSpecState() {
     return {
         isAddNewOpened: false,
@@ -1853,7 +2192,21 @@ function createDefaultCalcSpecState() {
         supplyType: 'complete',
         dropAGroup: 'GENIUS',
         dropAModel: 'genius_zip',
-        windowAwningModel: 'window_pivot_arm',
+        windowAwningModel: 'window_sys2000_lockarm',
+        waArmMm: 0,
+        waValance: 'NONE',
+        waValanceLength: '180',
+        waShape: 'TYPE A',
+        waTopType: '',
+        waJBar: 'NONE',
+        waOptionsText: '',
+        skinModel: 'skin_oztech',
+        skinLighting: 'No',
+        skinBackFlap: 'No',
+        skinGeniusType: 'PIVOT',
+        skinValance: 'NONE',
+        skinValanceLength: '180',
+        skinOptionsText: '',
         oztechGroup: 'IZI',
         oztechModel: 'oztech_izi_wall_bracket',
         oztechModule: 'single',
@@ -1881,8 +2234,8 @@ function createDefaultCalcSpecState() {
         oztechHeightMm: '',
         oztechFrontHeightMm: '',
         oztechBackHeightMm: '',
-        widthMm: 4200,
-        dropMm: 2600,
+        widthMm: '',
+        dropMm: '',
         qty: 1,
         fabricKey: 'solscape',
         fabricCode: '',
@@ -2819,10 +3172,16 @@ function getCurrentCalcProductKey() {
     const s = calcSpecState;
     if (s.category === 'FAA') return s.faaModel;
     if (s.category === 'DROP A') return s.dropAModel;
-    if (s.category === 'WINDOW AWNINGS') return s.windowAwningModel || 'window_pivot_arm';
+    if (s.category === 'WINDOW AWNINGS') return s.windowAwningModel || 'window_sys2000_lockarm';
+    if (s.category === 'SKIN ONLY') return s.skinModel || 'skin_oztech';
     if (s.category === 'OZTECH') return s.oztechModel;
     if (s.category === 'LOUVRE') return s.louvreModel;
-    return s.faaModel;
+    const db = getCalcDb();
+    if (s.customModelByCat && s.customModelByCat[s.category] && db?.products?.[s.customModelByCat[s.category]]) {
+        return s.customModelByCat[s.category];
+    }
+    const firstCustomKey = Object.keys(db?.products || {}).find(k => db.products[k]?.category === s.category && !db.products[k]?.hidden);
+    return firstCustomKey || s.faaModel;
 }
 
 function getMappedDiscountProductCode() {
@@ -2831,11 +3190,21 @@ function getMappedDiscountProductCode() {
     if (s.category === 'WINDOW AWNINGS') return 'WA';
     if (s.category === 'OZTECH') return 'OZTECH';
     if (s.category === 'LOUVRE') return 'Louvre';
+    if (s.category === 'SKIN ONLY') {
+        const sk = String(s.skinModel || 'skin_oztech').toLowerCase();
+        if (sk.includes('oztech')) return 'OZTECH';
+        if (sk.includes('faa')) return 'FAA';
+        if (sk.includes('genius')) return 'Genius';
+        if (sk.includes('wa')) return 'WA';
+        return 'OZTECH';
+    }
     if (s.category === 'DROP A') {
         if (s.dropAGroup === 'TRUSCREEN') return 'TruScreen';
         return 'Genius';
     }
-    return 'FAA';
+    const db = getCalcDb();
+    const catMeta = db?.categories?.[s.category];
+    return (catMeta && catMeta.discountCode) ? catMeta.discountCode : (s.category || 'FAA');
 }
 
 function getActiveBracketsForCalc(product) {
@@ -3004,13 +3373,13 @@ function renderNewOrderTabHtml(customers) {
 
                     <div style="display:flex; align-items:center; gap:10px; justify-content:flex-end;">
                         <small id="ordSelectedCustomerHint" style="color:#64748b; font-size:12px; white-space:nowrap;">${(isEdit && (editCustNameVal || editCustCardIdVal)) ? `<span style="color:#059669; font-weight:700;">✓ ${escapeOrdersHtml(editCustNameVal)}${editCustCardIdVal ? ` (${escapeOrdersHtml(editCustCardIdVal)})` : ''}</span>` : tOrders('Select a Customer above', '상단에서 고객 선택')}</small>
-                        <button type="button" id="btnAddNewOrder" style="background:#006994; color:#ffffff; border:none; border-radius:4px; padding:7px 18px; font-size:13.5px; font-weight:700; cursor:pointer; white-space:nowrap;">Add New</button>
+                        <button type="button" id="btnAddNewOrder" class="btn-jelly-add-new">Add New</button>
                     </div>
                 </div>
             </div>
 
             <!-- Right Box: Order Kind Radio-Button Selector (Revealed on the right side when [Add New] is clicked) -->
-            <div id="orderKindSelectorSection" class="panel-card ${calcSpecState.isAddNewOpened ? '' : 'hidden'}" role="radiogroup" aria-label="Select Order Category" style="background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; padding:16px 18px; box-shadow:0 1px 3px rgba(15,23,42,0.06); display:flex; flex-direction:column; justify-content:center;">
+            <div id="orderKindSelectorSection" class="panel-card ord-kind-jelly-panel ${calcSpecState.isAddNewOpened ? '' : 'hidden'}" role="radiogroup" aria-label="Select Order Category" style="background:#ffffff; border:1px solid #cbd5e1; padding:16px 18px; box-shadow:0 1px 3px rgba(15,23,42,0.06); display:flex; flex-direction:column; justify-content:center;">
                 <div style="font-size:12.5px; font-weight:800; color:#334155; margin-bottom:10px;">
                     ${tOrders('Select Order Category:', '진행할 오더 종류 선택:')}
                 </div>
@@ -3018,7 +3387,7 @@ function renderNewOrderTabHtml(customers) {
                     ${ORDER_KIND_OPTIONS.map(opt => {
                         const isSelected = calcSpecState.orderKind === opt.key;
                         return `
-                            <button type="button" role="radio" aria-checked="${isSelected ? 'true' : 'false'}" class="ord-kind-btn" data-kind="${opt.key}" style="display:flex; align-items:center; justify-content:center; text-align:center; padding:10px 12px; border-radius:6px; font-size:13px; font-weight:${isSelected ? '800' : '600'}; cursor:pointer; transition:all 0.15s ease; border:1.5px solid ${isSelected ? '#006994' : '#cbd5e1'}; background:${isSelected ? '#006994' : '#f8fafc'}; color:${isSelected ? '#ffffff' : '#1e293b'}; box-shadow:${isSelected ? '0 2px 6px rgba(0,105,148,0.25)' : 'none'};">
+                            <button type="button" role="radio" aria-checked="${isSelected ? 'true' : 'false'}" class="ord-kind-btn ${isSelected ? 'is-selected' : ''}" data-kind="${opt.key}">
                                 <span>${tOrders(opt.label_en, opt.label_ko)}</span>
                             </button>
                         `;
@@ -3032,13 +3401,13 @@ function renderNewOrderTabHtml(customers) {
                 <!-- Populated dynamically by renderSalesOrderItemsListCard() -->
             </div>
 
-            <!-- Placeholder when a non-calculator order kind (#3 ~ #4) is selected -->
-            <div id="otherOrderKindPlaceholder" class="panel-card ${(calcSpecState.isAddNewOpened && calcSpecState.orderKind && calcSpecState.orderKind !== 'full_set' && calcSpecState.orderKind !== 'kit_only' && calcSpecState.orderKind !== 'parts' && calcSpecState.orderKind !== 'others') ? '' : 'hidden'}" style="background:#f8fafc; border:1px dashed #94a3b8; border-radius:8px; padding:18px 20px; color:#334155; font-size:13.5px;">
+            <!-- Placeholder when a non-calculator order kind (#3 Re-Service) is selected -->
+            <div id="otherOrderKindPlaceholder" class="panel-card ${(calcSpecState.isAddNewOpened && calcSpecState.orderKind && calcSpecState.orderKind !== 'full_set' && calcSpecState.orderKind !== 'kit_only' && calcSpecState.orderKind !== 'skin_only' && calcSpecState.orderKind !== 'parts' && calcSpecState.orderKind !== 'others') ? '' : 'hidden'}" style="background:#f8fafc; border:1px dashed #94a3b8; border-radius:8px; padding:18px 20px; color:#334155; font-size:13.5px;">
                 <strong id="otherOrderKindTitle" style="color:#0f172a;">
                     ${escapeOrdersHtml((ORDER_KIND_OPTIONS.find(o => o.key === calcSpecState.orderKind)?.label_en) || '')}
                 </strong>
                 <span style="margin-left:8px; color:#64748b;">
-                    ${tOrders('selected. (PRODUCT SPECIFICATION is activated for "Awning Full Set", "Kit Only", "Parts", or "Others".)', '선택됨. (현재 "1. 완제품", "2. 키트제품", "5. Parts (파트)", "6. Others (업그레이드)" 선택 시 입력 폼이 활성화됩니다.)')}
+                    ${tOrders('selected. (PRODUCT SPECIFICATION is activated for "Awning Full Set", "Kit Only", "Skin Only", "Parts", or "Others".)', '선택됨. (현재 "1. 완제품", "2. 키트제품", "4. 원단만(Skin Only)", "5. Parts (파트)", "6. Others (업그레이드)" 선택 시 입력 폼이 활성화됩니다.)')}
                 </span>
             </div>
 
@@ -3052,13 +3421,15 @@ function renderNewOrderTabHtml(customers) {
                 <!-- Populated dynamically by renderOthersUpgradePickerSection() -->
             </div>
 
-            <!-- Bottom Section: System Price Calculator + Product Spec & Job Sheet Builder (Activated for "Awning Full Set" and "Folding Arm Awning Kit Only") -->
-            <div id="productSpecFullSetSection" class="panel-card price-summary-card ${(calcSpecState.isAddNewOpened && (calcSpecState.orderKind === 'full_set' || calcSpecState.orderKind === 'kit_only')) ? '' : 'hidden'}" style="background:#fff; border:1px solid #cbd5e1; border-radius:10px; padding:18px 22px; box-shadow:0 2px 8px rgba(15,23,42,0.06);">
+            <!-- Bottom Section: System Price Calculator + Product Spec & Job Sheet Builder (Activated for "Awning Full Set", "Kit Only", and "Skin Only") -->
+            <div id="productSpecFullSetSection" class="panel-card price-summary-card ${(calcSpecState.isAddNewOpened && (calcSpecState.orderKind === 'full_set' || calcSpecState.orderKind === 'kit_only' || calcSpecState.orderKind === 'skin_only')) ? '' : 'hidden'}" style="background:#fff; border:1px solid #cbd5e1; border-radius:10px; padding:18px 22px; box-shadow:0 2px 8px rgba(15,23,42,0.06);">
                 <div style="padding-bottom:12px; margin-bottom:16px; border-bottom:1px solid #e2e8f0;">
                     <div id="productSpecSectionTitle" style="font-size:13.5px; font-weight:800; color:#0f172a; letter-spacing:0.2px;">
                         ${calcSpecState.orderKind === 'kit_only'
                             ? tOrders('PRODUCT SPECIFICATION & PRICE CALCULATOR (Folding Arm Awning Kit Only)', 'PRODUCT SPECIFICATION & PRICE CALCULATOR (Folding Arm Awning Kit Only)')
-                            : tOrders('PRODUCT SPECIFICATION & PRICE CALCULATOR (Awning Full Set)', 'PRODUCT SPECIFICATION & PRICE CALCULATOR (Awning Full Set)')
+                            : (calcSpecState.orderKind === 'skin_only'
+                                ? tOrders('PRODUCT SPECIFICATION & PRICE CALCULATOR (Awning Skin Only)', 'PRODUCT SPECIFICATION & PRICE CALCULATOR (Awning Skin Only)')
+                                : tOrders('PRODUCT SPECIFICATION & PRICE CALCULATOR (Awning Full Set)', 'PRODUCT SPECIFICATION & PRICE CALCULATOR (Awning Full Set)'))
                         }
                     </div>
                 </div>
@@ -3072,11 +3443,12 @@ function renderNewOrderTabHtml(customers) {
                         <div class="ord-step-block" style="margin-bottom:2px;">
                             <div class="ord-step-heading">STEP 1. SYSTEM</div>
                             <div id="calcCategoryTabs" style="display:flex; gap:8px; flex-wrap:wrap;">
-                                ${FULL_SET_CATEGORIES.map(catObj => {
+                                ${getDynamicFullSetCategories().map(catObj => {
                                     const hiddenInKit = calcSpecState.orderKind === 'kit_only' && catObj.key !== 'FAA';
+                                    const hiddenInSkin = calcSpecState.orderKind === 'skin_only' && catObj.key !== 'SKIN ONLY';
                                     return `
-                                        <button type="button" class="calc-cat-btn ord-sys-btn ${calcSpecState.category === catObj.key ? 'active' : ''} ${hiddenInKit ? 'hidden' : ''}" data-cat="${catObj.key}">
-                                            ${catObj.label}
+                                        <button type="button" class="calc-cat-btn ord-sys-btn ${calcSpecState.category === catObj.key ? 'active' : ''} ${(hiddenInKit || hiddenInSkin) ? 'hidden' : ''}" data-cat="${escapeOrdersHtml(catObj.key)}">
+                                            ${escapeOrdersHtml(catObj.label)}
                                         </button>
                                     `;
                                 }).join('')}
@@ -3330,9 +3702,89 @@ function renderCustomerFinderTable(queryOverride = null) {
     }).join('');
 }
 
+function ensureOrdersOverdueWdStyles() {
+    if (document.getElementById('ordersOverdueWdStyles')) return;
+    const style = document.createElement('style');
+    style.id = 'ordersOverdueWdStyles';
+    style.textContent = `
+        tr.sales-summary-row.sales-row-wd-overdue {
+            background: #ffedd5 !important;
+            border-left: 4px solid #f97316 !important;
+        }
+        tr.sales-summary-row.sales-row-wd-overdue:hover {
+            background: #fed7aa !important;
+        }
+        tr.sales-summary-row.sales-row-wd-overdue.is-expanded {
+            background: #fed7aa !important;
+        }
+        tr.sales-detail-row-wd-overdue {
+            background: #fff7ed !important;
+        }
+        [data-theme="dark-glass"] tr.sales-summary-row.sales-row-wd-overdue {
+            background: rgba(249, 115, 22, 0.22) !important;
+            border-left: 4px solid #fb923c !important;
+        }
+        [data-theme="dark-glass"] tr.sales-summary-row.sales-row-wd-overdue:hover,
+        [data-theme="dark-glass"] tr.sales-summary-row.sales-row-wd-overdue.is-expanded {
+            background: rgba(249, 115, 22, 0.32) !important;
+        }
+        [data-theme="dark-glass"] tr.sales-detail-row-wd-overdue {
+            background: rgba(249, 115, 22, 0.14) !important;
+        }
+    `;
+    document.head.appendChild(style);
+}
+
+function evaluateOrderOverdueWdLocal(order, allJobs) {
+    if (window.ERPState && typeof window.ERPState.evaluateOrderOverdueWd === 'function') {
+        return window.ERPState.evaluateOrderOverdueWd(order, allJobs);
+    }
+    const empty = { isOverdue: false, daysElapsed: 0, unissuedItemCount: 0, totalWdItems: 0, refDateYmd: '' };
+    if (!order) return empty;
+    const docUp = String(order.doc_type || 'QUOTE').trim().toUpperCase();
+    if (docUp !== 'ORDER' || (order.source === 'Portal' && order.portal_status === 'Pending Approval')) return empty;
+    const items = (Array.isArray(order.items) && order.items.length > 0) ? order.items : [order];
+    const isMulti = items.length > 1;
+    let totalWdItems = 0;
+    let unissuedItemCount = 0;
+    items.forEach((it) => {
+        if (!it) return;
+        const pc = String(it.product_code || '').trim().toUpperCase();
+        if (pc === 'OTHERS' || pc === 'PARTS') return;
+        totalWdItems += 1;
+        const jn = it.job_no || (!isMulti ? order.job_no : '');
+        if (!String(jn || '').trim()) unissuedItemCount += 1;
+    });
+    if (unissuedItemCount <= 0) return { isOverdue: false, daysElapsed: 0, unissuedItemCount: 0, totalWdItems, refDateYmd: '' };
+    const rawDt = order.ordered_at || order.order_date || order.created_at;
+    if (!rawDt) return { isOverdue: false, daysElapsed: 0, unissuedItemCount, totalWdItems, refDateYmd: '' };
+    let refDay = null;
+    const dmy = String(rawDt).trim().match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+    if (dmy) refDay = new Date(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1]));
+    else {
+        const p = new Date(rawDt);
+        if (!isNaN(p.getTime())) refDay = new Date(p.getFullYear(), p.getMonth(), p.getDate());
+    }
+    if (!refDay || isNaN(refDay.getTime())) return { isOverdue: false, daysElapsed: 0, unissuedItemCount, totalWdItems, refDateYmd: '' };
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const daysElapsed = Math.floor((todayStart.getTime() - refDay.getTime()) / 86400000);
+    return { isOverdue: daysElapsed >= 2, daysElapsed, unissuedItemCount, totalWdItems, refDateYmd: '' };
+}
+
 function renderOrderListTabHtml(orders) {
+    ensureOrdersOverdueWdStyles();
     const allJobs = getJobsList();
     const allSalesList = Array.isArray(orders) ? orders : [];
+
+    const overdueMap = new Map();
+    let overdueWdCount = 0;
+    allSalesList.forEach(o => {
+        const key = String(o.id ?? o.order_no ?? o.sales_no ?? '');
+        const info = evaluateOrderOverdueWdLocal(o, allJobs);
+        overdueMap.set(key, info);
+        if (info.isOverdue) overdueWdCount += 1;
+    });
 
     const countByType = {
         ALL: allSalesList.length,
@@ -3340,13 +3792,20 @@ function renderOrderListTabHtml(orders) {
         QUOTE: allSalesList.filter(o => String(o.doc_type || 'QUOTE').trim().toUpperCase() === 'QUOTE').length,
         INVOICE: allSalesList.filter(o => String(o.doc_type || 'QUOTE').trim().toUpperCase() === 'INVOICE').length,
         PENDING: allSalesList.filter(o => String(o.doc_type || 'QUOTE').trim().toUpperCase() === 'PENDING').length,
+        OVERDUE_WD: overdueWdCount,
         PORTAL: allSalesList.filter(o => o.source === 'Portal').length
     };
 
     const filtered = allSalesList.filter(o => {
         if (ordersFilterSource !== 'ALL' && o.source !== ordersFilterSource) return false;
         const oDocType = String(o.doc_type || 'QUOTE').trim().toUpperCase();
-        if (ordersFilterDocType !== 'ALL' && oDocType !== ordersFilterDocType) return false;
+        if (ordersFilterDocType === 'OVERDUE_WD') {
+            const oKey = String(o.id ?? o.order_no ?? o.sales_no ?? '');
+            const ov = overdueMap.get(oKey);
+            if (!ov || !ov.isOverdue) return false;
+        } else if (ordersFilterDocType !== 'ALL' && oDocType !== ordersFilterDocType) {
+            return false;
+        }
         const itemCodes = Array.isArray(o.items) && o.items.length > 0
             ? o.items.map(it => it.product_code)
             : [o.product_code];
@@ -3377,8 +3836,11 @@ function renderOrderListTabHtml(orders) {
             || (Boolean(order?.invoice_date) && String(order.invoice_date).trim() !== '' && String(order.invoice_date).trim() !== '-');
 
         if (!job) {
+            const itemFabDone = Boolean(item?.fabric_completed);
+            const itemFabOrdered = !itemFabDone && (String(item?.fabric_status || '').toLowerCase() === 'ordered' || Boolean(item?.fabric_ordered));
             return {
-                fabric: Boolean(item?.fabric_completed),
+                fabric: itemFabDone,
+                fabricOrdered: itemFabOrdered,
                 cutting: Boolean(item?.cutting_completed),
                 coating: Boolean(item?.coating_completed),
                 assemble: Boolean(item?.assemble_completed),
@@ -3402,8 +3864,11 @@ function renderOrderListTabHtml(orders) {
         const assembleDone = job.assemble_completed === true
             || (job.assemble_completed !== false && !activeStages.includes('Assemble') && isPostAssemble);
 
+        const fabricOrdered = !fabricDone && !isLouvre && (String(job.fabric_status || '').toLowerCase() === 'ordered' || Boolean(job.fabric_ordered));
+
         return {
             fabric: fabricDone,
+            fabricOrdered,
             cutting: cuttingDone,
             coating: coatingDone,
             assemble: assembleDone,
@@ -3414,20 +3879,30 @@ function renderOrderListTabHtml(orders) {
     const renderStageProgressBoxesHtml = (flagsList) => {
         const list = Array.isArray(flagsList) && flagsList.length > 0
             ? flagsList
-            : [{ fabric: false, cutting: false, coating: false, assemble: false, invoice: false }];
+            : [{ fabric: false, fabricOrdered: false, cutting: false, coating: false, assemble: false, invoice: false }];
         const total = list.length;
 
         const boxesHtml = STAGE_PROGRESS_STEPS.map((step, idx) => {
             const doneCount = list.filter(f => Boolean(f && f[step.key])).length;
+            const orderedCount = step.key === 'fabric'
+                ? list.filter(f => Boolean(f && !f.fabric && f.fabricOrdered)).length
+                : 0;
             const isAllDone = doneCount === total && total > 0;
             const isPartial = doneCount > 0 && doneCount < total;
+            const isFabricOrderedOnly = step.key === 'fabric' && doneCount === 0 && orderedCount > 0;
             const fillBg = isAllDone
                 ? step.color
-                : (isPartial ? `linear-gradient(135deg, ${step.color} 50%, #e2e8f0 50%)` : 'transparent');
+                : (isPartial
+                    ? `linear-gradient(135deg, ${step.color} 50%, #e2e8f0 50%)`
+                    : (isFabricOrderedOnly ? 'linear-gradient(135deg, #f59e0b 50%, #fef3c7 50%)' : 'transparent'));
             const tipText = total > 1
-                ? `${step.label}: ${doneCount}/${total} ${isAllDone ? 'Completed' : (isPartial ? 'Partial' : 'Pending')}`
-                : `${step.label}: ${isAllDone ? 'Completed' : 'Pending'}`;
-            return `<span title="${escapeOrdersHtml(tipText)}" style="display:inline-flex; align-items:center; justify-content:center; width:17px; height:17px; box-sizing:border-box; border:1px solid #94a3b8; background:#ffffff; padding:1.5px; ${idx > 0 ? 'margin-left:-1px;' : ''}"><span style="display:block; width:100%; height:100%; background:${fillBg};"></span></span>`;
+                ? (isFabricOrderedOnly
+                    ? `Fabric: Ordered (${orderedCount}/${total})`
+                    : `${step.label}: ${doneCount}/${total} ${isAllDone ? 'Completed' : (isPartial ? 'Partial' : 'Pending')}`)
+                : (isFabricOrderedOnly
+                    ? 'Fabric: Ordered'
+                    : `${step.label}: ${isAllDone ? 'Completed' : (step.key === 'fabric' ? 'Not yet' : 'Pending')}`);
+            return `<span title="${escapeOrdersHtml(tipText)}" style="display:inline-flex; align-items:center; justify-content:center; width:17px; height:17px; box-sizing:border-box; border:1px solid ${isFabricOrderedOnly ? '#d97706' : '#94a3b8'}; background:#ffffff; padding:1.5px; ${idx > 0 ? 'margin-left:-1px;' : ''}"><span style="display:block; width:100%; height:100%; background:${fillBg};"></span></span>`;
         }).join('');
 
         return `<div class="erp-stage-progress-bar" style="display:inline-flex; align-items:center; vertical-align:middle;">${boxesHtml}</div>`;
@@ -3523,6 +3998,8 @@ function renderOrderListTabHtml(orders) {
         });
 
         const issuedCount = itemResolvedList.filter(r => Boolean(r.itemJobNo)).length;
+        const wdOverdueInfo = overdueMap.get(orderKey) || evaluateOrderOverdueWdLocal(o, allJobs);
+        const isOverdueWdRow = Boolean(wdOverdueInfo && wdOverdueInfo.isOverdue);
         let singleLineWdHtml = '';
         const singleLineStageHtml = renderStageProgressBoxesHtml(itemResolvedList.map(r => r.stageFlags));
         const xeroBadgeHtml = renderXeroCellHtml(o);
@@ -3530,6 +4007,8 @@ function renderOrderListTabHtml(orders) {
             const r0 = itemResolvedList[0];
             if (r0.itemJobNo) {
                 singleLineWdHtml = `<span class="card-id-code" style="background:#ecfdf5; color:#047857; font-size:11.5px; padding:2px 6px;">${escapeOrdersHtml(r0.itemJobNo)}</span>`;
+            } else if (isOverdueWdRow) {
+                singleLineWdHtml = `<span class="badge" style="background:#ea580c; color:#ffffff; border:1px solid #c2410c; font-weight:800; font-size:10.5px; padding:2px 6px; white-space:nowrap;" title="${tOrders(`Ordered ${wdOverdueInfo.daysElapsed} days ago — W/D still unissued`, `오더 전환 후 ${wdOverdueInfo.daysElapsed}일 경과 — 작업지시서 미생성`)}">${tOrders(`Unissued (+${wdOverdueInfo.daysElapsed}d)`, `미생성 (+${wdOverdueInfo.daysElapsed}일)`)}</span>`;
             } else if (isOrderType) {
                 singleLineWdHtml = `<span class="badge" style="background:#fef3c7; color:#b45309; font-size:10.5px; padding:2px 6px; white-space:nowrap;">${tOrders('Unissued', '미발행')}</span>`;
             } else {
@@ -3538,6 +4017,8 @@ function renderOrderListTabHtml(orders) {
         } else {
             if (issuedCount === orderItems.length) {
                 singleLineWdHtml = `<span class="badge" style="background:#dcfce7; color:#166534; border:1px solid #86efac; font-weight:800; font-size:10.5px; padding:2px 6px; white-space:nowrap;" title="${tOrders(`Issued ${issuedCount}/${orderItems.length}`, `발행 ${issuedCount}/${orderItems.length}`)}">✓ ${issuedCount}/${orderItems.length}</span>`;
+            } else if (isOverdueWdRow) {
+                singleLineWdHtml = `<span class="badge" style="background:#ea580c; color:#ffffff; border:1px solid #c2410c; font-weight:800; font-size:10.5px; padding:2px 6px; white-space:nowrap;" title="${tOrders(`Ordered ${wdOverdueInfo.daysElapsed} days ago — ${wdOverdueInfo.unissuedItemCount} item(s) missing W/D`, `오더 전환 후 ${wdOverdueInfo.daysElapsed}일 경과 — ${wdOverdueInfo.unissuedItemCount}개 품목 작업지시서 미생성`)}">${issuedCount}/${orderItems.length} (+${wdOverdueInfo.daysElapsed}d)</span>`;
             } else if (issuedCount > 0) {
                 singleLineWdHtml = `<span class="badge" style="background:#dbeafe; color:#1e40af; border:1px solid #93c5fd; font-weight:800; font-size:10.5px; padding:2px 6px; white-space:nowrap;" title="${tOrders(`Issued ${issuedCount}/${orderItems.length}`, `부분 ${issuedCount}/${orderItems.length}`)}">⚡ ${issuedCount}/${orderItems.length}</span>`;
             } else if (isOrderType) {
@@ -3614,6 +4095,10 @@ function renderOrderListTabHtml(orders) {
                                 const it = r.it;
                                 const modelLabel = it.product_model ? `${it.product_code} — ${it.product_model}` : (it.product_code || 'FAA');
                                 const extraDetails = [
+                                    it.wa_spec_summary || '',
+                                    it.wa_options ? `Options: ${it.wa_options}` : '',
+                                    it.skin_spec_summary || '',
+                                    it.skin_options ? `Options: ${it.skin_options}` : '',
                                     it.valance_summary || '',
                                     it.led_summary && it.led_summary !== 'None' && it.led_summary !== 'No LED' ? `LED: ${it.led_summary}` : '',
                                     it.sensors_summary ? `Sensors: ${it.sensors_summary}` : '',
@@ -3621,8 +4106,9 @@ function renderOrderListTabHtml(orders) {
                                     it.notes ? `Note: ${it.notes}` : ''
                                 ].filter(Boolean).join(' · ');
 
+                                const isItemOverdueWd = isOverdueWdRow && !r.itemJobNo && it.product_code !== 'Others' && it.product_code !== 'Parts';
                                 return `
-                                    <tr>
+                                    <tr class="${isItemOverdueWd ? 'sales-detail-row-wd-overdue' : ''}">
                                         <td style="padding:8px 10px; font-weight:800; color:#334155;">#${r.idx + 1}</td>
                                         <td style="padding:8px 10px; font-weight:800; color:#1e40af;">${escapeOrdersHtml(modelLabel)}</td>
                                         <td style="padding:8px 10px; font-family:'Consolas',monospace; font-weight:700; white-space:nowrap;">
@@ -3687,7 +4173,7 @@ function renderOrderListTabHtml(orders) {
         ` : '';
 
         return `
-            <tr class="sales-summary-row" data-order-id="${escapeOrdersHtml(orderKey)}" title="${tOrders('Click row to expand/collapse item details', '클릭하면 세부 작업 내역이 펼쳐지거나 접힙니다')}" style="cursor:pointer; border-left: 4px solid ${docTheme.rowBorder}; background:${isExpanded ? '#eff6ff' : '#ffffff'}; transition:background 0.12s ease;">
+            <tr class="sales-summary-row ${isOverdueWdRow ? 'sales-row-wd-overdue' : ''} ${isExpanded ? 'is-expanded' : ''}" data-order-id="${escapeOrdersHtml(orderKey)}" title="${isOverdueWdRow ? tOrders(`W/D Unissued (+${wdOverdueInfo.daysElapsed} days since ORDER) — Click to expand details`, `오더 전환 후 +${wdOverdueInfo.daysElapsed}일 경과 작업지시서 미생성 — 클릭하여 상세 보기`) : tOrders('Click row to expand/collapse item details', '클릭하면 세부 작업 내역이 펼쳐지거나 접힙니다')}" style="cursor:pointer; border-left: 4px solid ${isOverdueWdRow ? '#f97316' : docTheme.rowBorder}; background:${isOverdueWdRow ? (isExpanded ? '#fed7aa' : '#ffedd5') : (isExpanded ? '#eff6ff' : '#ffffff')}; transition:background 0.12s ease;">
                 <td style="white-space:nowrap;">
                     <div style="display:inline-flex; align-items:center; gap:5px;">
                         <span style="font-size:10px; color:${isExpanded ? '#1d4ed8' : '#64748b'}; font-weight:900; width:10px; display:inline-block;">${isExpanded ? '▼' : '▶'}</span>
@@ -3752,6 +4238,11 @@ function renderOrderListTabHtml(orders) {
                 <button type="button" class="btn-mini btn-quick-doctype-filter" data-doctype="PENDING" style="font-weight:800; background:${ordersFilterDocType === 'PENDING' ? '#b45309' : '#fef3c7'}; color:${ordersFilterDocType === 'PENDING' ? '#fff' : '#92400e'}; border-color:#fbbf24;">
                     PENDING (${countByType.PENDING})
                 </button>
+                ${countByType.OVERDUE_WD > 0 ? `
+                <button type="button" class="btn-mini btn-quick-doctype-filter" data-doctype="OVERDUE_WD" style="font-weight:800; background:${ordersFilterDocType === 'OVERDUE_WD' ? '#ea580c' : '#ffedd5'}; color:${ordersFilterDocType === 'OVERDUE_WD' ? '#fff' : '#c2410c'}; border-color:#fb923c;">
+                    🟠 ${tOrders('W/D +2d Overdue', 'W/D +2일 미생성')} (${countByType.OVERDUE_WD})
+                </button>
+                ` : ''}
             </div>
             <div style="font-size:12.5px; color:#334155;">
                 ${tOrders('Showing:', '조회 건수:')} <strong>${filtered.length}</strong> / ${countByType.ALL} ·
@@ -3771,6 +4262,7 @@ function renderOrderListTabHtml(orders) {
                     <option value="QUOTE" ${ordersFilterDocType === 'QUOTE' ? 'selected' : ''}>QUOTE (Purple)</option>
                     <option value="INVOICE" ${ordersFilterDocType === 'INVOICE' ? 'selected' : ''}>INVOICE (Green)</option>
                     <option value="PENDING" ${ordersFilterDocType === 'PENDING' ? 'selected' : ''}>PENDING (Amber)</option>
+                    <option value="OVERDUE_WD" ${ordersFilterDocType === 'OVERDUE_WD' ? 'selected' : ''}>W/D +2d Overdue (Orange)</option>
                 </select>
                 <select id="ordersSourceFilter" class="form-select">
                     <option value="ALL" ${ordersFilterSource === 'ALL' ? 'selected' : ''}>${tOrders('All Sources (Internal + Portal)', '모든 접수처 (내부+포탈)')}</option>
@@ -3929,6 +4421,20 @@ function getOrderedPowderCoatEntries(db) {
         });
 }
 
+function isWindowVerandahModel(modelKey, product) {
+    const mk = String(modelKey || '').toLowerCase();
+    const nm = String(product?.name || '').toLowerCase();
+    const wt = String(product?.windowType || '').toLowerCase();
+    return wt === 'verandah' || mk === 'window_verandah_straight_drop' || nm.includes('verandah') || nm.includes('straight drop');
+}
+
+function isWindowLockarmModel(modelKey, product) {
+    const mk = String(modelKey || '').toLowerCase();
+    const nm = String(product?.name || '').toLowerCase();
+    const wt = String(product?.windowType || '').toLowerCase();
+    return wt === 'lockarm' || mk.includes('lockarm') || nm.includes('lockarm');
+}
+
 function formatPillBtnLabel(raw) {
     return String(raw || '')
         .replace(/\s*\([^)]*\)/g, '')
@@ -3945,11 +4451,20 @@ function renderCalcSpecControls() {
     if (s.orderKind === 'kit_only') {
         s.category = 'FAA';
         s.supplyType = 'kit';
+    } else if (s.orderKind === 'skin_only') {
+        s.category = 'SKIN ONLY';
     } else if (s.category === 'FAA') {
         s.supplyType = 'complete';
     }
     const prodKey = getCurrentCalcProductKey();
-    const product = db.products[prodKey] || db.products.titan_open;
+    const categoryProducts = Object.entries(db.products || {}).filter(([, p]) => p && p.category === s.category && !p.hidden);
+    const product = (db.products[prodKey] && !db.products[prodKey].hidden)
+        ? db.products[prodKey]
+        : ((categoryProducts[0] && categoryProducts[0][1]) || Object.values(db.products || {}).find(p => p && !p.hidden) || Object.values(db.products || {})[0]);
+    if (!product) {
+        container.innerHTML = `<div style="padding:18px; border:1px dashed #cbd5e1; border-radius:8px; color:#64748b; text-align:center;">No products registered in this category yet. Add products in Settings → 1. Product Lines & Pricing.</div>`;
+        return;
+    }
     const pcOtherTypes = ['Duralloy', 'Duratec', 'Protexture'];
     if (!pcOtherTypes.includes(s.pcOtherType)) s.pcOtherType = 'Duralloy';
     if (s.controlSide !== 'Left' && s.controlSide !== 'Right') s.controlSide = 'Right';
@@ -3958,15 +4473,32 @@ function renderCalcSpecControls() {
     // FAA DEDICATED STEP-BY-STEP LAYOUT (Matches Reference UI)
     // =========================================================
     if (s.category === 'FAA') {
-        const faaModels = [
-            { key: 'titan_open', label: 'TITAN - OPEN' },
-            { key: 'titan_trendy', label: 'TITAN - TRENDY' },
-            { key: 'family_complete', label: 'FAMILY' },
-            { key: 'family_flex', label: 'FAMILY FLEX' },
-            { key: 'family_basic', label: 'FAMILY BASIC' },
-            { key: 'family_kompakt_c', label: 'KOMPAKT' },
-            { key: 'millennium', label: 'MILLENNIUM' }
+        const preferredFaaOrder = [
+            'titan_open',
+            'titan_trendy',
+            'family_complete',
+            'family_flex',
+            'family_basic',
+            'family_kompakt_c',
+            'millennium'
         ];
+        const faaEntries = Object.entries(db.products || {}).filter(([, p]) => p && p.category === 'FAA' && !p.hidden);
+        faaEntries.sort(([a], [b]) => {
+            const ia = preferredFaaOrder.indexOf(a);
+            const ib = preferredFaaOrder.indexOf(b);
+            if (ia !== -1 && ib !== -1) return ia - ib;
+            if (ia !== -1) return -1;
+            if (ib !== -1) return 1;
+            return a.localeCompare(b);
+        });
+        const faaModels = faaEntries.map(([key, p]) => ({
+            key,
+            label: String(p.name || key).toUpperCase()
+        }));
+        if (faaModels.length > 0 && !faaModels.some(m => m.key === s.faaModel)) {
+            s.faaModel = faaModels[0].key;
+        }
+        const activeFaaProd = db.products[s.faaModel] || product;
 
         const isKit = s.supplyType === 'kit';
 
@@ -3984,7 +4516,7 @@ function renderCalcSpecControls() {
         const isPcOthers = s.pcColour === 'other_durolly';
 
         // Operation & Motor Brand pill order: Becker, Somfy, ACE, Alpha
-        const activeMotors = getActiveMotorsForCalc(product);
+        const activeMotors = getActiveMotorsForCalc(activeFaaProd);
         const preferredMotorOrder = ['becker', 'somfy', 'ace', 'alpha'];
         const motorKeys = [
             ...preferredMotorOrder.filter(k => activeMotors[k]),
@@ -3993,24 +4525,27 @@ function renderCalcSpecControls() {
         if (!motorKeys.includes(s.motorKey)) s.motorKey = motorKeys[0] || 'somfy';
         if (s.operation !== 'manual' && s.operation !== 'motorised') s.operation = 'motorised';
 
-        if (!['none', 'arm_led', 'maxi_led'].includes(s.faaLed)) s.faaLed = 'none';
-        const hasTray = Boolean(product.fabricTray);
-        const sensorsList = s.operation === 'motorised' ? getActiveSensorsForCalc(product, s.motorKey) : [];
+        sanitizeFaaLedState(s);
+        const faaLedFlags = getFaaLedFlags(s.faaLed);
+        const hasTray = Boolean(activeFaaProd.fabricTray);
+        const sensorsList = s.operation === 'motorised' ? getActiveSensorsForCalc(activeFaaProd, s.motorKey) : [];
         const faaLedOptions = [
             { val: 'none', label: 'NONE' },
             { val: 'arm_led', label: 'ARM LED' },
             { val: 'maxi_led', label: 'MAXI LED' }
         ];
 
-        // FAA Projection selectable options (1600 / 2100 / 2600 / 3100 / 3600 / 4100 mm) & Arm Length (Projection - 100 mm)
-        const faaProjChoices = [1600, 2100, 2600, 3100, 3600, 4100];
-        const modelSupportedProjs = (product.projections || []).filter(p => faaProjChoices.includes(p));
-        const activeFaaProjs = modelSupportedProjs.length > 0 ? modelSupportedProjs : faaProjChoices;
-        if (!activeFaaProjs.includes(Number(s.dropMm))) {
-            const curDrop = Number(s.dropMm) || 2600;
-            s.dropMm = activeFaaProjs.find(p => p >= curDrop) || activeFaaProjs[activeFaaProjs.length - 1] || 2600;
+        // FAA Projection selectable options (standard 1600~4100mm merged with any custom model projections)
+        const baseFaaProjs = [1600, 2100, 2600, 3100, 3600, 4100];
+        const modelProjsClean = (activeFaaProd.projections || []).map(Number).filter(n => !isNaN(n) && n > 0);
+        const faaProjChoices = Array.from(new Set([...baseFaaProjs, ...modelProjsClean])).sort((a, b) => a - b);
+        const activeFaaProjs = modelProjsClean.length > 0 ? modelProjsClean : baseFaaProjs;
+        const hasFaaDrop = s.dropMm !== '' && s.dropMm !== null && s.dropMm !== undefined && Number(s.dropMm) > 0;
+        if (hasFaaDrop && !activeFaaProjs.includes(Number(s.dropMm))) {
+            s.dropMm = '';
         }
-        const faaArmLengthMm = Math.max(0, Number(s.dropMm) - 100);
+        const selectedFaaDrop = (s.dropMm !== '' && Number(s.dropMm) > 0) ? Number(s.dropMm) : 0;
+        const faaArmLengthMm = selectedFaaDrop > 0 ? Math.max(0, selectedFaaDrop - 100) : null;
 
         container.innerHTML = `
             <div style="display:flex; flex-direction:column;">
@@ -4049,23 +4584,24 @@ function renderCalcSpecControls() {
                         <!-- Row 1: Width | Projection (Select) | Arm Length (Proj - 100mm) | Qty -->
                         <div style="display:grid; grid-template-columns: minmax(150px, 1fr) minmax(175px, 1.15fr) minmax(145px, 0.95fr) 105px; gap:14px; align-items:end; width:100%;">
                             <div>
-                                <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Width (mm)</label>
-                                <input type="number" id="ordWidthMm" min="500" max="15000" step="10" value="${s.widthMm}" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:700; color:#0f172a;">
+                                <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Width (mm) <span class="req">*</span></label>
+                                <input type="number" id="ordWidthMm" required min="500" max="15000" step="10" value="${formatDimInputVal(s.widthMm)}" placeholder="${tOrders('Required (mm)', '필수 입력 (mm)')}" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:700; color:#0f172a;">
                             </div>
                             <div>
-                                <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Projection (mm)</label>
-                                <select id="ordDropMm" class="form-select" style="width:100%; padding:8px 12px; font-size:13.5px; font-weight:700; color:#0f172a;">
+                                <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Projection (mm) <span class="req">*</span></label>
+                                <select id="ordDropMm" required class="form-select" style="width:100%; padding:8px 12px; font-size:13.5px; font-weight:700; color:${selectedFaaDrop > 0 ? '#0f172a' : '#64748b'};">
+                                    <option value="" ${selectedFaaDrop === 0 ? 'selected' : ''}>${tOrders('-- Select Projection (mm) --', '-- 돌출 선택 (필수) --')}</option>
                                     ${faaProjChoices.map(p => {
                                         const armLen = p - 100;
                                         const supported = activeFaaProjs.includes(p);
-                                        return `<option value="${p}" ${Number(s.dropMm) === p ? 'selected' : ''} ${!supported ? 'disabled' : ''}>${p} mm (Arm: ${armLen} mm)${!supported ? ' — N/A' : ''}</option>`;
+                                        return `<option value="${p}" ${selectedFaaDrop === p ? 'selected' : ''} ${!supported ? 'disabled' : ''}>${p} mm (Arm: ${armLen} mm)${!supported ? ' — N/A' : ''}</option>`;
                                     }).join('')}
                                 </select>
                             </div>
                             <div>
                                 <label style="display:block; font-size:11.5px; font-weight:700; color:#1e40af; margin-bottom:5px;">Arm Length (mm)</label>
                                 <div id="ordFaaArmLengthBox" style="width:100%; padding:8px 12px; border:1px solid #93c5fd; border-radius:6px; font-size:13.5px; font-weight:800; background:#eff6ff; color:#1d4ed8; display:flex; align-items:center; justify-content:space-between;">
-                                    <span>${faaArmLengthMm} mm</span>
+                                    <span>${faaArmLengthMm !== null ? `${faaArmLengthMm} mm` : '-'}</span>
                                     <span style="font-size:11px; font-weight:600; color:#3b82f6;">(-100mm)</span>
                                 </div>
                             </div>
@@ -4195,17 +4731,18 @@ function renderCalcSpecControls() {
                 <div class="ord-step-block" style="border-bottom:none; padding-bottom:2px; margin-bottom:0;">
                     <div class="ord-step-heading">STEP 5. OPTIONS</div>
                     <div style="display:flex; flex-direction:column; gap:12px;">
-                        <div style="display:flex; flex-wrap:wrap; align-items:flex-end; gap:18px;">
+                        <div style="display:flex; flex-wrap:wrap; align-items:flex-start; gap:18px;">
                             <div>
                                 <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">LED Lighting</label>
-                                <div role="radiogroup" aria-label="LED Lighting" style="display:flex; flex-wrap:wrap; gap:8px;">
+                                <div role="group" aria-label="LED Lighting" style="display:flex; flex-wrap:wrap; gap:8px;">
                                     ${faaLedOptions.map(opt => {
-                                        const isSelected = s.faaLed === opt.val;
+                                        const isSelected = opt.val === 'none'
+                                            ? s.faaLed === 'none'
+                                            : (opt.val === 'arm_led' ? faaLedFlags.arm : faaLedFlags.maxi);
                                         return `
                                             <button
                                                 type="button"
-                                                role="radio"
-                                                aria-checked="${isSelected ? 'true' : 'false'}"
+                                                aria-pressed="${isSelected ? 'true' : 'false'}"
                                                 class="ord-pill-btn calc-faa-led-btn ${isSelected ? 'active' : ''}"
                                                 data-led="${opt.val}"
                                                 style="min-width:104px;"
@@ -4215,6 +4752,7 @@ function renderCalcSpecControls() {
                                         `;
                                     }).join('')}
                                 </div>
+                                <div id="calcFaaLedHintBox">${buildFaaLedHintHtml(s)}</div>
                             </div>
                             ${hasTray ? `
                                 <div style="border-left:1px solid #cbd5e1; padding-left:18px;">
@@ -4271,6 +4809,229 @@ function renderCalcSpecControls() {
     }
 
     // =========================================================
+    // SKIN ONLY DEDICATED LAYOUT (OZTECH SKIN / FAA SKIN / GENIUS SKIN / WA SKIN)
+    // =========================================================
+    if (s.category === 'SKIN ONLY') {
+        const skinModels = (Array.isArray(db.skinOnlyModels) && db.skinOnlyModels.length > 0)
+            ? db.skinOnlyModels
+            : [
+                { key: 'skin_oztech', name: 'OZTECH SKIN' },
+                { key: 'skin_faa', name: 'FAA SKIN' },
+                { key: 'skin_genius', name: 'GENIUS SKIN' },
+                { key: 'skin_wa', name: 'WA SKIN' }
+            ];
+        if (!skinModels.some(m => m.key === s.skinModel)) {
+            s.skinModel = skinModels[0]?.key || 'skin_oztech';
+        }
+        const activeSkinProd = db.products[s.skinModel] || product;
+        const skinType = String(activeSkinProd?.skinType || '').toLowerCase()
+            || (s.skinModel.includes('oztech') ? 'oztech'
+                : (s.skinModel.includes('faa') ? 'faa'
+                    : (s.skinModel.includes('genius') ? 'genius' : 'wa')));
+
+        const isOzSkin = skinType === 'oztech';
+        const isFaaSkin = skinType === 'faa';
+        const isGeniusSkin = skinType === 'genius';
+        const isWaSkin = skinType === 'wa';
+
+        const fabricEntries = isOzSkin
+            ? Object.entries(db.oztechFabrics || {})
+            : (isFaaSkin
+                ? Object.entries(db.fabrics || {}).filter(([, fv]) => String(fv.category || '').trim().toLowerCase() === 'acrylic')
+                : Object.entries(db.fabrics || {}));
+        const finalFabEntries = fabricEntries.length > 0 ? fabricEntries : Object.entries(db.fabrics || {});
+        if (!finalFabEntries.some(([fk]) => fk === s.fabricKey)) {
+            s.fabricKey = finalFabEntries[0]?.[0] || (isOzSkin ? 'oz_solscape' : 'solscape');
+        }
+
+        const skinValVal = ['NONE', 'Straight', 'Scallop'].includes(s.skinValance) ? s.skinValance : 'NONE';
+        const showSkinValLen = (isFaaSkin || isWaSkin) && skinValVal !== 'NONE';
+        const systemSizeNoticeHtml = (isOzSkin || isGeniusSkin)
+            ? `<div style="padding:7px 12px; border-radius:6px; background:#fef2f2; border:1px solid #fecaca; color:#dc2626; font-size:12.5px; font-weight:800; display:flex; align-items:center; gap:6px;">
+                   <span>⚠️ Please input the system size, not fabric size.</span>
+               </div>`
+            : '';
+
+        let detailsRowsHtml = '';
+        if (isOzSkin) {
+            detailsRowsHtml = `
+                ${systemSizeNoticeHtml}
+                <!-- Row 1 (OZTECH SKIN): Width | Front Height | Back Height | Projection | Qty -->
+                <div style="display:grid; grid-template-columns: repeat(4, minmax(110px, 1fr)) 78px; gap:12px; align-items:end; width:100%;">
+                    <div>
+                        <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Width (mm) <span class="req">*</span></label>
+                        <input type="number" id="ordWidthMm" required min="500" max="15000" step="10" value="${formatDimInputVal(s.widthMm)}" placeholder="${tOrders('Required', '필수')}" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:700; color:#0f172a;">
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Front Height (mm)</label>
+                        <input type="number" id="ordOzFrontHeightMm" min="0" max="15000" step="10" value="${escapeOrdersHtml(s.oztechFrontHeightMm || '')}" placeholder="0" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:700; color:#0f172a;">
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Back Height (mm)</label>
+                        <input type="number" id="ordOzBackHeightMm" min="0" max="15000" step="10" value="${escapeOrdersHtml(s.oztechBackHeightMm || '')}" placeholder="0" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:700; color:#0f172a;">
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Projection (mm) <span class="req">*</span></label>
+                        <input type="number" id="ordDropMm" required min="500" max="20000" step="10" value="${formatDimInputVal(s.dropMm)}" placeholder="${tOrders('Required', '필수')}" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:700; color:#0f172a;">
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Qty</label>
+                        <input type="number" id="ordQty" min="1" max="100" step="1" value="${s.qty}" style="width:100%; padding:8px 8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:700; color:#0f172a; text-align:center;">
+                    </div>
+                </div>
+
+                <!-- Row 2 (OZTECH SKIN): Fabric | Fabric Colour | Lighting | Back Flap -->
+                <div style="display:grid; grid-template-columns: minmax(190px, 1.25fr) minmax(170px, 1.1fr) 130px 115px; gap:12px; align-items:end; width:100%;">
+                    <div>
+                        <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Fabric ($/sqm)</label>
+                        <select id="calcFabricSelect" class="form-select" style="width:100%; padding:8px 10px; font-size:13px;">
+                            ${finalFabEntries.map(([fk, fv]) => `<option value="${fk}" ${s.fabricKey === fk ? 'selected' : ''}>[${escapeOrdersHtml(fv.category)}] ${escapeOrdersHtml(fv.name)} (+$${fv.rate}/m²)</option>`).join('')}
+                        </select>
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Fabric Colour</label>
+                        <input type="text" id="calcFabricCodeInput" value="${escapeOrdersHtml(s.fabricCode || '')}" placeholder="${tOrders('Enter Fabric Colour / Code...', '원단 컬러 / 코드 입력...')}" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; background:#ffffff; color:#0f172a;">
+                    </div>
+                    <div>
+                        <label for="calcSkinLightingSelect" style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Lighting</label>
+                        <select id="calcSkinLightingSelect" class="form-select" style="width:100%; padding:8px 10px; font-size:13px; font-weight:700;">
+                            ${['No', 'Yes', 'UNILED', 'MAXI LED'].map(opt => `<option value="${opt}" ${(s.skinLighting || 'No') === opt ? 'selected' : ''}>${opt}</option>`).join('')}
+                        </select>
+                    </div>
+                    <div>
+                        <label for="calcSkinBackFlapSelect" style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Back Flap</label>
+                        <select id="calcSkinBackFlapSelect" class="form-select" style="width:100%; padding:8px 10px; font-size:13px; font-weight:700;">
+                            ${['No', 'Yes'].map(opt => `<option value="${opt}" ${(s.skinBackFlap || 'No') === opt ? 'selected' : ''}>${opt}</option>`).join('')}
+                        </select>
+                    </div>
+                </div>
+            `;
+        } else if (isGeniusSkin) {
+            detailsRowsHtml = `
+                ${systemSizeNoticeHtml}
+                <!-- Row 1 (GENIUS SKIN): Type | Width | Drop | Qty -->
+                <div style="display:grid; grid-template-columns: minmax(150px, 1fr) minmax(135px, 1fr) minmax(135px, 1fr) 90px; gap:12px; align-items:end; width:100%;">
+                    <div>
+                        <label for="calcSkinGeniusTypeSelect" style="display:block; font-size:11.5px; font-weight:700; color:#1e40af; margin-bottom:5px;">Type</label>
+                        <select id="calcSkinGeniusTypeSelect" class="form-select" style="width:100%; padding:8px 10px; font-size:13px; font-weight:800; border-color:#93c5fd; background:#f8fbff;">
+                            ${['PIVOT', 'ZIP', 'FLEXI ZIP', 'WIRE GUIDE', 'DROP'].map(gt => `<option value="${gt}" ${(s.skinGeniusType || 'PIVOT') === gt ? 'selected' : ''}>${gt}</option>`).join('')}
+                        </select>
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Width (mm) <span class="req">*</span></label>
+                        <input type="number" id="ordWidthMm" required min="500" max="15000" step="10" value="${formatDimInputVal(s.widthMm)}" placeholder="${tOrders('Required', '필수')}" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:700; color:#0f172a;">
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Drop (mm) <span class="req">*</span></label>
+                        <input type="number" id="ordDropMm" required min="500" max="20000" step="10" value="${formatDimInputVal(s.dropMm)}" placeholder="${tOrders('Required', '필수')}" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:700; color:#0f172a;">
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Qty</label>
+                        <input type="number" id="ordQty" min="1" max="100" step="1" value="${s.qty}" style="width:100%; padding:8px 8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:700; color:#0f172a; text-align:center;">
+                    </div>
+                </div>
+
+                <!-- Row 2 (GENIUS SKIN): Fabric | Fabric Colour -->
+                <div style="display:grid; grid-template-columns: minmax(220px, 1fr) minmax(220px, 1.15fr); gap:14px; align-items:end; width:100%;">
+                    <div>
+                        <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Fabric ($/sqm)</label>
+                        <select id="calcFabricSelect" class="form-select" style="width:100%; padding:8px 12px; font-size:13px;">
+                            ${finalFabEntries.map(([fk, fv]) => `<option value="${fk}" ${s.fabricKey === fk ? 'selected' : ''}>[${escapeOrdersHtml(fv.category)}] ${escapeOrdersHtml(fv.name)} (+$${fv.rate}/m²)</option>`).join('')}
+                        </select>
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Fabric Colour</label>
+                        <input type="text" id="calcFabricCodeInput" value="${escapeOrdersHtml(s.fabricCode || '')}" placeholder="${tOrders('Enter Fabric Colour / Code...', '원단 컬러 / 코드 입력...')}" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; background:#ffffff; color:#0f172a;">
+                    </div>
+                </div>
+            `;
+        } else {
+            // FAA SKIN & WA SKIN
+            detailsRowsHtml = `
+                <!-- Row 1 (FAA SKIN / WA SKIN): Width | Drop | Qty -->
+                <div style="display:grid; grid-template-columns: minmax(170px, 1fr) minmax(170px, 1fr) 110px; gap:14px; align-items:end; width:100%;">
+                    <div>
+                        <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Width (mm) <span class="req">*</span></label>
+                        <input type="number" id="ordWidthMm" required min="500" max="15000" step="10" value="${formatDimInputVal(s.widthMm)}" placeholder="${tOrders('Required (mm)', '필수 입력 (mm)')}" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:700; color:#0f172a;">
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Drop (mm) <span class="req">*</span></label>
+                        <input type="number" id="ordDropMm" required min="500" max="20000" step="10" value="${formatDimInputVal(s.dropMm)}" placeholder="${tOrders('Required (mm)', '필수 입력 (mm)')}" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:700; color:#0f172a;">
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Qty</label>
+                        <input type="number" id="ordQty" min="1" max="100" step="1" value="${s.qty}" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:700; color:#0f172a; text-align:center;">
+                    </div>
+                </div>
+
+                <!-- Row 2 (FAA SKIN / WA SKIN): Fabric | Fabric Colour | Valance -->
+                <div style="display:grid; grid-template-columns: minmax(200px, 1.1fr) minmax(180px, 1fr) minmax(135px, 0.75fr) ${showSkinValLen ? '110px' : ''}; gap:12px; align-items:end; width:100%;">
+                    <div>
+                        <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Fabric ($/sqm)</label>
+                        <select id="calcFabricSelect" class="form-select" style="width:100%; padding:8px 12px; font-size:13px;">
+                            ${finalFabEntries.map(([fk, fv]) => `<option value="${fk}" ${s.fabricKey === fk ? 'selected' : ''}>[${escapeOrdersHtml(fv.category)}] ${escapeOrdersHtml(fv.name)} (+$${fv.rate}/m²)</option>`).join('')}
+                        </select>
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Fabric Colour</label>
+                        <input type="text" id="calcFabricCodeInput" value="${escapeOrdersHtml(s.fabricCode || '')}" placeholder="${tOrders('Enter Fabric Colour / Code...', '원단 컬러 / 코드 입력...')}" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; background:#ffffff; color:#0f172a;">
+                    </div>
+                    <div>
+                        <label for="calcSkinValanceSelect" style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Valance</label>
+                        <select id="calcSkinValanceSelect" class="form-select" style="width:100%; padding:8px 10px; font-size:13px; font-weight:700;">
+                            <option value="NONE" ${skinValVal === 'NONE' ? 'selected' : ''}>NONE</option>
+                            <option value="Straight" ${skinValVal === 'Straight' ? 'selected' : ''}>Straight</option>
+                            <option value="Scallop" ${skinValVal === 'Scallop' ? 'selected' : ''}>Scallop</option>
+                        </select>
+                    </div>
+                    ${showSkinValLen ? `
+                        <div>
+                            <label for="calcSkinValanceLenInput" style="display:block; font-size:11.5px; font-weight:700; color:#1e40af; margin-bottom:5px;">Valance (mm)</label>
+                            <input type="number" id="calcSkinValanceLenInput" min="50" max="1000" step="10" value="${escapeOrdersHtml(s.skinValanceLength || '180')}" style="width:100%; padding:8px 10px; border:1.5px solid #60a5fa; border-radius:6px; font-size:13px; font-weight:700; background:#eff6ff; color:#0f172a;">
+                        </div>
+                    ` : ''}
+                </div>
+            `;
+        }
+
+        container.innerHTML = `
+            <div style="display:flex; flex-direction:column;">
+                <!-- STEP 2. MODEL* -->
+                <div class="ord-step-block">
+                    <div class="ord-step-heading">STEP 2. MODEL<span class="req">*</span></div>
+                    <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                        ${skinModels.map(m => `
+                            <button type="button" class="ord-pill-btn calc-skin-model-btn ${s.skinModel === m.key ? 'active' : ''}" data-model="${escapeOrdersHtml(m.key)}" style="min-width:128px;">
+                                ${escapeOrdersHtml(String(m.name || m.key).toUpperCase())}
+                            </button>
+                        `).join('')}
+                    </div>
+                </div>
+
+                <!-- STEP 3. DETAILS -->
+                <div class="ord-step-block">
+                    <div class="ord-step-heading">STEP 3. DETAILS</div>
+                    <div style="display:flex; flex-direction:column; gap:14px;">
+                        ${detailsRowsHtml}
+                    </div>
+                </div>
+
+                <!-- STEP 4. OPTIONS -->
+                <div class="ord-step-block" style="border-bottom:none; padding-bottom:2px; margin-bottom:0;">
+                    <div class="ord-step-heading">STEP 4. OPTIONS</div>
+                    <div style="border:1px solid #cbd5e1; border-radius:8px; padding:10px 12px; background:#ffffff;">
+                        <label for="calcSkinOptionsInput" style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:6px;">${tOrders('Options (Spline, Welding, Pockets, Special Finishing, etc.)', '옵션 (Options — 스플라인, 웰딩, 포켓, 특수 마감 등)')}</label>
+                        <input type="text" id="calcSkinOptionsInput" value="${escapeOrdersHtml(s.skinOptionsText || '')}" placeholder="${tOrders('Enter Skin Only options...', 'Skin Only 추가 옵션을 입력하세요...')}" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; color:#0f172a; background:#ffffff;">
+                    </div>
+                </div>
+            </div>
+        `;
+
+        bindCalcSpecControlEvents();
+        return;
+    }
+
+    // =========================================================
     // UNIFIED STEP-BY-STEP LAYOUT FOR DROP AWNING / WINDOW AWNINGS / OZTECH / LOUVRE
     // (Matches FAA STEP 2 -> STEP 3 -> STEP 4 -> STEP 5 Pill-Button Design)
     // =========================================================
@@ -4283,10 +5044,35 @@ function renderCalcSpecControls() {
     if (!motorKeys.includes(s.motorKey)) s.motorKey = motorKeys[0] || 'somfy';
 
     let opOptions = [];
-    if (s.category === 'DROP A' || s.category === 'WINDOW AWNINGS') {
+    const isWaCat = s.category === 'WINDOW AWNINGS';
+    const isWaVerandah = isWaCat && isWindowVerandahModel(s.windowAwningModel, product);
+    const isWaLockarm = isWaCat && isWindowLockarmModel(s.windowAwningModel, product);
+    if (s.category === 'DROP A') {
         opOptions = [{ val: 'manual', label: 'Manual Gear' }];
         if (product.springPrices) opOptions.push({ val: 'spring', label: 'Spring' });
         opOptions.push({ val: 'motorised', label: 'Motorised' });
+    } else if (isWaCat) {
+        if (isWaVerandah) {
+            opOptions = [
+                { val: 'rope_pulley', label: 'Rope & Pulley' },
+                { val: 'spring', label: 'Spring' },
+                { val: 'manual', label: 'Manual Gear' },
+                { val: 'motorised', label: 'Motorised' }
+            ];
+        } else if (isWaLockarm) {
+            opOptions = [
+                { val: 'spring', label: 'Spring' },
+                { val: 'manual', label: 'Manual Gear' },
+                { val: 'motorised', label: 'Motorised' }
+            ];
+        } else {
+            opOptions = [
+                { val: 'manual', label: 'Manual Gear' },
+                { val: 'tape', label: 'Tape' },
+                { val: 'cord', label: 'Cord' },
+                { val: 'motorised', label: 'Motorised' }
+            ];
+        }
     } else {
         opOptions = [{ val: 'motorised', label: 'Motorised' }];
         s.operation = 'motorised';
@@ -4332,12 +5118,16 @@ function renderCalcSpecControls() {
             </div>
         `;
     } else if (s.category === 'WINDOW AWNINGS') {
-        const waModels = db.windowAwningModels || [
-            { key: 'window_pivot_arm', name: 'Window - Pivot Arm' },
-            { key: 'window_auto_guide', name: 'Window - Auto Guide (Traditional)' },
-            { key: 'window_straight_drop', name: 'Window - Straight Drop' }
-        ];
-        if (!waModels.some(m => m.key === s.windowAwningModel)) s.windowAwningModel = waModels[0]?.key || 'window_pivot_arm';
+        const waModels = (Array.isArray(db.windowAwningModels) && db.windowAwningModels.length > 0)
+            ? db.windowAwningModels
+            : [
+                { key: 'window_sys2000_lockarm', name: 'SYSTEM 2000 LOCKARM' },
+                { key: 'window_sys2000_pivotarm', name: 'SYSTEM 2000 PIVOTARM' },
+                { key: 'window_auto_lockarm', name: 'AUTOMATIC LOCKARM' },
+                { key: 'window_robusta_pivotarm', name: 'ROBUSTA PIVOTARM' },
+                { key: 'window_verandah_straight_drop', name: 'VERANDAH STRAIGHT DROP' }
+            ];
+        if (!waModels.some(m => m.key === s.windowAwningModel)) s.windowAwningModel = waModels[0]?.key || 'window_sys2000_lockarm';
 
         step2And3Html = `
             <!-- STEP 2. MODEL* -->
@@ -4349,16 +5139,6 @@ function renderCalcSpecControls() {
                             ${escapeOrdersHtml(formatPillBtnLabel(m.name.replace(/^Window\s*-\s*/i, '')).toUpperCase())}
                         </button>
                     `).join('')}
-                </div>
-            </div>
-
-            <!-- STEP 3. TYPE -->
-            <div class="ord-step-block">
-                <div class="ord-step-heading">STEP 3. TYPE</div>
-                <div style="display:flex; flex-wrap:wrap; gap:10px;">
-                    <button type="button" class="ord-pill-btn active" style="cursor:default;">
-                        COMPLETE SYSTEM
-                    </button>
                 </div>
             </div>
         `;
@@ -4478,6 +5258,49 @@ function renderCalcSpecControls() {
                 </div>
             </div>
         `;
+    } else {
+        // Custom Major Category added via Settings -> 1. Product Catalog
+        if (!s.customModelByCat || typeof s.customModelByCat !== 'object') s.customModelByCat = {};
+        const customModels = Object.entries(db.products || {})
+            .filter(([, p]) => p && p.category === s.category && !p.hidden)
+            .map(([k, p]) => ({ key: k, name: p.name || k, group: p.group || p.series || '' }));
+        if (customModels.length > 0 && !customModels.some(m => m.key === s.customModelByCat[s.category])) {
+            s.customModelByCat[s.category] = customModels[0].key;
+        }
+        const activeCustomKey = s.customModelByCat[s.category] || '';
+        if (opOptions.length === 1 && s.operation === 'motorised' && product && (product.prices || product.springPrices)) {
+            opOptions = [{ val: 'manual', label: 'Manual Gear' }];
+            if (product.springPrices) opOptions.push({ val: 'spring', label: 'Spring' });
+            opOptions.push({ val: 'motorised', label: 'Motorised' });
+        }
+
+        step2And3Html = `
+            <!-- STEP 2. MODEL* -->
+            <div class="ord-step-block">
+                <div class="ord-step-heading">STEP 2. MODEL<span class="req">*</span></div>
+                <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                    ${customModels.length > 0 ? customModels.map(m => `
+                        <button type="button" class="ord-pill-btn calc-custom-model-btn ${activeCustomKey === m.key ? 'active' : ''}" data-model="${escapeOrdersHtml(m.key)}" style="min-width:120px;">
+                            ${escapeOrdersHtml(String(m.name).toUpperCase())}
+                        </button>
+                    `).join('') : `
+                        <div style="font-size:12.5px; color:#64748b; padding:6px 10px; background:#f8fafc; border:1px dashed #cbd5e1; border-radius:6px;">
+                            ${tOrders('No models registered in this category yet. Add models in Settings → 1. Product Management.', '이 대분류에 등록된 중분류 제품이 없습니다. Settings → 1. Product Management에서 추가하세요.')}
+                        </div>
+                    `}
+                </div>
+            </div>
+
+            <!-- STEP 3. TYPE -->
+            <div class="ord-step-block">
+                <div class="ord-step-heading">STEP 3. TYPE</div>
+                <div style="display:flex; flex-wrap:wrap; gap:10px;">
+                    <button type="button" class="ord-pill-btn active" style="cursor:default;">
+                        COMPLETE SYSTEM
+                    </button>
+                </div>
+            </div>
+        `;
     }
 
     // Build Fabric Row inside STEP 4. DETAILS
@@ -4506,6 +5329,39 @@ function renderCalcSpecControls() {
                     <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Fabric Code. <span style="color:#dc2626; font-weight:900;">*</span></label>
                     <input type="text" id="calcFabricCodeInput" required value="${escapeOrdersHtml(s.fabricCode || '')}" placeholder="${tOrders('Enter Fabric Code (Required)...', '원단 코드 입력 (필수)...')}" style="width:100%; padding:8px 12px; border:${String(s.fabricCode || '').trim() ? '1px solid #cbd5e1' : '1.5px solid #fca5a5'}; border-radius:6px; font-size:13px; background:${String(s.fabricCode || '').trim() ? '#ffffff' : '#fef2f2'}; color:#0f172a;">
                 </div>
+            </div>
+        `;
+    } else if (isWaCat) {
+        const stdFabs = Object.entries(db.fabrics || {});
+        if (!db.fabrics[s.fabricKey]) s.fabricKey = 'solscape';
+        const waValVal = ['NONE', 'Straight', 'Scallop'].includes(s.waValance) ? s.waValance : 'NONE';
+        const showWaValLen = waValVal !== 'NONE';
+        fabricRowHtml = `
+            <div style="display:grid; grid-template-columns: minmax(200px, 1.1fr) minmax(180px, 1fr) minmax(135px, 0.75fr) ${showWaValLen ? '110px' : ''}; gap:12px; align-items:end; width:100%;">
+                <div>
+                    <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Fabric ($/sqm)</label>
+                    <select id="calcFabricSelect" class="form-select" style="width:100%; padding:8px 12px; font-size:13px;">
+                        ${stdFabs.map(([fk, fv]) => `<option value="${fk}" ${s.fabricKey === fk ? 'selected' : ''}>[${escapeOrdersHtml(fv.category)}] ${escapeOrdersHtml(fv.name)} (+$${fv.rate}/m²)</option>`).join('')}
+                    </select>
+                </div>
+                <div>
+                    <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Fabric Colour</label>
+                    <input type="text" id="calcFabricCodeInput" value="${escapeOrdersHtml(s.fabricCode || '')}" placeholder="${tOrders('Enter Fabric Colour / Code...', '원단 컬러 / 코드 입력...')}" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; background:#ffffff; color:#0f172a;">
+                </div>
+                <div>
+                    <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Valance</label>
+                    <select id="calcWaValanceSelect" class="form-select" style="width:100%; padding:8px 10px; font-size:13px; font-weight:700;">
+                        <option value="NONE" ${waValVal === 'NONE' ? 'selected' : ''}>NONE</option>
+                        <option value="Straight" ${waValVal === 'Straight' ? 'selected' : ''}>Straight</option>
+                        <option value="Scallop" ${waValVal === 'Scallop' ? 'selected' : ''}>Scallop</option>
+                    </select>
+                </div>
+                ${showWaValLen ? `
+                    <div>
+                        <label style="display:block; font-size:11.5px; font-weight:700; color:#1e40af; margin-bottom:5px;">Valance (mm)</label>
+                        <input type="number" id="calcWaValanceLenInput" min="50" max="1000" step="10" value="${escapeOrdersHtml(s.waValanceLength || '180')}" style="width:100%; padding:8px 10px; border:1.5px solid #60a5fa; border-radius:6px; font-size:13px; font-weight:700; background:#eff6ff; color:#0f172a;">
+                    </div>
+                ` : ''}
             </div>
         `;
     } else {
@@ -4575,7 +5431,7 @@ function renderCalcSpecControls() {
         pcRowHtml = `
             <div style="display:grid; grid-template-columns: ${isPcOthers ? 'minmax(155px, 0.85fr) minmax(165px, 0.9fr) minmax(220px, 1.45fr)' : 'minmax(240px, 340px)'}; gap:14px; align-items:end; width:100%;">
                 <div>
-                    <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Powder Coat Colour</label>
+                    <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">${isWaCat ? 'Frame Colour Type' : 'Powder Coat Colour'}</label>
                     <select id="calcPcColourSelect" class="form-select" style="width:100%; padding:8px 12px; font-size:13px;">
                         ${pcOpts.map(([pk, pv]) => `<option value="${pk}" ${s.pcColour === pk ? 'selected' : ''}>${escapeOrdersHtml(pv.label)}</option>`).join('')}
                     </select>
@@ -4740,6 +5596,14 @@ function renderCalcSpecControls() {
 
             ${sensorsBoxHtml}
         `;
+    } else if (isWaCat) {
+        step5OptionsInnerHtml = `
+            <div style="border:1px solid #cbd5e1; border-radius:8px; padding:10px 12px; background:#ffffff;">
+                <label for="calcWaOptionsInput" style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:6px;">${tOrders('Options (Hood, Pull Stick, Straps, Special Hardware, etc.)', '옵션 (Options — 후드, 풀스틱, 스트랩, 특수 부자재 등)')}</label>
+                <input type="text" id="calcWaOptionsInput" value="${escapeOrdersHtml(s.waOptionsText || '')}" placeholder="${tOrders('Enter Window Awning options (e.g. Hood, Pull Stick, Side Straps)...', 'Window Awning 추가 옵션을 입력하세요 (예: Hood, Pull Stick, Straps)...')}" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; color:#0f172a; background:#ffffff;">
+            </div>
+            ${sensorsBoxHtml}
+        `;
     } else {
         step5OptionsInnerHtml = sensorsBoxHtml || `
             <div style="font-size:12px; color:#64748b; background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px; padding:8px 12px;">
@@ -4763,12 +5627,12 @@ function renderCalcSpecControls() {
                         <!-- Row 1 (LOUVRE): Width | Projection | Height | Qty -->
                         <div style="display:grid; grid-template-columns: minmax(145px, 1fr) minmax(145px, 1fr) minmax(145px, 1fr) 105px; gap:14px; align-items:end; width:100%;">
                             <div>
-                                <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Width (mm)</label>
-                                <input type="number" id="ordWidthMm" min="500" max="15000" step="10" value="${s.widthMm}" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:700; color:#0f172a;">
+                                <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Width (mm) <span class="req">*</span></label>
+                                <input type="number" id="ordWidthMm" required min="500" max="15000" step="10" value="${formatDimInputVal(s.widthMm)}" placeholder="${tOrders('Required (mm)', '필수 입력 (mm)')}" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:700; color:#0f172a;">
                             </div>
                             <div>
-                                <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Projection (mm)</label>
-                                <input type="number" id="ordDropMm" min="500" max="20000" step="10" value="${s.dropMm}" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:700; color:#0f172a;">
+                                <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Projection (mm) <span class="req">*</span></label>
+                                <input type="number" id="ordDropMm" required min="500" max="20000" step="10" value="${formatDimInputVal(s.dropMm)}" placeholder="${tOrders('Required (mm)', '필수 입력 (mm)')}" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:700; color:#0f172a;">
                             </div>
                             <div>
                                 <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Height (mm)</label>
@@ -4784,8 +5648,8 @@ function renderCalcSpecControls() {
                         <!-- Row 1 (OZTECH Single-Line): Width | OVERHANG (LEFT / RIGHT / ?) | Projection | Height | Qty -->
                         <div class="ord-oztech-dim-row">
                             <div style="flex:1 1 108px; min-width:88px; max-width:140px;">
-                                <label style="display:block; height:16px; line-height:16px; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px; white-space:nowrap;">Width (mm)</label>
-                                <input type="number" id="ordWidthMm" min="500" max="15000" step="10" value="${s.widthMm}" style="width:100%; height:38px; box-sizing:border-box; padding:0 9px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; font-weight:700; color:#0f172a;">
+                                <label style="display:block; height:16px; line-height:16px; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px; white-space:nowrap;">Width (mm) <span class="req">*</span></label>
+                                <input type="number" id="ordWidthMm" required min="500" max="15000" step="10" value="${formatDimInputVal(s.widthMm)}" placeholder="${tOrders('Required', '필수')}" style="width:100%; height:38px; box-sizing:border-box; padding:0 9px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; font-weight:700; color:#0f172a;">
                             </div>
                             <div style="flex:0 0 auto;">
                                 <div style="height:16px; margin-bottom:5px;"></div>
@@ -4819,8 +5683,8 @@ function renderCalcSpecControls() {
                                 `;
                             })() : ''}
                             <div style="flex:1 1 108px; min-width:88px; max-width:140px;">
-                                <label style="display:block; height:16px; line-height:16px; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px; white-space:nowrap;">Projection (mm)</label>
-                                <input type="number" id="ordDropMm" min="500" max="20000" step="10" value="${s.dropMm}" style="width:100%; height:38px; box-sizing:border-box; padding:0 9px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; font-weight:700; color:#0f172a;">
+                                <label style="display:block; height:16px; line-height:16px; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px; white-space:nowrap;">Projection (mm) <span class="req">*</span></label>
+                                <input type="number" id="ordDropMm" required min="500" max="20000" step="10" value="${formatDimInputVal(s.dropMm)}" placeholder="${tOrders('Required', '필수')}" style="width:100%; height:38px; box-sizing:border-box; padding:0 9px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; font-weight:700; color:#0f172a;">
                             </div>
                             ${s.oztechGroup === 'IZI' ? '' : ['IZI SLOPE', 'HARBOUR', 'HARBOUR+'].includes(s.oztechGroup) ? `
                                 <div style="flex:1 1 110px; min-width:88px; max-width:150px;">
@@ -4842,16 +5706,77 @@ function renderCalcSpecControls() {
                                 <input type="number" id="ordQty" min="1" max="100" step="1" value="${s.qty}" style="width:100%; height:38px; box-sizing:border-box; padding:0 6px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; font-weight:700; color:#0f172a; text-align:center;">
                             </div>
                         </div>
-                    ` : `
-                        <!-- Row 1 (DROP A / WINDOW AWNINGS): Width | Drop | Qty -->
-                        <div style="display:grid; grid-template-columns: minmax(180px, 1fr) minmax(180px, 1fr) 120px; gap:14px; align-items:end; width:100%;">
+                    ` : isWaCat && isWaVerandah ? `
+                        <!-- Row 1 (WINDOW AWNINGS — VERANDAH STRAIGHT DROP): Shape | Top Type | Width | Drop | Qty -->
+                        <div style="display:grid; grid-template-columns: minmax(125px, 0.85fr) minmax(150px, 1.05fr) minmax(115px, 0.9fr) minmax(115px, 0.9fr) 78px; gap:12px; align-items:end; width:100%;">
                             <div>
-                                <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Width (mm)</label>
-                                <input type="number" id="ordWidthMm" min="500" max="15000" step="10" value="${s.widthMm}" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:700; color:#0f172a;">
+                                <div style="display:flex; align-items:center; gap:5px; margin-bottom:5px;">
+                                    <label for="calcWaShapeSelect" style="font-size:11.5px; font-weight:700; color:#334155;">Shape</label>
+                                    <div class="ord-help-tip-wrap" tabindex="0" aria-label="Shape Type A / B / C / D">
+                                        <span class="ord-help-tip-badge" style="width:15px; height:15px; font-size:10px;">i</span>
+                                        <div class="ord-help-tip-popup" role="tooltip">${tOrders('TYPE A: Standard Rectangular · TYPE B/C/D: Cutout / Angled Verandah Drop', 'TYPE A: 기본 직사각형 · TYPE B/C/D: 컷아웃/사선 베란다 드롭')}</div>
+                                    </div>
+                                </div>
+                                <select id="calcWaShapeSelect" class="form-select" style="width:100%; padding:8px 10px; font-size:13px; font-weight:700;">
+                                    ${['TYPE A', 'TYPE B', 'TYPE C', 'TYPE D'].map(sh => `<option value="${sh}" ${(s.waShape || 'TYPE A') === sh ? 'selected' : ''}>${sh}</option>`).join('')}
+                                </select>
                             </div>
                             <div>
-                                <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Drop (mm)</label>
-                                <input type="number" id="ordDropMm" min="500" max="20000" step="10" value="${s.dropMm}" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:700; color:#0f172a;">
+                                <div style="display:flex; align-items:center; gap:5px; margin-bottom:5px;">
+                                    <label for="calcWaTopTypeSelect" style="font-size:11.5px; font-weight:700; color:#334155;">Top Type</label>
+                                    <div class="ord-help-tip-wrap" tabindex="0" aria-label="Verandah Straight Drop Top Fixing Type">
+                                        <span class="ord-help-tip-badge" style="width:15px; height:15px; font-size:10px;">i</span>
+                                        <div class="ord-help-tip-popup" role="tooltip">${tOrders('Select top mounting/fixing type (Fixed, Sail Track, Roll Up, Rope & Pulley, Hood)', '상단 고정 방식 선택 (Fixed, Sail Track, Roll Up, Rope & Pulley, Hood)')}</div>
+                                    </div>
+                                </div>
+                                <select id="calcWaTopTypeSelect" class="form-select" style="width:100%; padding:8px 10px; font-size:13px; font-weight:600;">
+                                    <option value="" ${!s.waTopType ? 'selected' : ''}>Select Top Type</option>
+                                    ${['Fixed', 'Sail Track', 'Roll Up', 'Rope & Pulley', 'Hood / Pelmet'].map(tt => `<option value="${tt}" ${s.waTopType === tt ? 'selected' : ''}>${tt}</option>`).join('')}
+                                </select>
+                            </div>
+                            <div>
+                                <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Width (mm) <span class="req">*</span></label>
+                                <input type="number" id="ordWidthMm" required min="500" max="15000" step="10" value="${formatDimInputVal(s.widthMm)}" placeholder="${tOrders('Required', '필수')}" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:700; color:#0f172a;">
+                            </div>
+                            <div>
+                                <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Drop (mm) <span class="req">*</span></label>
+                                <input type="number" id="ordDropMm" required min="500" max="20000" step="10" value="${formatDimInputVal(s.dropMm)}" placeholder="${tOrders('Required', '필수')}" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:700; color:#0f172a;">
+                            </div>
+                            <div>
+                                <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Qty</label>
+                                <input type="number" id="ordQty" min="1" max="100" step="1" value="${s.qty}" style="width:100%; padding:8px 8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:700; color:#0f172a; text-align:center;">
+                            </div>
+                        </div>
+                    ` : isWaCat ? `
+                        <!-- Row 1 (WINDOW AWNINGS — LOCKARM / PIVOTARM): Width | Drop | Arm | Qty -->
+                        <div style="display:grid; grid-template-columns: minmax(145px, 1fr) minmax(145px, 1fr) minmax(145px, 1fr) 95px; gap:14px; align-items:end; width:100%;">
+                            <div>
+                                <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Width (mm) <span class="req">*</span></label>
+                                <input type="number" id="ordWidthMm" required min="500" max="15000" step="10" value="${formatDimInputVal(s.widthMm)}" placeholder="${tOrders('Required (mm)', '필수 입력 (mm)')}" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:700; color:#0f172a;">
+                            </div>
+                            <div>
+                                <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Drop (mm) <span class="req">*</span></label>
+                                <input type="number" id="ordDropMm" required min="500" max="20000" step="10" value="${formatDimInputVal(s.dropMm)}" placeholder="${tOrders('Required (mm)', '필수 입력 (mm)')}" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:700; color:#0f172a;">
+                            </div>
+                            <div>
+                                <label for="ordWaArmMm" style="display:block; font-size:11.5px; font-weight:700; color:#1e40af; margin-bottom:5px;">Arm (mm)</label>
+                                <input type="number" id="ordWaArmMm" min="0" max="5000" step="10" value="${Number(s.waArmMm) || 0}" placeholder="${tOrders('Arm length (mm)...', '암 길이 (mm)...')}" style="width:100%; padding:8px 12px; border:1.5px solid #93c5fd; border-radius:6px; font-size:13.5px; font-weight:700; color:#0f172a; background:#f8fbff;">
+                            </div>
+                            <div>
+                                <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Qty</label>
+                                <input type="number" id="ordQty" min="1" max="100" step="1" value="${s.qty}" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:700; color:#0f172a; text-align:center;">
+                            </div>
+                        </div>
+                    ` : `
+                        <!-- Row 1 (DROP A): Width | Drop | Qty -->
+                        <div style="display:grid; grid-template-columns: minmax(180px, 1fr) minmax(180px, 1fr) 120px; gap:14px; align-items:end; width:100%;">
+                            <div>
+                                <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Width (mm) <span class="req">*</span></label>
+                                <input type="number" id="ordWidthMm" required min="500" max="15000" step="10" value="${formatDimInputVal(s.widthMm)}" placeholder="${tOrders('Required (mm)', '필수 입력 (mm)')}" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:700; color:#0f172a;">
+                            </div>
+                            <div>
+                                <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Drop (mm) <span class="req">*</span></label>
+                                <input type="number" id="ordDropMm" required min="500" max="20000" step="10" value="${formatDimInputVal(s.dropMm)}" placeholder="${tOrders('Required (mm)', '필수 입력 (mm)')}" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:700; color:#0f172a;">
                             </div>
                             <div>
                                 <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Qty</label>
@@ -4939,6 +5864,15 @@ function renderCalcSpecControls() {
                             </div>
                         </div>
 
+                        ${isWaVerandah ? `
+                            <div style="border-left:1px solid #cbd5e1; padding-left:14px; min-width:125px;">
+                                <label for="calcWaJBarSelect" style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">J-Bar</label>
+                                <select id="calcWaJBarSelect" class="form-select" style="width:100%; padding:8px 10px; font-size:13px; font-weight:700;">
+                                    ${['NONE', 'YES', 'LEFT', 'RIGHT', 'BOTH'].map(jb => `<option value="${jb}" ${(s.waJBar || 'NONE') === jb ? 'selected' : ''}>${jb}</option>`).join('')}
+                                </select>
+                            </div>
+                        ` : ''}
+
                         <div style="border-left:1px solid #cbd5e1; padding-left:14px;">
                             <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Motor Brand</label>
                             <div style="display:flex; flex-wrap:wrap; gap:6px;">
@@ -4955,7 +5889,7 @@ function renderCalcSpecControls() {
                         </div>
 
                         <div style="border-left:1px solid #cbd5e1; padding-left:14px; min-width:140px; flex:1; max-width:200px;">
-                            <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">Control Side</label>
+                            <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">${isWaCat ? 'Position' : 'Control Side'}</label>
                             <select id="ordControlSide" class="form-select" style="width:100%; padding:8px 12px; font-size:13px;">
                                 <option value="Right" ${s.controlSide === 'Right' ? 'selected' : ''}>Right</option>
                                 <option value="Left" ${s.controlSide === 'Left' ? 'selected' : ''}>Left</option>
@@ -4982,6 +5916,13 @@ function renderCalcBracketsBox() {
     const box = document.getElementById('calcBracketsBox');
     const db = getCalcDb();
     if (!box || !db) return;
+
+    if (calcSpecState.category === 'SKIN ONLY') {
+        box.style.display = 'none';
+        box.innerHTML = '';
+        return;
+    }
+    box.style.display = '';
 
     const prodKey = getCurrentCalcProductKey();
     const product = db.products[prodKey];
@@ -5219,12 +6160,30 @@ function bindCalcSpecControlEvents() {
         });
     });
 
-    // FAA Radio Pill Buttons: LED Lighting (NONE / ARM LED / MAXI LED)
+    // FAA Toggle Pill Buttons: LED Lighting (NONE / ARM LED / MAXI LED; dual ARM+MAXI allowed for Becker/Somfy or Alpha <3.5m W & <2.0m Proj)
     document.querySelectorAll('.calc-faa-led-btn').forEach(btn => {
         btn.addEventListener('click', () => {
             const ledVal = btn.dataset.led || 'none';
-            if (s.faaLed === ledVal) return;
-            s.faaLed = ledVal;
+            if (ledVal === 'none') {
+                if (s.faaLed === 'none') return;
+                s.faaLed = 'none';
+            } else {
+                const cap = getFaaDualLedCapability(s);
+                const flags = getFaaLedFlags(s.faaLed);
+                if (cap.allowBoth) {
+                    const nextArm = ledVal === 'arm_led' ? !flags.arm : flags.arm;
+                    const nextMaxi = ledVal === 'maxi_led' ? !flags.maxi : flags.maxi;
+                    s.faaLed = (nextArm && nextMaxi)
+                        ? 'arm_maxi_led'
+                        : (nextArm ? 'arm_led' : (nextMaxi ? 'maxi_led' : 'none'));
+                } else {
+                    if (ledVal === 'arm_led') {
+                        s.faaLed = (s.faaLed === 'arm_led') ? 'none' : 'arm_led';
+                    } else if (ledVal === 'maxi_led') {
+                        s.faaLed = (s.faaLed === 'maxi_led') ? 'none' : 'maxi_led';
+                    }
+                }
+            }
             renderCalcSpecControls();
             recalculateNewOrderForm('spec');
         });
@@ -5249,8 +6208,6 @@ function bindCalcSpecControlEvents() {
             s.dropAGroup = grp;
             const list = db.dropAModels[s.dropAGroup] || [];
             s.dropAModel = list[0]?.key || 'genius_zip';
-            s.widthMm = 3000;
-            s.dropMm = 2500;
             renderCalcSpecControls();
             renderCalcBracketsBox();
             recalculateNewOrderForm('product');
@@ -5280,6 +6237,23 @@ function bindCalcSpecControlEvents() {
         });
     });
 
+    // SKIN ONLY Pill Buttons: STEP 2. MODEL
+    document.querySelectorAll('.calc-skin-model-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const mk = btn.dataset.model;
+            if (!mk || s.skinModel === mk) return;
+            s.skinModel = mk;
+            if (mk === 'skin_oztech') {
+                if (!db.oztechFabrics?.[s.fabricKey]) s.fabricKey = 'oz_solscape';
+            } else {
+                if (!db.fabrics?.[s.fabricKey]) s.fabricKey = 'solscape';
+            }
+            renderCalcSpecControls();
+            renderCalcBracketsBox();
+            recalculateNewOrderForm('product');
+        });
+    });
+
     // OZTECH Pill Buttons: STEP 2. MODEL, STEP 3. STRUCTURE & MODULE, PC, MAIN LED
     const getOrderedOzModules = (nextProd) => {
         const nextModCfg = (nextProd && nextProd.moduleConfig) ? nextProd.moduleConfig : db.oztechModules;
@@ -5301,14 +6275,9 @@ function bindCalcSpecControlEvents() {
             const nextProd = db.products[s.oztechModel];
             const availMods = getOrderedOzModules(nextProd);
             if (!availMods.includes(s.oztechModule)) s.oztechModule = availMods[0] || 'single';
-            s.widthMm = 4000;
-            s.dropMm = 4000;
             const nextModCnt = getOztechModuleCount(s.oztechModule);
             if (nextModCnt >= 2) {
-                const mCfg = (nextProd?.moduleConfig && nextProd.moduleConfig[s.oztechModule]) || db.oztechModules[s.oztechModule] || {};
-                const minW = mCfg.widths?.[0] || mCfg.minWidth || 4000;
-                if (s.widthMm < minW) s.widthMm = minW;
-                if (s.oztechModuleSizeMode === 'UNEVEN') {
+                if (s.oztechModuleSizeMode === 'UNEVEN' && Number(s.widthMm) > 0) {
                     const { rafterWidth } = getOztechRafterSystemWidth(s, false);
                     s.oztechModuleWidths = buildEvenOztechModuleWidths(rafterWidth, nextModCnt);
                 }
@@ -5353,8 +6322,10 @@ function bindCalcSpecControlEvents() {
             const mCfg = (curProd?.moduleConfig && curProd.moduleConfig[s.oztechModule]) || db.oztechModules[s.oztechModule] || {};
             const minW = mCfg.widths?.[0] || mCfg.minWidth || 2000;
             const maxW = mCfg.overhangMaxWidth || mCfg.maxWidth || 15000;
-            if (s.widthMm < minW) s.widthMm = minW;
-            if (s.widthMm > maxW) s.widthMm = mCfg.maxWidth || maxW;
+            if (s.widthMm !== '' && Number(s.widthMm) > 0) {
+                if (Number(s.widthMm) < minW) s.widthMm = minW;
+                if (Number(s.widthMm) > maxW) s.widthMm = mCfg.maxWidth || maxW;
+            }
             const newCnt = getOztechModuleCount(s.oztechModule);
             if (newCnt < 2) {
                 s.oztechModuleSizeMode = 'EVEN';
@@ -5456,13 +6427,25 @@ function bindCalcSpecControlEvents() {
             const mk = btn.dataset.model;
             if (!mk || s.louvreModel === mk) return;
             s.louvreModel = mk;
-            s.widthMm = 3500;
-            s.dropMm = mk === 'louvre_flex' ? 3500 : 4000;
             if (mk === 'grand_louvre') {
                 s.louvreDimmer = (s.louvreLed === 'gutter_led');
             } else if (s.motorKey !== 'becker') {
                 s.louvreDimmer = false;
             }
+            renderCalcSpecControls();
+            renderCalcBracketsBox();
+            recalculateNewOrderForm('product');
+        });
+    });
+
+    // Custom Category Pill Buttons: STEP 2. MODEL
+    document.querySelectorAll('.calc-custom-model-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const mk = btn.dataset.model;
+            if (!mk) return;
+            if (!s.customModelByCat || typeof s.customModelByCat !== 'object') s.customModelByCat = {};
+            if (s.customModelByCat[s.category] === mk) return;
+            s.customModelByCat[s.category] = mk;
             renderCalcSpecControls();
             renderCalcBracketsBox();
             recalculateNewOrderForm('product');
@@ -5595,8 +6578,10 @@ function bindCalcSpecControlEvents() {
             const mCfg = (curProd?.moduleConfig && curProd.moduleConfig[s.oztechModule]) || db.oztechModules[s.oztechModule] || {};
             const minW = mCfg.widths?.[0] || mCfg.minWidth || 2000;
             const maxW = mCfg.overhangMaxWidth || mCfg.maxWidth || 15000;
-            if (s.widthMm < minW) s.widthMm = minW;
-            if (s.widthMm > maxW) s.widthMm = mCfg.maxWidth || maxW;
+            if (s.widthMm !== '' && Number(s.widthMm) > 0) {
+                if (Number(s.widthMm) < minW) s.widthMm = minW;
+                if (Number(s.widthMm) > maxW) s.widthMm = mCfg.maxWidth || maxW;
+            }
             const newCnt = getOztechModuleCount(s.oztechModule);
             if (newCnt < 2) {
                 s.oztechModuleSizeMode = 'EVEN';
@@ -5644,15 +6629,52 @@ function bindCalcSpecControlEvents() {
         });
     };
 
-    bindVal('ordWidthMm', 'widthMm', true, false);
+    const bindDimVal = (id, prop, rerender = false) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const handler = () => {
+            const raw = String(el.value || '').trim();
+            if (raw === '') {
+                s[prop] = '';
+            } else {
+                const parsed = parseInt(raw, 10);
+                s[prop] = (!isNaN(parsed) && parsed > 0) ? parsed : '';
+            }
+            el.style.borderColor = '#cbd5e1';
+            el.style.boxShadow = '';
+            if (rerender) renderCalcSpecControls();
+            recalculateNewOrderForm('spec');
+        };
+        el.addEventListener('change', handler);
+        if (el.tagName === 'INPUT') el.addEventListener('input', handler);
+    };
+
+    bindDimVal('ordWidthMm', 'widthMm', false);
     const ordWidthElForBrackets = document.getElementById('ordWidthMm');
     if (ordWidthElForBrackets && s.category === 'FAA') {
-        const refreshFaaWallHint = () => renderCalcBracketsBox();
-        ordWidthElForBrackets.addEventListener('change', refreshFaaWallHint);
-        ordWidthElForBrackets.addEventListener('input', refreshFaaWallHint);
+        const refreshFaaWidthDependents = () => {
+            const ledChanged = syncFaaLedUiInPlace();
+            renderCalcBracketsBox();
+            if (ledChanged) recalculateNewOrderForm('spec');
+        };
+        ordWidthElForBrackets.addEventListener('change', refreshFaaWidthDependents);
+        ordWidthElForBrackets.addEventListener('input', refreshFaaWidthDependents);
     }
-    bindVal('ordDropMm', 'dropMm', true, s.category === 'FAA');
+    bindDimVal('ordDropMm', 'dropMm', s.category === 'FAA');
     bindVal('ordQty', 'qty', true, false);
+    bindVal('ordWaArmMm', 'waArmMm', true, false);
+    bindVal('calcWaValanceSelect', 'waValance', false, true);
+    bindVal('calcWaValanceLenInput', 'waValanceLength', false, false);
+    bindVal('calcWaShapeSelect', 'waShape', false, false);
+    bindVal('calcWaTopTypeSelect', 'waTopType', false, false);
+    bindVal('calcWaJBarSelect', 'waJBar', false, false);
+    bindVal('calcWaOptionsInput', 'waOptionsText', false, false);
+    bindVal('calcSkinLightingSelect', 'skinLighting', false, false);
+    bindVal('calcSkinBackFlapSelect', 'skinBackFlap', false, false);
+    bindVal('calcSkinGeniusTypeSelect', 'skinGeniusType', false, false);
+    bindVal('calcSkinValanceSelect', 'skinValance', false, true);
+    bindVal('calcSkinValanceLenInput', 'skinValanceLength', false, false);
+    bindVal('calcSkinOptionsInput', 'skinOptionsText', false, false);
     bindVal('ordOzOverhangLeftMm', 'oztechOverhangLeftMm', true, false);
     bindVal('ordOzOverhangRightMm', 'oztechOverhangRightMm', true, false);
     bindVal('ordOzSingleHeightMm', 'oztechHeightMm', false, false);
@@ -5823,6 +6845,8 @@ function computeSystemCalculatorPricing(manualDiscRate) {
     if (s.orderKind === 'kit_only') {
         s.category = 'FAA';
         s.supplyType = 'kit';
+    } else if (s.orderKind === 'skin_only') {
+        s.category = 'SKIN ONLY';
     } else if (s.category === 'FAA') {
         s.supplyType = 'complete';
     }
@@ -5830,8 +6854,25 @@ function computeSystemCalculatorPricing(manualDiscRate) {
     const product = db.products[prodKey];
     if (!product) return { valid: false, error: 'Product not found.' };
 
-    const rawWidth = Math.max(100, parseFloat(s.widthMm) || 3000);
-    const rawProj = Math.max(100, parseFloat(s.dropMm) || 2500);
+    const rawWNum = (s.widthMm === '' || s.widthMm === null || s.widthMm === undefined) ? NaN : parseFloat(s.widthMm);
+    const rawDNum = (s.dropMm === '' || s.dropMm === null || s.dropMm === undefined) ? NaN : parseFloat(s.dropMm);
+    const missingWidth = isNaN(rawWNum) || rawWNum <= 0;
+    const missingDrop = isNaN(rawDNum) || rawDNum <= 0;
+    if (missingWidth || missingDrop) {
+        return {
+            valid: false,
+            missingDimensions: true,
+            missingWidth,
+            missingDrop,
+            error: tOrders(
+                'Please enter required Width (mm) and Projection/Drop (mm) to calculate price.',
+                '가격을 계산하려면 필수 항목인 너비(Width)와 돌출/길이(Projection/Drop)를 입력하세요.'
+            )
+        };
+    }
+
+    const rawWidth = Math.max(100, rawWNum);
+    const rawProj = Math.max(100, rawDNum);
     const isKit = s.category === 'FAA' && s.supplyType === 'kit';
 
     // Determine valid widths & price matrix
@@ -5991,11 +7032,13 @@ function computeSystemCalculatorPricing(manualDiscRate) {
     let fabricCost = 0;
     let fabricLabel = 'No Fabric';
     const cleanFabCode = String(s.fabricCode || '').trim();
+    const isSkinOnlyCat = s.category === 'SKIN ONLY';
+    const isOztechSkin = isSkinOnlyCat && (String(product.skinType || '').toLowerCase() === 'oztech' || prodKey === 'skin_oztech');
     if (s.category === 'LOUVRE') {
         fabricLabel = 'Aluminium Louvre Blades (Included)';
     } else if (isKit) {
         fabricLabel = 'No Fabric (KIT Only)';
-    } else if (s.category === 'OZTECH') {
+    } else if (s.category === 'OZTECH' || isOztechSkin) {
         const fab = db.oztechFabrics[s.fabricKey] || db.oztechFabrics.oz_solscape;
         fabricCost = Math.round(sqm * fab.rate * 100) / 100;
         fabricLabel = `${fab.name}${cleanFabCode ? ` [${cleanFabCode}]` : ''} ($${fab.rate}/m² × ${sqm.toFixed(2)}m²)`;
@@ -6018,8 +7061,15 @@ function computeSystemCalculatorPricing(manualDiscRate) {
     // 3. Motor Cost
     const activeMotors = getActiveMotorsForCalc(product);
     let motorCost = 0;
-    let motorLabel = s.operation === 'spring' ? 'Spring' : 'Manual Gear';
-    if (s.operation === 'motorised') {
+    const opLabelMap = {
+        spring: 'Spring',
+        manual: 'Manual Gear',
+        tape: 'Tape',
+        cord: 'Cord',
+        rope_pulley: 'Rope & Pulley'
+    };
+    let motorLabel = isSkinOnlyCat ? 'Skin Only' : (opLabelMap[s.operation] || 'Manual Gear');
+    if (!isSkinOnlyCat && s.operation === 'motorised') {
         const mObj = activeMotors[s.motorKey];
         if (mObj && Array.isArray(mObj.prices)) {
             motorCost = mObj.prices[widthIndex] ?? mObj.prices[0] ?? 0;
@@ -6030,7 +7080,7 @@ function computeSystemCalculatorPricing(manualDiscRate) {
     // 4. Sensors & Remotes Cost
     let sensorCost = 0;
     const selectedSensors = [];
-    if (s.operation === 'motorised') {
+    if (!isSkinOnlyCat && s.operation === 'motorised') {
         const availSensors = getActiveSensorsForCalc(product, s.motorKey);
         availSensors.forEach(sr => {
             if (s.selectedSensors[sr.id]) {
@@ -6048,8 +7098,11 @@ function computeSystemCalculatorPricing(manualDiscRate) {
 
     // 5. Powder Coat Cost
     let pcCost = 0;
-    let pcLabel = 'Standard (Included)';
-    if (s.category === 'OZTECH') {
+    let pcLabel = isSkinOnlyCat ? 'Skin Only' : 'Standard (Included)';
+    if (isSkinOnlyCat) {
+        pcCost = 0;
+        pcLabel = 'Skin Only';
+    } else if (s.category === 'OZTECH') {
         let fullPcCost = 0;
         if (s.oztechPcType === 'full') {
             const pcW = db.oztechFullPowderCoat.widths.find(w => w >= matchedWidth) || 15000;
@@ -6090,23 +7143,51 @@ function computeSystemCalculatorPricing(manualDiscRate) {
     // 6. LED Lighting Cost
     let ledCost = 0;
     let ledLabel = 'No LED';
+    let ledBreakdown = [];
+    let faaExtraLightBox = false;
+    if (s.category === 'FAA') {
+        sanitizeFaaLedState(s);
+    }
     if (s.category === 'FAA' && s.faaLed !== 'none') {
-        const ledDef = db.ledLighting[s.faaLed];
-        const effectiveLedMotorKey = (s.operation === 'motorised' && ledDef && ledDef.rows && ledDef.rows[s.motorKey])
-            ? s.motorKey
-            : (ledDef && ledDef.rows ? (ledDef.rows.alpha ? 'alpha' : Object.keys(ledDef.rows)[0]) : null);
-        if (ledDef && matchedProj <= ledDef.maxProjection && effectiveLedMotorKey && ledDef.rows[effectiveLedMotorKey]) {
-            const rowPrices = ledDef.rows[effectiveLedMotorKey].prices || [];
-            const p = rowPrices[widthIndex] ?? rowPrices.filter(v => v > 0).slice(-1)[0] ?? 0;
-            if (p > 0) {
-                ledCost = p;
-                const brandSuffix = s.operation === 'motorised' ? s.motorKey.toUpperCase() : 'MANUAL';
-                ledLabel = `${ledDef.name} (${brandSuffix})`;
-            } else {
-                ledLabel = `${ledDef.name} (N/A for width)`;
+        const resolveSingleFaaLed = (ledKey) => {
+            const ledDef = db.ledLighting[ledKey];
+            const effectiveLedMotorKey = (s.operation === 'motorised' && ledDef && ledDef.rows && ledDef.rows[s.motorKey])
+                ? s.motorKey
+                : (ledDef && ledDef.rows ? (ledDef.rows.alpha ? 'alpha' : Object.keys(ledDef.rows)[0]) : null);
+            if (ledDef && matchedProj <= ledDef.maxProjection && effectiveLedMotorKey && ledDef.rows[effectiveLedMotorKey]) {
+                const rowPrices = ledDef.rows[effectiveLedMotorKey].prices || [];
+                const p = rowPrices[widthIndex] ?? rowPrices.filter(v => v > 0).slice(-1)[0] ?? 0;
+                if (p > 0) {
+                    return { ok: true, price: p, name: ledDef.name, reason: '' };
+                }
+                return { ok: false, price: 0, name: ledDef.name, reason: 'N/A for width' };
             }
+            return { ok: false, price: 0, name: ledDef ? ledDef.name : 'LED', reason: 'N/A' };
+        };
+
+        const brandSuffix = s.operation === 'motorised' ? s.motorKey.toUpperCase() : 'MANUAL';
+        if (s.faaLed === 'arm_maxi_led') {
+            const cap = getFaaDualLedCapability(s);
+            const armRes = resolveSingleFaaLed('arm_led');
+            const maxiRes = resolveSingleFaaLed('maxi_led');
+            faaExtraLightBox = Boolean(cap.requiresExtraLightBox);
+            ledCost = (armRes.ok ? armRes.price : 0) + (maxiRes.ok ? maxiRes.price : 0);
+            ledBreakdown = [
+                { name: armRes.name, price: armRes.price, ok: armRes.ok, reason: armRes.reason },
+                { name: maxiRes.name, price: maxiRes.price, ok: maxiRes.ok, reason: maxiRes.reason }
+            ];
+            const armPart = armRes.ok ? armRes.name : `${armRes.name} (${armRes.reason})`;
+            const maxiPart = maxiRes.ok ? maxiRes.name : `${maxiRes.name} (${maxiRes.reason})`;
+            const lbSuffix = faaExtraLightBox ? ' · + Extra Light Box' : '';
+            ledLabel = `${armPart} + ${maxiPart} (${brandSuffix}${lbSuffix})`;
         } else {
-            ledLabel = `${ledDef ? ledDef.name : 'LED'} (N/A)`;
+            const singleRes = resolveSingleFaaLed(s.faaLed);
+            if (singleRes.ok) {
+                ledCost = singleRes.price;
+                ledLabel = `${singleRes.name} (${brandSuffix})`;
+            } else {
+                ledLabel = `${singleRes.name} (${singleRes.reason})`;
+            }
         }
     } else if (s.category === 'OZTECH') {
         const ozLedW = db.oztechLedLighting.widths.find(w => w >= matchedWidth) || 13000;
@@ -6203,6 +7284,8 @@ function computeSystemCalculatorPricing(manualDiscRate) {
         pcLabel,
         ledCost,
         ledLabel,
+        ledBreakdown,
+        faaExtraLightBox,
         trayCost,
         bracketCost,
         selectedBracketsList,
@@ -6283,14 +7366,24 @@ function recalculateNewOrderForm(triggerSource = '') {
     }
 
     const domWidthEl = document.getElementById('ordWidthMm');
-    if (domWidthEl && String(domWidthEl.value).trim() !== '') {
-        const parsedW = parseInt(domWidthEl.value, 10);
-        if (!isNaN(parsedW) && parsedW > 0) calcSpecState.widthMm = parsedW;
+    if (domWidthEl) {
+        const rawWStr = String(domWidthEl.value || '').trim();
+        if (rawWStr === '') {
+            calcSpecState.widthMm = '';
+        } else {
+            const parsedW = parseInt(rawWStr, 10);
+            calcSpecState.widthMm = (!isNaN(parsedW) && parsedW > 0) ? parsedW : '';
+        }
     }
     const domDropEl = document.getElementById('ordDropMm');
-    if (domDropEl && String(domDropEl.value).trim() !== '') {
-        const parsedD = parseInt(domDropEl.value, 10);
-        if (!isNaN(parsedD) && parsedD > 0) calcSpecState.dropMm = parsedD;
+    if (domDropEl) {
+        const rawDStr = String(domDropEl.value || '').trim();
+        if (rawDStr === '') {
+            calcSpecState.dropMm = '';
+        } else {
+            const parsedD = parseInt(rawDStr, 10);
+            calcSpecState.dropMm = (!isNaN(parsedD) && parsedD > 0) ? parsedD : '';
+        }
     }
     const domQtyEl = document.getElementById('ordQty');
     if (domQtyEl && String(domQtyEl.value).trim() !== '') {
@@ -6325,8 +7418,8 @@ function recalculateNewOrderForm(triggerSource = '') {
     if (louvreHelperEl) {
         const dbNow = getCalcDb();
         const curProd = dbNow?.products?.[getCurrentCalcProductKey()];
-        const curRawProj = Math.max(100, parseFloat(calcSpecState.dropMm) || 4000);
-        const spanInfo = (calcSpecState.category === 'LOUVRE' && curProd?.bladeRanges)
+        const curRawProj = (calcSpecState.dropMm !== '' && Number(calcSpecState.dropMm) > 0) ? parseFloat(calcSpecState.dropMm) : 0;
+        const spanInfo = (calcSpecState.category === 'LOUVRE' && curProd?.bladeRanges && curRawProj > 0)
             ? getLouvreBladeSpanResolution(curProd, curRawProj)
             : null;
         if (spanInfo && spanInfo.exact) {
@@ -6399,17 +7492,25 @@ function recalculateNewOrderForm(triggerSource = '') {
 
     if (!res.valid) {
         if (priceBoxEl) {
-            const louvreBtnsHtml = res.louvreSpanSuggestions
-                ? buildLouvreProjectionSuggestionButtonsHtml(res.louvreSpanSuggestions)
-                : '';
-            priceBoxEl.innerHTML = `
-                <div style="padding:14px; background:#fef2f2; border:1px solid #fecaca; border-radius:6px; color:#b91c1c; font-weight:700; font-size:13px;">
-                    <div>⚠️ ${escapeOrdersHtml(res.error)}</div>
-                    ${louvreBtnsHtml}
-                </div>
-            `;
-            if (res.louvreSpanSuggestions) {
-                bindLouvreProjectionSuggestionButtons(priceBoxEl);
+            if (res.missingDimensions) {
+                priceBoxEl.innerHTML = `
+                    <div style="padding:14px; background:#fffbeb; border:1px solid #fcd34d; border-radius:6px; color:#92400e; font-weight:700; font-size:13px; line-height:1.45;">
+                        <div>📏 ${escapeOrdersHtml(res.error)}</div>
+                    </div>
+                `;
+            } else {
+                const louvreBtnsHtml = res.louvreSpanSuggestions
+                    ? buildLouvreProjectionSuggestionButtonsHtml(res.louvreSpanSuggestions)
+                    : '';
+                priceBoxEl.innerHTML = `
+                    <div style="padding:14px; background:#fef2f2; border:1px solid #fecaca; border-radius:6px; color:#b91c1c; font-weight:700; font-size:13px;">
+                        <div>⚠️ ${escapeOrdersHtml(res.error)}</div>
+                        ${louvreBtnsHtml}
+                    </div>
+                `;
+                if (res.louvreSpanSuggestions) {
+                    bindLouvreProjectionSuggestionButtons(priceBoxEl);
+                }
             }
         }
         return null;
@@ -6420,9 +7521,10 @@ function recalculateNewOrderForm(triggerSource = '') {
     const totalAmount = Math.round((netSubtotal + gstAmount) * 100) / 100;
     const fmt = (n) => Number(n || 0).toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-    // Compute OZTECH Height (Dual: Front/Back | Single: IZI SLOPE, HARBOUR, HARBOUR+ | None: IZI) or LOUVRE Height
+    // Compute OZTECH / OZTECH SKIN Height (Dual: Front/Back | Single: IZI SLOPE, HARBOUR, HARBOUR+ | None: IZI) or LOUVRE Height
+    const isOzSkinDualHeight = calcSpecState.category === 'SKIN ONLY' && (calcSpecState.skinModel === 'skin_oztech' || String(res.product?.skinType || '').toLowerCase() === 'oztech');
     const isOztechSingleHeight = calcSpecState.category === 'OZTECH' && ['IZI SLOPE', 'HARBOUR', 'HARBOUR+'].includes(calcSpecState.oztechGroup);
-    const isOztechDualHeight = calcSpecState.category === 'OZTECH' && !['IZI', 'IZI SLOPE', 'HARBOUR', 'HARBOUR+'].includes(calcSpecState.oztechGroup);
+    const isOztechDualHeight = isOzSkinDualHeight || (calcSpecState.category === 'OZTECH' && !['IZI', 'IZI SLOPE', 'HARBOUR', 'HARBOUR+'].includes(calcSpecState.oztechGroup));
     let frontHeightMm = null;
     let backHeightMm = null;
     let singleHeightMm = null;
@@ -6449,13 +7551,23 @@ function recalculateNewOrderForm(triggerSource = '') {
         }
     }
 
-    // Compute FAA Arm Length (Projection - 100 mm => 1500/2000/2500/3000/3500/4000 mm) & Valance
+    // Compute FAA Arm Length (Projection - 100 mm) / Window Awnings Arm, Shape, Top Type, J-Bar & Valance
     let armLengthMm = null;
     let armLengthSummary = '';
     let valanceEnabled = false;
     let valanceTypeVal = 'No Valance';
     let valanceLengthVal = '';
     let valanceSummary = '';
+    let waShapeVal = '';
+    let waTopTypeVal = '';
+    let waJBarVal = '';
+    let waOptionsVal = '';
+    let waSpecSummary = '';
+    let skinLightingVal = '';
+    let skinBackFlapVal = '';
+    let skinGeniusTypeVal = '';
+    let skinOptionsVal = '';
+    let skinSpecSummary = '';
     if (calcSpecState.category === 'FAA') {
         armLengthMm = Math.max(0, Number(res.matchedProj) - 100);
         armLengthSummary = `Arm Length: ${armLengthMm}mm`;
@@ -6465,6 +7577,53 @@ function recalculateNewOrderForm(triggerSource = '') {
             valanceLengthVal = String(calcSpecState.faaValanceLength || '180').trim() || '180';
             valanceSummary = `Valance: ${valanceTypeVal} (${valanceLengthVal}mm)`;
         }
+    } else if (calcSpecState.category === 'WINDOW AWNINGS') {
+        const isWaVer = isWindowVerandahModel(calcSpecState.windowAwningModel, res.product);
+        if (!isWaVer) {
+            const parsedArm = Math.max(0, parseInt(calcSpecState.waArmMm, 10) || 0);
+            if (parsedArm > 0) {
+                armLengthMm = parsedArm;
+                armLengthSummary = `Arm: ${parsedArm}mm`;
+            }
+        } else {
+            waShapeVal = String(calcSpecState.waShape || 'TYPE A').trim();
+            waTopTypeVal = String(calcSpecState.waTopType || '').trim();
+            waJBarVal = String(calcSpecState.waJBar || 'NONE').trim();
+            const parts = [];
+            if (waShapeVal) parts.push(`Shape: ${waShapeVal}`);
+            if (waTopTypeVal) parts.push(`Top: ${waTopTypeVal}`);
+            if (waJBarVal && waJBarVal !== 'NONE') parts.push(`J-Bar: ${waJBarVal}`);
+            waSpecSummary = parts.join(' · ');
+        }
+        if (calcSpecState.waValance && calcSpecState.waValance !== 'NONE') {
+            valanceEnabled = true;
+            valanceTypeVal = calcSpecState.waValance;
+            valanceLengthVal = String(calcSpecState.waValanceLength || '180').trim() || '180';
+            valanceSummary = `Valance: ${valanceTypeVal} (${valanceLengthVal}mm)`;
+        }
+        waOptionsVal = String(calcSpecState.waOptionsText || '').trim();
+    } else if (calcSpecState.category === 'SKIN ONLY') {
+        const skType = String(res.product?.skinType || '').toLowerCase()
+            || (calcSpecState.skinModel.includes('oztech') ? 'oztech'
+                : (calcSpecState.skinModel.includes('faa') ? 'faa'
+                    : (calcSpecState.skinModel.includes('genius') ? 'genius' : 'wa')));
+        const skParts = [];
+        if (skType === 'oztech') {
+            skinLightingVal = String(calcSpecState.skinLighting || 'No').trim() || 'No';
+            skinBackFlapVal = String(calcSpecState.skinBackFlap || 'No').trim() || 'No';
+            skParts.push(`Lighting: ${skinLightingVal}`);
+            skParts.push(`Back Flap: ${skinBackFlapVal}`);
+        } else if (skType === 'genius') {
+            skinGeniusTypeVal = String(calcSpecState.skinGeniusType || 'PIVOT').trim() || 'PIVOT';
+            skParts.push(`Type: ${skinGeniusTypeVal}`);
+        } else if (calcSpecState.skinValance && calcSpecState.skinValance !== 'NONE') {
+            valanceEnabled = true;
+            valanceTypeVal = calcSpecState.skinValance;
+            valanceLengthVal = String(calcSpecState.skinValanceLength || '180').trim() || '180';
+            valanceSummary = `Valance: ${valanceTypeVal} (${valanceLengthVal}mm)`;
+        }
+        skinSpecSummary = skParts.join(' · ');
+        skinOptionsVal = String(calcSpecState.skinOptionsText || '').trim();
     }
 
     // Compute OZTECH Overhang (LEFT / RIGHT mm) & Module Size (EVEN / UNEVEN)
@@ -6495,11 +7654,21 @@ function recalculateNewOrderForm(triggerSource = '') {
             ? res.selectedBracketsList.map(b => `${b.name} ×${b.qty}`).join(', ')
             : 'None';
 
-        const liveArmLengthLineHtml = (calcSpecState.category === 'FAA' && armLengthMm !== null)
+        const liveArmLengthLineHtml = (armLengthMm !== null)
             ? `<div style="display:flex; justify-content:space-between; margin-bottom:4px; font-size:12.5px; color:#0369a1;">
-                   <span>Arm Length (Proj - 100mm):</span>
+                   <span>${calcSpecState.category === 'FAA' ? 'Arm Length (Proj - 100mm):' : 'Arm Length:'}</span>
                    <strong>${armLengthMm} mm</strong>
                </div>`
+            : '';
+
+        const liveWaVerandahLineHtml = (calcSpecState.category === 'WINDOW AWNINGS' && (waSpecSummary || waOptionsVal))
+            ? `${waSpecSummary ? `<div style="display:flex; justify-content:space-between; margin-bottom:4px; font-size:12.5px; color:#0369a1;">
+                   <span>Verandah Spec:</span>
+                   <strong>${escapeOrdersHtml(waSpecSummary)}</strong>
+               </div>` : ''}${waOptionsVal ? `<div style="display:flex; justify-content:space-between; margin-bottom:4px; font-size:12.5px; color:#334155;">
+                   <span>Options:</span>
+                   <strong>${escapeOrdersHtml(waOptionsVal)}</strong>
+               </div>` : ''}`
             : '';
 
         const liveOverhangLineHtml = (calcSpecState.category === 'OZTECH' && calcSpecState.oztechOverhang)
@@ -6532,8 +7701,20 @@ function recalculateNewOrderForm(triggerSource = '') {
             ? `${res.product.name} — ${calcSpecState.louvreModel === 'louvre_flex' ? getLouvreFlexModuleByWidth(res.rawWidth).label : 'SINGLE MODULE'}`
             : `${res.product.name}${calcSpecState.category === 'FAA' ? ` (${calcSpecState.supplyType === 'kit' ? 'KIT' : 'Complete'})` : ''}`;
 
+        const liveSkinOnlyLineHtml = (calcSpecState.category === 'SKIN ONLY' && (skinSpecSummary || skinOptionsVal))
+            ? `${skinSpecSummary ? `<div style="display:flex; justify-content:space-between; margin-bottom:4px; font-size:12.5px; color:#0369a1;">
+                   <span>Skin Spec:</span>
+                   <strong>${escapeOrdersHtml(skinSpecSummary)}</strong>
+               </div>` : ''}${skinOptionsVal ? `<div style="display:flex; justify-content:space-between; margin-bottom:4px; font-size:12.5px; color:#334155;">
+                   <span>Options:</span>
+                   <strong>${escapeOrdersHtml(skinOptionsVal)}</strong>
+               </div>` : ''}`
+            : '';
+
         const breakdownHtml = `
             ${liveArmLengthLineHtml}
+            ${liveWaVerandahLineHtml}
+            ${liveSkinOnlyLineHtml}
             ${liveOverhangLineHtml}
             ${liveModuleSizeLineHtml}
             ${liveHeightLineHtml}
@@ -6551,25 +7732,33 @@ function recalculateNewOrderForm(triggerSource = '') {
                     <strong>${escapeOrdersHtml(valanceTypeVal)} (${escapeOrdersHtml(valanceLengthVal)} mm)</strong>
                 </div>
             ` : ''}
-            <div style="display:flex; justify-content:space-between; margin-bottom:4px; font-size:12.5px;">
-                <span>Operation (${escapeOrdersHtml(res.motorLabel)}):</span>
-                <span>+$${fmt(res.motorCost)}</span>
-            </div>
-            ${res.sensorCost > 0 ? `
+            ${calcSpecState.category !== 'SKIN ONLY' ? `
                 <div style="display:flex; justify-content:space-between; margin-bottom:4px; font-size:12.5px;">
-                    <span>Sensors &amp; Remotes (${res.selectedSensors.length}):</span>
-                    <span>+$${fmt(res.sensorCost)}</span>
+                    <span>Operation (${escapeOrdersHtml(res.motorLabel)}):</span>
+                    <span>+$${fmt(res.motorCost)}</span>
+                </div>
+                ${res.sensorCost > 0 ? `
+                    <div style="display:flex; justify-content:space-between; margin-bottom:4px; font-size:12.5px;">
+                        <span>Sensors &amp; Remotes (${res.selectedSensors.length}):</span>
+                        <span>+$${fmt(res.sensorCost)}</span>
+                    </div>
+                ` : ''}
+                <div style="display:flex; justify-content:space-between; margin-bottom:4px; font-size:12.5px;">
+                    <span>Powder Coat (${escapeOrdersHtml(res.pcLabel)}):${(calcSpecState.category === 'OZTECH' && !String(calcSpecState.pcOtherCode || '').trim()) ? ' <strong style="color:#dc2626;">[Code Required *]</strong>' : ''}</span>
+                    <span>+$${fmt(res.pcCost)}</span>
                 </div>
             ` : ''}
-            <div style="display:flex; justify-content:space-between; margin-bottom:4px; font-size:12.5px;">
-                <span>Powder Coat (${escapeOrdersHtml(res.pcLabel)}):${(calcSpecState.category === 'OZTECH' && !String(calcSpecState.pcOtherCode || '').trim()) ? ' <strong style="color:#dc2626;">[Code Required *]</strong>' : ''}</span>
-                <span>+$${fmt(res.pcCost)}</span>
-            </div>
             ${(res.ledCost > 0 || (calcSpecState.category === 'FAA' && calcSpecState.faaLed !== 'none')) ? `
-                <div style="display:flex; justify-content:space-between; margin-bottom:4px; font-size:12.5px; ${res.ledCost === 0 ? 'color:#b45309;' : ''}">
+                <div style="display:flex; justify-content:space-between; margin-bottom:${(Array.isArray(res.ledBreakdown) && res.ledBreakdown.length > 1) ? '2px' : '4px'}; font-size:12.5px; ${res.ledCost === 0 ? 'color:#b45309;' : ''}">
                     <span>LED (${escapeOrdersHtml(res.ledLabel)}):</span>
                     <span>+$${fmt(res.ledCost)}</span>
                 </div>
+                ${(Array.isArray(res.ledBreakdown) && res.ledBreakdown.length > 1) ? `
+                    <div style="display:flex; justify-content:space-between; margin-bottom:4px; padding-left:10px; font-size:11px; color:#1e40af; font-weight:600;">
+                        <span>└ ${res.ledBreakdown.map(lb => `${escapeOrdersHtml(lb.name)}: ${lb.ok ? `+$${fmt(lb.price)}` : escapeOrdersHtml(lb.reason)}`).join(' + ')}</span>
+                        ${res.faaExtraLightBox ? `<span style="color:#b45309; font-weight:800;">+ Extra Light Box</span>` : '<span></span>'}
+                    </div>
+                ` : ''}
             ` : ''}
             ${res.trayCost > 0 ? `
                 <div style="display:flex; justify-content:space-between; margin-bottom:4px; font-size:12.5px;">
@@ -6589,10 +7778,12 @@ function recalculateNewOrderForm(triggerSource = '') {
                     <span>+$${fmt(res.gutterCoverCost)}</span>
                 </div>
             ` : ''}
-            <div style="display:flex; justify-content:space-between; margin-bottom:6px; font-size:12.5px; color:${res.bracketCost > 0 ? '#0f172a' : '#64748b'}; font-weight:${res.bracketCost > 0 ? '700' : '400'};">
-                <span style="max-width:68%;">Brackets &amp; Extras (${escapeOrdersHtml(bracketSummaryText)}):</span>
-                <span>+$${fmt(res.bracketCost)}</span>
-            </div>
+            ${calcSpecState.category !== 'SKIN ONLY' ? `
+                <div style="display:flex; justify-content:space-between; margin-bottom:6px; font-size:12.5px; color:${res.bracketCost > 0 ? '#0f172a' : '#64748b'}; font-weight:${res.bracketCost > 0 ? '700' : '400'};">
+                    <span style="max-width:68%;">Brackets &amp; Extras (${escapeOrdersHtml(bracketSummaryText)}):</span>
+                    <span>+$${fmt(res.bracketCost)}</span>
+                </div>
+            ` : ''}
             <div style="display:flex; justify-content:space-between; margin-bottom:6px; font-size:12.5px; color:${calcSpecState.dispatchType ? '#059669' : '#dc2626'}; font-weight:700;">
                 <span>Dispatch Method:</span>
                 <span>${calcSpecState.dispatchType ? escapeOrdersHtml(calcSpecState.dispatchType) : tOrders('Select Delivery or Pick Up *', 'Delivery / Pick Up 필수 선택 *')}</span>
@@ -6760,7 +7951,7 @@ function recalculateNewOrderForm(triggerSource = '') {
         customer_email: customer ? (customer.email || '') : '',
         order_by: ordByVal,
         invoice_date: invDateVal,
-        product_code: res.mappedCode,
+        product_code: calcSpecState.category === 'SKIN ONLY' ? 'SKIN ONLY' : res.mappedCode,
         product_model: (calcSpecState.category === 'FAA' && calcSpecState.supplyType === 'kit')
             ? `${res.product.name} (KIT)`
             : (calcSpecState.category === 'LOUVRE'
@@ -6787,6 +7978,17 @@ function recalculateNewOrderForm(triggerSource = '') {
         overhang_summary: overhangSummary,
         arm_length_mm: armLengthMm,
         arm_length_summary: armLengthSummary,
+        wa_arm_mm: (calcSpecState.category === 'WINDOW AWNINGS' && armLengthMm !== null) ? armLengthMm : null,
+        wa_shape: waShapeVal,
+        wa_top_type: waTopTypeVal,
+        wa_j_bar: waJBarVal,
+        wa_options: waOptionsVal,
+        wa_spec_summary: waSpecSummary,
+        skin_lighting: skinLightingVal,
+        skin_back_flap: skinBackFlapVal,
+        skin_genius_type: skinGeniusTypeVal,
+        skin_options: skinOptionsVal,
+        skin_spec_summary: skinSpecSummary,
         valance_enabled: valanceEnabled,
         valance_type: valanceTypeVal,
         valance_length_mm: valanceLengthVal,
@@ -6818,6 +8020,8 @@ function recalculateNewOrderForm(triggerSource = '') {
         po_reference: document.getElementById('ordPoRef')?.value.trim() || '',
         notes: [
             document.getElementById('ordNotes')?.value.trim() || '',
+            waOptionsVal ? `[WA Options: ${waOptionsVal}]` : '',
+            skinOptionsVal ? `[Skin Options: ${skinOptionsVal}]` : '',
             bracketsText ? `[Brackets: ${bracketsText}]` : '',
             res.selectedSensors.length ? `[Sensors: ${res.selectedSensors.join(', ')}]` : '',
             res.ledCost > 0 ? `[LED: ${res.ledLabel}]` : ''
@@ -6865,7 +8069,7 @@ function renderSalesOrderItemsListCard() {
                 <strong style="color:#0f172a;">${escapeOrdersHtml(it.product_code)} — ${escapeOrdersHtml(it.product_model || it.product_code)}</strong>
                 ${(it.product_code === 'Others' || it.product_code === 'Parts')
                     ? `<div style="font-size:11.5px; color:#475569;">${escapeOrdersHtml(it.matched_tier || 'Whole Price')} · $${fmt(it.unit_price)} × ${it.qty}</div>`
-                    : `<div style="font-size:11.5px; color:#475569;">${it.width_mm} × ${it.drop_mm} mm${it.arm_length_summary ? ` (${escapeOrdersHtml(it.arm_length_summary)})` : ''}${it.overhang_summary ? ` (${escapeOrdersHtml(it.overhang_summary)})` : ''}${it.oztech_module_widths_summary ? ` · Module: ${escapeOrdersHtml(it.oztech_module_widths_summary)}` : ''}${it.height_summary ? ` (${escapeOrdersHtml(it.height_summary)})` : ''}${Number(it.excluded_post_qty) > 0 ? ` · Excl. Posts: ${Number(it.excluded_post_qty)}` : ''} · ${escapeOrdersHtml(it.frame_color)} · ${escapeOrdersHtml(it.motor_type)}${it.led_summary && it.led_summary !== 'No LED' ? ` · LED: ${escapeOrdersHtml(it.led_summary)}` : ''}${it.valance_summary ? ` · ${escapeOrdersHtml(it.valance_summary)}` : ''}</div>`
+                    : `<div style="font-size:11.5px; color:#475569;">${it.width_mm} × ${it.drop_mm} mm${it.arm_length_summary ? ` (${escapeOrdersHtml(it.arm_length_summary)})` : ''}${it.wa_spec_summary ? ` · ${escapeOrdersHtml(it.wa_spec_summary)}` : ''}${it.skin_spec_summary ? ` · ${escapeOrdersHtml(it.skin_spec_summary)}` : ''}${it.overhang_summary ? ` (${escapeOrdersHtml(it.overhang_summary)})` : ''}${it.oztech_module_widths_summary ? ` · Module: ${escapeOrdersHtml(it.oztech_module_widths_summary)}` : ''}${it.height_summary ? ` (${escapeOrdersHtml(it.height_summary)})` : ''}${Number(it.excluded_post_qty) > 0 ? ` · Excl. Posts: ${Number(it.excluded_post_qty)}` : ''} · ${escapeOrdersHtml(it.frame_color)} · ${escapeOrdersHtml(it.motor_type)}${it.led_summary && it.led_summary !== 'No LED' ? ` · LED: ${escapeOrdersHtml(it.led_summary)}` : ''}${it.valance_summary ? ` · ${escapeOrdersHtml(it.valance_summary)}` : ''}</div>`
                 }
                 ${it.notes ? `<div style="font-size:11px; color:#0369a1;">${escapeOrdersHtml(it.notes)}</div>` : ''}
             </td>
@@ -6988,13 +8192,16 @@ function renderSalesOrderItemsListCard() {
                 if (fullSec) fullSec.classList.remove('hidden');
                 document.querySelectorAll('.calc-cat-btn').forEach(b => {
                     const isFaa = b.dataset.cat === 'FAA';
-                    b.classList.toggle('hidden', calcSpecState.orderKind === 'kit_only' && !isFaa);
+                    const isSkin = b.dataset.cat === 'SKIN ONLY';
+                    b.classList.toggle('hidden', (calcSpecState.orderKind === 'kit_only' && !isFaa) || (calcSpecState.orderKind === 'skin_only' && !isSkin));
                     b.classList.toggle('active', b.dataset.cat === calcSpecState.category);
                 });
                 if (specTitleEl) {
                     specTitleEl.textContent = calcSpecState.orderKind === 'kit_only'
                         ? tOrders('PRODUCT SPECIFICATION & PRICE CALCULATOR (Folding Arm Awning Kit Only)', 'PRODUCT SPECIFICATION & PRICE CALCULATOR (Folding Arm Awning Kit Only)')
-                        : tOrders('PRODUCT SPECIFICATION & PRICE CALCULATOR (Awning Full Set)', 'PRODUCT SPECIFICATION & PRICE CALCULATOR (Awning Full Set)');
+                        : (calcSpecState.orderKind === 'skin_only'
+                            ? tOrders('PRODUCT SPECIFICATION & PRICE CALCULATOR (Awning Skin Only)', 'PRODUCT SPECIFICATION & PRICE CALCULATOR (Awning Skin Only)')
+                            : tOrders('PRODUCT SPECIFICATION & PRICE CALCULATOR (Awning Full Set)', 'PRODUCT SPECIFICATION & PRICE CALCULATOR (Awning Full Set)'));
                 }
                 const notesEl = document.getElementById('ordNotes');
                 if (notesEl) notesEl.value = stripAutoAppendedOrderNotes(currentSalesOrderItems[idx].notes || '');
@@ -7020,6 +8227,7 @@ function renderSalesOrderItemsListCard() {
 }
 
 function addProductLineItemToCurrentSalesOrder() {
+    if (!validateRequiredDimensionsWithModal()) return;
     if (!validateOztechModuleWidths()) return;
     if (!validateOztechRequiredCodes()) return;
     const calc = recalculateNewOrderForm('add_item');
@@ -7076,7 +8284,9 @@ function addProductLineItemToCurrentSalesOrder() {
         production_stage: 'Order Confirmed'
     });
 
-    // Clear per-item notes & brackets for next item convenience
+    // Clear per-item dimensions, notes & brackets for next item convenience
+    calcSpecState.widthMm = '';
+    calcSpecState.dropMm = '';
     calcSpecState.selectedBrackets = {};
     calcSpecState.selectedSensors = {};
     calcSpecState.faaLed = 'none';
@@ -7109,8 +8319,12 @@ function addProductLineItemToCurrentSalesOrder() {
 async function createNewOrderRecord(autoGenerateJob = false) {
     const isOthersMode = calcSpecState.orderKind === 'others';
     const isPartsMode = calcSpecState.orderKind === 'parts';
-    if (currentSalesOrderItems.length === 0 || editingItemIdx !== null) {
-        if (!isOthersMode && !isPartsMode) {
+    if (!isOthersMode && !isPartsMode) {
+        const wStr = String(document.getElementById('ordWidthMm')?.value || '').trim();
+        const dStr = String(document.getElementById('ordDropMm')?.value || '').trim();
+        const hasPartialInput = Boolean((wStr && !dStr) || (!wStr && dStr));
+        if (currentSalesOrderItems.length === 0 || editingItemIdx !== null || hasPartialInput) {
+            if (!validateRequiredDimensionsWithModal()) return null;
             if (!validateOztechModuleWidths()) return null;
             if (!validateOztechRequiredCodes()) return null;
         }
@@ -7317,9 +8531,24 @@ async function createNewOrderRecord(autoGenerateJob = false) {
     const preservedJobNos = itemsToSave.map(it => it.job_no).filter(Boolean).join(', ')
         || (isEditing && editingOrderData ? (editingOrderData.job_no || '') : '');
 
+    const prevDocTypeUpper = (isEditing && editingOrderData)
+        ? String(editingOrderData.doc_type || 'QUOTE').trim().toUpperCase()
+        : '';
+    let resolvedOrderedAt = (isEditing && editingOrderData && editingOrderData.ordered_at)
+        ? editingOrderData.ordered_at
+        : '';
+    if (selectedDocType === 'ORDER') {
+        if (!isEditing || prevDocTypeUpper !== 'ORDER') {
+            resolvedOrderedAt = new Date().toISOString();
+        }
+    } else if (selectedDocType === 'QUOTE' || selectedDocType === 'PENDING') {
+        resolvedOrderedAt = '';
+    }
+
     const orderPayload = {
         ...(calc || {}),
         doc_type: selectedDocType,
+        ordered_at: resolvedOrderedAt,
         sales_no: finalSalesNo,
         order_no: finalSalesNo,
         customer_card_id: matchedCust.card_id,
@@ -7534,6 +8763,9 @@ function acceptPortalOrderAsErpOrder(orderId, autoGenerateJob = false) {
     if (!ord) return null;
 
     ord.doc_type = 'ORDER';
+    if (!ord.ordered_at) {
+        ord.ordered_at = new Date().toISOString();
+    }
     ord.portal_status = 'Approved';
     if (!ord.production_stage || ord.production_stage === 'Pending') {
         ord.production_stage = 'Order Confirmed';
@@ -7542,6 +8774,7 @@ function acceptPortalOrderAsErpOrder(orderId, autoGenerateJob = false) {
     if (window.ERPState && typeof window.ERPState.updateOrder === 'function') {
         window.ERPState.updateOrder(ord.id, {
             doc_type: 'ORDER',
+            ordered_at: ord.ordered_at,
             portal_status: 'Approved',
             production_stage: ord.production_stage
         });
@@ -7649,6 +8882,7 @@ function openSalesOrderDetailModal(orderId) {
                                     ${it.valance_summary ? `<div style="color:#1d4ed8; font-weight:700;">${escapeOrdersHtml(it.valance_summary)}</div>` : ''}
                                     ${it.fabric_tray === 'yes' ? `<div style="color:#0369a1; font-weight:700;">Fabric Tray: Included</div>` : ''}
                                     <div style="color:#0284c7;">Motor: ${escapeOrdersHtml(it.motor_type || '-')}</div>
+                                    ${it.led_summary && it.led_summary !== 'No LED' ? `<div style="color:#1d4ed8; font-weight:700;">LED: ${escapeOrdersHtml(it.led_summary)}</div>` : ''}
                                     ${it.brackets_summary ? `<div style="color:#334155;">Brackets: ${escapeOrdersHtml(it.brackets_summary)}</div>` : ''}
                                     ${it.sensors_summary ? `<div style="color:#334155;">Sensors: ${escapeOrdersHtml(it.sensors_summary)}</div>` : ''}
                                     ${it.notes ? `<div style="color:#b45309; font-weight:600;">Note: ${escapeOrdersHtml(it.notes)}</div>` : ''}
@@ -8257,6 +9491,11 @@ function bindOrdersEvents() {
 
     if (btnAddNewOrder) {
         btnAddNewOrder.addEventListener('click', () => {
+            btnAddNewOrder.classList.remove('is-jelly-squish');
+            void btnAddNewOrder.offsetWidth;
+            btnAddNewOrder.classList.add('is-jelly-squish');
+            setTimeout(() => btnAddNewOrder.classList.remove('is-jelly-squish'), 580);
+
             const selectedCustId = (document.getElementById('ordCustomerSelect')?.value || '').trim();
             const validCust = selectedCustId
                 ? getOnlyCustomerContacts().find(c => String(c.card_id || '').trim() === selectedCustId)
@@ -8274,7 +9513,9 @@ function bindOrdersEvents() {
             calcSpecState.isAddNewOpened = true;
             const kindSection = document.getElementById('orderKindSelectorSection');
             if (kindSection) {
-                kindSection.classList.remove('hidden');
+                kindSection.classList.remove('hidden', 'is-jelly-pop-in');
+                void kindSection.offsetWidth;
+                kindSection.classList.add('is-jelly-pop-in');
                 kindSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
             }
         });
@@ -8317,42 +9558,59 @@ function bindOrdersEvents() {
             const otherPlaceholder = document.getElementById('otherOrderKindPlaceholder');
             const otherTitle = document.getElementById('otherOrderKindTitle');
 
-            // Update radio-button visual state (single-select)
+            // Update radio-button visual state (single-select) with jelly tap bounce
             container.querySelectorAll('.ord-kind-btn').forEach(b => {
                 const isSelected = b.dataset.kind === chosenKind;
                 b.setAttribute('aria-checked', isSelected ? 'true' : 'false');
-                b.style.fontWeight = isSelected ? '800' : '600';
-                b.style.borderColor = isSelected ? '#006994' : '#cbd5e1';
-                b.style.background = isSelected ? '#006994' : '#f8fafc';
-                b.style.color = isSelected ? '#ffffff' : '#1e293b';
-                b.style.boxShadow = isSelected ? '0 2px 6px rgba(0,105,148,0.25)' : 'none';
+                b.classList.toggle('is-selected', isSelected);
+                b.classList.remove('is-jelly-chip-tap');
+                if (isSelected) {
+                    void b.offsetWidth;
+                    b.classList.add('is-jelly-chip-tap');
+                }
             });
 
-            if (chosenKind === 'full_set' || chosenKind === 'kit_only') {
+            if (chosenKind === 'full_set' || chosenKind === 'kit_only' || chosenKind === 'skin_only') {
                 if (chosenKind === 'kit_only') {
                     if (calcSpecState.category !== 'FAA') {
                         calcSpecState.category = 'FAA';
-                        calcSpecState.widthMm = 4200;
-                        calcSpecState.dropMm = 2600;
+                        calcSpecState.widthMm = '';
+                        calcSpecState.dropMm = '';
                         calcSpecState.selectedSensors = {};
                         calcSpecState.selectedBrackets = {};
                     }
                     calcSpecState.supplyType = 'kit';
+                } else if (chosenKind === 'skin_only') {
+                    if (calcSpecState.category !== 'SKIN ONLY') {
+                        calcSpecState.category = 'SKIN ONLY';
+                        calcSpecState.widthMm = '';
+                        calcSpecState.dropMm = '';
+                        calcSpecState.selectedSensors = {};
+                        calcSpecState.selectedBrackets = {};
+                    }
                 } else {
+                    if (calcSpecState.category === 'SKIN ONLY') {
+                        calcSpecState.category = 'FAA';
+                        calcSpecState.widthMm = '';
+                        calcSpecState.dropMm = '';
+                    }
                     calcSpecState.supplyType = 'complete';
                 }
 
-                // Show only FAA in STEP 1 when Kit Only is selected; show all categories for Full Set
+                // Show only FAA in STEP 1 when Kit Only; only SKIN ONLY when Skin Only; all categories for Full Set
                 container.querySelectorAll('.calc-cat-btn').forEach(b => {
                     const isFaa = b.dataset.cat === 'FAA';
-                    b.classList.toggle('hidden', chosenKind === 'kit_only' && !isFaa);
+                    const isSkin = b.dataset.cat === 'SKIN ONLY';
+                    b.classList.toggle('hidden', (chosenKind === 'kit_only' && !isFaa) || (chosenKind === 'skin_only' && !isSkin));
                     b.classList.toggle('active', b.dataset.cat === calcSpecState.category);
                 });
 
                 if (specTitleEl) {
                     specTitleEl.textContent = chosenKind === 'kit_only'
                         ? tOrders('PRODUCT SPECIFICATION & PRICE CALCULATOR (Folding Arm Awning Kit Only)', 'PRODUCT SPECIFICATION & PRICE CALCULATOR (Folding Arm Awning Kit Only)')
-                        : tOrders('PRODUCT SPECIFICATION & PRICE CALCULATOR (Awning Full Set)', 'PRODUCT SPECIFICATION & PRICE CALCULATOR (Awning Full Set)');
+                        : (chosenKind === 'skin_only'
+                            ? tOrders('PRODUCT SPECIFICATION & PRICE CALCULATOR (Awning Skin Only)', 'PRODUCT SPECIFICATION & PRICE CALCULATOR (Awning Skin Only)')
+                            : tOrders('PRODUCT SPECIFICATION & PRICE CALCULATOR (Awning Full Set)', 'PRODUCT SPECIFICATION & PRICE CALCULATOR (Awning Full Set)'));
                 }
 
                 if (otherPlaceholder) otherPlaceholder.classList.add('hidden');
@@ -8462,21 +9720,15 @@ function bindOrdersEvents() {
             const newCat = btn.dataset.cat;
             if (!newCat || calcSpecState.category === newCat) return;
             calcSpecState.category = newCat;
-            if (newCat === 'FAA') {
-                calcSpecState.widthMm = 4200;
-                calcSpecState.dropMm = 2600;
-            } else if (newCat === 'DROP A') {
-                calcSpecState.widthMm = 3000;
-                calcSpecState.dropMm = 2500;
-            } else if (newCat === 'WINDOW AWNINGS') {
-                calcSpecState.widthMm = 2400;
-                calcSpecState.dropMm = 2100;
-            } else if (newCat === 'OZTECH') {
-                calcSpecState.widthMm = 4000;
-                calcSpecState.dropMm = 4000;
-            } else if (newCat === 'LOUVRE') {
-                calcSpecState.widthMm = 3500;
-                calcSpecState.dropMm = 4000;
+            calcSpecState.widthMm = '';
+            calcSpecState.dropMm = '';
+            if (!['FAA', 'DROP A', 'WINDOW AWNINGS', 'OZTECH', 'LOUVRE', 'SKIN ONLY'].includes(newCat)) {
+                const dbRef = getCalcDb();
+                const firstKey = Object.keys(dbRef?.products || {}).find(k => dbRef.products[k]?.category === newCat && !dbRef.products[k]?.hidden);
+                if (!calcSpecState.customModelByCat) calcSpecState.customModelByCat = {};
+                if (firstKey) {
+                    calcSpecState.customModelByCat[newCat] = firstKey;
+                }
             }
             calcSpecState.selectedSensors = {};
             calcSpecState.selectedBrackets = {};

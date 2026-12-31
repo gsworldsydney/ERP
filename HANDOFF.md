@@ -64,8 +64,12 @@
 - **OZTECH 오더 입력:**
   - `Fabric Code`와 `Powder Coat Code`는 **필수 입력 항목**
   - 2모듈/3모듈 선택 시 `MODULE SIZE (EVEN / UNEVEN)` 선택 UI + 구분선 제공. `UNEVEN` 선택 시 각 모듈 폭 합계가 `Rafter System Width (= Total Width - Overhang L - Overhang R)`와 일치해야 저장 가능
-- **Family (FAA) 오더 입력:**
+- **Family / FAA 오더 입력:**
   - `STEP 5. OPTIONS`: `LED Lighting` 우측에 세로 구분선(`border-left: 1px solid #cbd5e1`) + `Fabric Tray (FAMILY)` 2버튼(`None` / `Fabric Tray`)
+  - **FAA Dual LED (`ARM LED` + `MAXI LED` 동시 선택):**
+    - `Becker` / `Somfy` 모터: `ARM LED`와 `MAXI LED` 동시 토글 선택 허용 + **`+ Extra Light Box`** 자동 표기 (주문 요약 및 작업지시서 Page 1/Page 4 파트 리스트 반영)
+    - `Alpha` 모터: **너비 3,500mm 미만 & 돌출 2,000mm 미만** 조건일 때만 동시 선택 허용 (치수/모터 변경 시 조건 미충족하면 자동 단일 LED로 정리)
+    - 가격 계산 시 두 LED 요금을 합산 및 개별 내역 표시, 수정/재조회 시 동시 선택 상태(`arm_maxi_led`) 복원
   - `fabric_tray` (`'yes' | 'no'`)가 오더·다중품목·작업지시서까지 전체 저장/복원됨
 - **Additional Brackets & Extras:**
   - 체크박스 선택/해제 및 수량 변경 시 전체 DOM을 다시 그리지 않고 **제자리 부분 업데이트**하여 스크롤 및 포커스가 항상 제자리에 유지됨
@@ -158,7 +162,9 @@
 - **Schedule & Chat board**: 작업지시서 ETD 표시(제품군별 색상 레이블, 드래그 앤 드롭 날짜 변경), 일반 업무 일정 추가/수정/삭제, 직원 업무 공유 채팅/포스팅 보드
 - **HR** (사이드바 `HR` 하위 메뉴로 **`Timesheet`** · **`Employee Details`** 2개 탭 분리):
   - **Timesheet (`subtab=attendance`)**: 실시간 시계, 본인 `Clock In (출근)` / `Clock Out (퇴근)` 버튼, **공장 중심 반경 1km GPS 위치 제한(`erp_hr_geofence_v1`, `allow="geolocation"`)**, **시간 편집·수동 추가는 Level C 이상 관리자(Level A/B/C) 전용**, 기간별 조회(원클릭 프리셋 + 시작/종료일), 기본 근무 기준 **1일 7.6시간(7시간 36분) · 점심 60분(12:00~13:00, 급여제외) · 휴게 24분** 자동 적용, 7.60h 기준 대비 과부족(`vs 7.6h`) 표시, 관리자 오늘 전 직원 출퇴근 실시간 현황판 및 기간별 직원 급여 근무시간 집계, CSV 내보내기, Supabase `erp_settings` (`erp_hr_attendance_v1`) 클라우드 동기화
-  - **Employee Details (`subtab=staff`)**: 기존 `contacts` 테이블(`category === 'Employee'`)과 100% 연동 유지 — Card ID(`EM...`), 부서/직무, 권한등급(`Level A~F`), ERP ID/Password, 근무시작일·근무년월 자동 계산, 비상연락처, 인사 이력 로그 관리 (`Contacts`에서는 `Customer`/`Supplier`/`Others` 3개 카테고리만 표시)
+  - **Employee Details (`subtab=staff`)**: 기존 `contacts` 테이블(`category === 'Employee'`)과 100% 연동 유지 — 내부 2개 서브탭으로 구성:
+    1. **`Employee List`**: Card ID(`EM...`), 부서/직무, 권한등급(`Level A~F`), ERP ID/Password, 근무시작일·근무년월 자동 계산, 비상연락처, 인사 이력 로그 관리 (`Contacts`에서는 `Customer`/`Supplier`/`Others` 3개 카테고리만 표시)
+    2. **`Level Settings (Level A–F)`**: 각 권한 레벨(`Level A ~ Level F`)별 메인 메뉴 접근, Inventory 하위 DB(Profile DB / Part DB) 접근, 세부 기능 권한(작업지시서 편집·재고 단가 열람·근태 시간 편집/공장 GPS·HR 관리자), 레벨 표시명·기본 시작 페이지·설명 및 배정 직원 확인을 매트릭스로 직접 설정 (`localStorage` + Supabase `erp_settings.erp_level_permissions_v1` 실시간 동기화, `window.ERPLevelConfig`)
 
 ---
 
@@ -168,16 +174,18 @@
 
 | 대상 | 현재 버전 | 참조 파일 |
 | :--- | :--- | :--- |
-| `js/app.js` | `v=185` (embed `v=206`) | `index.html`, `orders.html`, `contacts.html`, `schedule.html`, `inventory.html`, `settings.html` 등 + `js/app.js` |
-| `js/orders.js` | `v=144` | `orders.html` |
+| `js/config.js` | `v=100` | 전 모듈 HTML (`ERPLevelConfig` 포함) |
+| `js/app.js` | `v=187` (embed `v=224`) | `index.html`, `orders.html`, `contacts.html`, `schedule.html`, `inventory.html`, `settings.html` 등 + `js/app.js` |
+| `js/orders.js` | `v=151` | `orders.html` |
 | `js/contacts.js` | `v=119` | `contacts.html`, `orders.html` |
 | `js/schedule.js` | `v=122` | `schedule.html`, `index.html` |
-| `js/hr.js` | `v=5` | `schedule.html` |
-| `js/dashboard.js` | `v=122` | `index.html` |
-| `js/state.js` | `v=124` | `index.html`, `orders.html`, `contacts.html`, `schedule.html`, `workstatus.html`, `work-direction.html`, `inventory.html`, `settings.html` |
-| `js/work-direction.js` | `v=156` | `orders.html`, `workstatus.html`, `work-direction.html` |
+| `js/hr.js` | `v=12` | `schedule.html` |
+| `js/dashboard.js` | `v=123` | `index.html` |
+| `js/state.js` | `v=125` | `index.html`, `orders.html`, `contacts.html`, `schedule.html`, `workstatus.html`, `work-direction.html`, `inventory.html`, `settings.html` |
+| `js/work-direction.js` | `v=158` | `orders.html`, `workstatus.html`, `work-direction.html` |
+| `js/workstatus.js` | `v=119` | `workstatus.html` |
 | `js/wd-mapping.js` | `v=2` | `settings.html`, `orders.html`, `workstatus.html`, `work-direction.html`, `inventory.html`, `index.html` |
-| `js/inventory.js` | `v=144` | `inventory.html` |
+| `js/inventory.js` | `v=145` | `inventory.html` |
 | `inventory3d/app.js` | `v=55` | `inventory3d/index.html`, `js/inventory.js` (`iframeParams`) |
 | `js/settings.js` | `v=97` | `settings.html` |
 | `js/part-catalog.js` | `v=2` | `orders.html`, `settings.html` |

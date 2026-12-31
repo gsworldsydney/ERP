@@ -308,12 +308,9 @@
         }
 
         container.innerHTML = `
-            <div class="module-header" style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:14px;gap:12px;flex-wrap:wrap;">
+            <div class="module-header" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;gap:12px;flex-wrap:wrap;">
                 <div>
-                    <h2 style="font-size:20px;font-weight:800;color:#0f172a;">${t('6. Accounting & Financial Analytics', '6. 회계/결제 및 매출 리포트 (Accounting & Financial Analytics)')}</h2>
-                    <p style="font-size:12.5px;color:#64748b;margin-top:2px;">
-                        ${t('a. Custom Payment (Customer A/R Balance & Invoice Settlement) · b. Sales Report (Product Line, Customer Type & 10% GST Analytics)', 'a. Custom Payment (고객별 미수금 A/R Balance 연동 수납 관리) · b. Sales Report (품목별/고객유형별 매출 및 호주 GST 10% 분석)')}
-                    </p>
+                    <h2>${t('6. Accounting & Financial Analytics', '6. 회계/결제 및 매출 리포트 (Accounting & Financial Analytics)')}</h2>
                 </div>
                 <div class="sub-tabs" style="display:flex;gap:6px;background:#fff;padding:5px;border-radius:8px;border:1px solid #cbd5e1;">
                     <button type="button" class="sub-tab-btn ${activeSubTab === 'payment' ? 'active' : ''}" data-acc-tab="payment"

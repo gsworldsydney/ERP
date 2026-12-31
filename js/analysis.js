@@ -871,10 +871,9 @@
         styleEl.id = 'gsworld-analysis-styles';
         styleEl.textContent = `
             .an-wrap { display: flex; flex-direction: column; gap: 16px; }
-            .an-header-bar { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 14px; }
-            .an-title-group h2 { margin: 0; font-size: 22px; font-weight: 800; color: var(--text); letter-spacing: -0.02em; display: flex; align-items: center; gap: 10px; }
-            .an-title-group p { margin: 4px 0 0; font-size: 13px; color: var(--text-muted); }
-            .an-period-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: var(--primary-soft); border: 1px solid rgba(59,130,246,0.32); color: var(--primary-light); font-size: 11.5px; font-weight: 700; font-family: var(--font-mono); }
+            .an-header-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px; }
+            .an-title-group h2 { margin: 0; display: inline-flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+            .an-period-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: var(--primary-soft); border: 1px solid rgba(59,130,246,0.32); color: var(--primary-light); -webkit-text-fill-color: var(--primary-light); font-size: 11.5px; font-weight: 700; font-family: var(--font-mono); letter-spacing: 0; }
             .an-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
             .an-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 18px 20px; box-shadow: var(--shadow-card); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); }
@@ -1035,17 +1034,13 @@
                 <div class="an-header-bar">
                     <div class="an-title-group">
                         <h2>
-                            <i data-lucide="bar-chart-3" style="width:24px; height:24px; color:var(--primary-bright);"></i>
+                            <i data-lucide="bar-chart-3" style="width:24px; height:24px; color:var(--primary-bright); flex-shrink:0;"></i>
                             <span>${t('Order & Product Analysis', '오더 및 제품 통계 분석')}</span>
                             <span class="an-period-chip">
                                 <i data-lucide="calendar-range" style="width:13px; height:13px;"></i>
                                 ${esc(periodText)}${state.preset === '6M' ? ` · ${t('6M Default', '기본 6개월')}` : ''}
                             </span>
                         </h2>
-                        <p>${t(
-                            'Analyze received orders by product category, model mix, width & projection distribution, powder coating ratio, colours, and extract CSV / print reports.',
-                            '설정 기간 내 접수된 오더의 제품별·모델별 비율, 너비 및 돌출(길이) 분포, 파우더 코팅 비율 및 색상을 조회하고 CSV·리포트로 추출합니다.'
-                        )}</p>
                     </div>
                     <div class="an-actions">
                         <button type="button" class="btn btn-secondary" id="anBtnSyncCloud" ${state.isSyncing ? 'disabled' : ''}>

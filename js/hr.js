@@ -18,13 +18,17 @@
     const ATTENDANCE_CLOUD_KEY = 'erp_hr_attendance_v1';
     const GEOFENCE_STORAGE_KEY = 'gsworld_erp_hr_geofence_v1';
     const GEOFENCE_CLOUD_KEY = 'erp_hr_geofence_v1';
+    const LEVEL_CLOUD_KEY = (window.ERPLevelConfig && window.ERPLevelConfig.CLOUD_KEY) || 'erp_level_permissions_v1';
     const DEFAULT_GEOFENCE_RADIUS_M = 1000; // 1 km factory radius
 
     // Work-hour policy:
+    // - Standard work window: 08:00 ~ 17:00 (early clock-in counts from 08:00, late clock-out caps at 17:00 unless OT-approved; actual times are always recorded)
     // - Lunch time: 60 min (typically 12:00 ~ 13:00, unpaid / excluded from paid hours)
     // - Break time: 24 min (excluded from paid hours)
     // - Standard workday: 7.6 hours = 7h 36m (456 min) -> e.g. 08:00~17:00 (9h) - 60m Lunch - 24m Break = 7h 36m
     const STANDARD_WORK_DAY_MINUTES = 456; // 7.6 hours = 7h 36m
+    const STANDARD_WORK_START_MIN = 8 * 60;   // 08:00
+    const STANDARD_WORK_END_MIN = 17 * 60;    // 17:00
     const STANDARD_LUNCH_START_MIN = 12 * 60; // 12:00
     const STANDARD_LUNCH_END_MIN = 13 * 60;   // 13:00
     const DEFAULT_LUNCH_MINUTES = 60;
@@ -96,6 +100,10 @@
     const initMonthRange = getPeriodPresetRange('this-month', nowInit);
     const uiState = {
         subTab: resolveInitialHrSubTab(), // 'attendance' (Timesheet) | 'staff' (Employee Details)
+        staffInnerTab: 'list',            // 'list' (Employee List) | 'levels' (Access Level Settings A~F)
+        selectedLevelKey: 'Level A',
+        levelDraft: null,
+        levelDirty: false,
         attPeriodPreset: 'this-month', // 'today' | 'this-week' | 'last-week' | 'fortnight' | 'this-month' | 'last-month' | 'all' | 'custom'
         attFromDate: initMonthRange.from,
         attToDate: initMonthRange.to,
@@ -186,17 +194,101 @@
         return 99;
     }
 
+    function resolveActiveEmployeeLevelName(emp = getActiveEmployee()) {
+        if (!emp) return '';
+        const lv = String(emp.level || emp.role || '').trim();
+        if (VALID_LEVELS.includes(lv)) return lv;
+        const low = lv.toLowerCase();
+        const hit = VALID_LEVELS.find(k => k.toLowerCase() === low);
+        if (hit) return hit;
+        if (emp.is_admin || low === 'admin' || low === 'super admin') return 'Level A';
+        return '';
+    }
+
     function isHrAdmin(emp = getActiveEmployee()) {
+        const lvl = resolveActiveEmployeeLevelName(emp);
+        if (lvl && window.ERPLevelConfig && typeof window.ERPLevelConfig.hasFeature === 'function') {
+            return window.ERPLevelConfig.hasFeature(lvl, 'can_manage_hr');
+        }
         return getEmployeeLevelRank(emp) <= 1;
     }
 
-    // Level C and above (Level A, Level B, Level C) can edit Timesheet hours & manage factory geofence
+    // Controlled by Level Settings (`can_edit_timesheet`; default: Level A, Level B, Level C)
     function isHrTimesheetEditor(emp = getActiveEmployee()) {
+        const lvl = resolveActiveEmployeeLevelName(emp);
+        if (lvl && window.ERPLevelConfig && typeof window.ERPLevelConfig.hasFeature === 'function') {
+            return window.ERPLevelConfig.hasFeature(lvl, 'can_edit_timesheet');
+        }
         return getEmployeeLevelRank(emp) <= 3;
     }
 
     function isHrManagerView(emp = getActiveEmployee()) {
-        return isHrTimesheetEditor(emp);
+        return isHrTimesheetEditor(emp) || isHrAdmin(emp);
+    }
+
+    function ensureLevelDraft(forceReload = false) {
+        if (!forceReload && uiState.levelDraft) return uiState.levelDraft;
+        if (window.ERPLevelConfig && typeof window.ERPLevelConfig.getAll === 'function') {
+            uiState.levelDraft = window.ERPLevelConfig.getAll();
+        } else if (typeof ERP_EMPLOYEE_LEVELS !== 'undefined') {
+            uiState.levelDraft = JSON.parse(JSON.stringify(ERP_EMPLOYEE_LEVELS));
+        } else {
+            uiState.levelDraft = {};
+        }
+        uiState.levelDirty = false;
+        return uiState.levelDraft;
+    }
+
+    async function pushLevelsToCloud(wrapper) {
+        const client = getSupabaseClient();
+        if (!client || !wrapper) return false;
+        try {
+            const { error } = await client
+                .from('erp_settings')
+                .upsert({
+                    setting_key: LEVEL_CLOUD_KEY,
+                    setting_value: wrapper,
+                    updated_at: wrapper.updated_at || new Date().toISOString()
+                }, { onConflict: 'setting_key' });
+            if (error) {
+                console.warn('[HRModule] Level settings cloud upsert warning:', error.message);
+                return false;
+            }
+            return true;
+        } catch (err) {
+            console.warn('[HRModule] Level settings cloud push error:', err.message || err);
+            return false;
+        }
+    }
+
+    async function saveLevelDraftAndSync() {
+        if (!window.ERPLevelConfig) {
+            alert(tHr('Level config module not loaded. Please refresh with Ctrl+F5.', '레벨 설정 모듈이 로드되지 않았습니다. Ctrl+F5로 새로고침해 주세요.'));
+            return;
+        }
+        const draft = ensureLevelDraft(false);
+        const savedWrap = window.ERPLevelConfig.saveAll(draft);
+        uiState.levelDraft = window.ERPLevelConfig.getAll();
+        uiState.levelDirty = false;
+        const pushed = await pushLevelsToCloud(savedWrap);
+        showToast(pushed
+            ? tHr('✓ Access Level settings saved & synced to cloud', '✓ 레벨별 권한 설정이 저장 및 클라우드 동기화되었습니다')
+            : tHr('✓ Access Level settings saved locally', '✓ 레벨별 권한 설정이 저장되었습니다'));
+        renderHrModule();
+    }
+
+    async function resetLevelDraftToDefaults() {
+        if (!window.ERPLevelConfig) return;
+        if (!confirm(tHr(
+            'Reset ALL Access Levels (Level A – Level F) back to factory default permissions?',
+            '모든 권한 레벨(Level A ~ Level F)을 기본 설정으로 초기화하시겠습니까?'
+        ))) return;
+        const savedWrap = window.ERPLevelConfig.resetDefaults();
+        uiState.levelDraft = window.ERPLevelConfig.getAll();
+        uiState.levelDirty = false;
+        await pushLevelsToCloud(savedWrap);
+        showToast(tHr('✓ All Access Levels reset to defaults', '✓ 모든 레벨 권한이 기본값으로 초기화되었습니다'));
+        renderHrModule();
     }
 
     // ============================================================
@@ -317,7 +409,7 @@
         }
         if (cfg.lat === null || cfg.lng === null) {
             uiState.geoState = { status: 'unconfigured', distanceM: null, accuracyM: null, lat: null, lng: null, checkedAt: Date.now(), errorMsg: '' };
-            return Promise.resolve({ allowed: false, state: uiState.geoState, reason: 'unconfigured' });
+            return Promise.resolve({ allowed: true, state: uiState.geoState, reason: 'unconfigured' });
         }
         if (!navigator.geolocation) {
             uiState.geoState = {
@@ -342,52 +434,68 @@
         uiState.geoState = { ...uiState.geoState, status: 'checking', errorMsg: '' };
         if (!silent) renderHrModule();
 
+        const handleSuccess = (pos, resolve) => {
+            const lat = pos.coords.latitude;
+            const lng = pos.coords.longitude;
+            const acc = Math.round(pos.coords.accuracy || 0);
+            const distM = calcDistanceMeters(lat, lng, cfg.lat, cfg.lng);
+            const within = distM <= cfg.radius_m;
+            uiState.geoState = {
+                status: within ? 'ok' : 'outside',
+                distanceM: distM,
+                accuracyM: acc,
+                lat,
+                lng,
+                checkedAt: Date.now(),
+                errorMsg: ''
+            };
+            if (!silent && document.getElementById('hrModuleRoot')) renderHrModule();
+            resolve({ allowed: within, state: uiState.geoState });
+        };
+
+        const handleFinalError = (err, resolve) => {
+            let msg = err && err.message ? err.message : '';
+            let st = 'unavailable';
+            if (err && err.code === 1) {
+                st = 'denied';
+                msg = !window.isSecureContext
+                    ? tHr('GPS requires HTTPS or localhost.', 'GPS 위치 확인은 HTTPS 또는 localhost 환경에서 작동합니다.')
+                    : tHr('Location permission denied. Please allow location access in your browser.', '브라우저 위치 권한이 거부되었습니다. 주소창에서 위치 허용으로 변경해 주세요.');
+            } else if (err && err.code === 3) {
+                msg = tHr('GPS request timed out. Please click Recheck GPS.', '위치 확인 시간이 초과되었습니다. 위치 재확인을 눌러주세요.');
+            } else if (!msg) {
+                msg = tHr('Unable to retrieve GPS location.', '현재 위치를 확인할 수 없습니다.');
+            }
+            uiState.geoState = {
+                status: st,
+                distanceM: null,
+                accuracyM: null,
+                lat: null,
+                lng: null,
+                checkedAt: Date.now(),
+                errorMsg: msg
+            };
+            if (!silent && document.getElementById('hrModuleRoot')) renderHrModule();
+            resolve({ allowed: false, state: uiState.geoState, reason: st });
+        };
+
         return new Promise((resolve) => {
             navigator.geolocation.getCurrentPosition(
-                (pos) => {
-                    const lat = pos.coords.latitude;
-                    const lng = pos.coords.longitude;
-                    const acc = Math.round(pos.coords.accuracy || 0);
-                    const distM = calcDistanceMeters(lat, lng, cfg.lat, cfg.lng);
-                    const within = distM <= cfg.radius_m;
-                    uiState.geoState = {
-                        status: within ? 'ok' : 'outside',
-                        distanceM: distM,
-                        accuracyM: acc,
-                        lat,
-                        lng,
-                        checkedAt: Date.now(),
-                        errorMsg: ''
-                    };
-                    if (!silent && document.getElementById('hrModuleRoot')) renderHrModule();
-                    resolve({ allowed: within, state: uiState.geoState });
-                },
+                (pos) => handleSuccess(pos, resolve),
                 (err) => {
-                    let msg = err && err.message ? err.message : '';
-                    let st = 'unavailable';
-                    if (err && err.code === 1) {
-                        st = 'denied';
-                        msg = !window.isSecureContext
-                            ? tHr('GPS requires HTTPS or localhost.', 'GPS 위치 확인은 HTTPS 또는 localhost 환경에서 작동합니다.')
-                            : tHr('Location permission denied. Please allow location access in your browser.', '브라우저 위치 권한이 거부되었습니다. 주소창에서 위치 허용으로 변경해 주세요.');
-                    } else if (err && err.code === 3) {
-                        msg = tHr('GPS request timed out. Please retry.', '위치 확인 시간이 초과되었습니다. 다시 시도해 주세요.');
-                    } else if (!msg) {
-                        msg = tHr('Unable to retrieve GPS location.', '현재 위치를 확인할 수 없습니다.');
+                    // On desktop PCs without GPS hardware, high-accuracy often times out or fails;
+                    // automatically retry once with standard Wi-Fi/network accuracy.
+                    if (err && (err.code === 2 || err.code === 3)) {
+                        navigator.geolocation.getCurrentPosition(
+                            (pos2) => handleSuccess(pos2, resolve),
+                            (err2) => handleFinalError(err2, resolve),
+                            { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
+                        );
+                        return;
                     }
-                    uiState.geoState = {
-                        status: st,
-                        distanceM: null,
-                        accuracyM: null,
-                        lat: null,
-                        lng: null,
-                        checkedAt: Date.now(),
-                        errorMsg: msg
-                    };
-                    if (!silent && document.getElementById('hrModuleRoot')) renderHrModule();
-                    resolve({ allowed: false, state: uiState.geoState, reason: st });
+                    handleFinalError(err, resolve);
                 },
-                { enableHighAccuracy: true, timeout: 10000, maximumAge: forceFresh ? 0 : 20000 }
+                { enableHighAccuracy: true, timeout: 6000, maximumAge: forceFresh ? 0 : 20000 }
             );
         });
     }
@@ -464,12 +572,48 @@
         return h * 60 + min;
     }
 
-    function calcStandardLunchOverlapMinutes(clockIn, clockOut) {
+    function formatMinutesToHm(totalMin) {
+        if (totalMin === null || totalMin === undefined || isNaN(totalMin)) return '';
+        const clamped = ((Math.round(Number(totalMin)) % (24 * 60)) + (24 * 60)) % (24 * 60);
+        const h = Math.floor(clamped / 60);
+        const m = clamped % 60;
+        return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+    }
+
+    function resolveEffectiveWorkTimes(clockIn, clockOut, allowActualOvertime = false) {
         const inM = parseHmToMinutes(clockIn);
         const outM = parseHmToMinutes(clockOut);
-        if (inM === null || outM === null) return DEFAULT_LUNCH_MINUTES;
-        if (outM <= inM) return DEFAULT_LUNCH_MINUTES;
-        const overlap = Math.min(outM, STANDARD_LUNCH_END_MIN) - Math.max(inM, STANDARD_LUNCH_START_MIN);
+        if (allowActualOvertime) {
+            return {
+                inM,
+                outM,
+                effInM: inM,
+                effOutM: outM,
+                effInHm: inM !== null ? formatMinutesToHm(inM) : '',
+                effOutHm: outM !== null ? formatMinutesToHm(outM) : '',
+                inClamped: false,
+                outClamped: false
+            };
+        }
+        const effInM = inM !== null ? Math.max(inM, STANDARD_WORK_START_MIN) : null;
+        const effOutM = outM !== null ? Math.min(outM, STANDARD_WORK_END_MIN) : null;
+        return {
+            inM,
+            outM,
+            effInM,
+            effOutM,
+            effInHm: effInM !== null ? formatMinutesToHm(effInM) : '',
+            effOutHm: effOutM !== null ? formatMinutesToHm(effOutM) : '',
+            inClamped: inM !== null && inM < STANDARD_WORK_START_MIN,
+            outClamped: outM !== null && outM > STANDARD_WORK_END_MIN
+        };
+    }
+
+    function calcStandardLunchOverlapMinutes(clockIn, clockOut, allowActualOvertime = false) {
+        const eff = resolveEffectiveWorkTimes(clockIn, clockOut, allowActualOvertime);
+        if (eff.effInM === null || eff.effOutM === null) return DEFAULT_LUNCH_MINUTES;
+        if (eff.effOutM <= eff.effInM) return 0;
+        const overlap = Math.min(eff.effOutM, STANDARD_LUNCH_END_MIN) - Math.max(eff.effInM, STANDARD_LUNCH_START_MIN);
         return Math.max(0, overlap);
     }
 
@@ -489,20 +633,30 @@
         return DEFAULT_BREAK_MINUTES;
     }
 
-    function calcWorkedMinutes(clockIn, clockOut, lunchMin = DEFAULT_LUNCH_MINUTES, breakMin = DEFAULT_BREAK_MINUTES) {
-        const inM = parseHmToMinutes(clockIn);
-        const outM = parseHmToMinutes(clockOut);
-        if (inM === null || outM === null) return null;
-        let diff = outM - inM;
-        if (diff < 0) diff += 24 * 60; // overnight shift safety
+    function calcWorkedMinutes(clockIn, clockOut, lunchMin = DEFAULT_LUNCH_MINUTES, breakMin = DEFAULT_BREAK_MINUTES, allowActualOvertime = false) {
+        const eff = resolveEffectiveWorkTimes(clockIn, clockOut, allowActualOvertime);
+        if (eff.effInM === null || eff.effOutM === null) return null;
         const lunch = Math.max(0, parseInt(lunchMin, 10) || 0);
         const brk = Math.max(0, parseInt(breakMin, 10) || 0);
+        if (allowActualOvertime) {
+            let diff = eff.effOutM - eff.effInM;
+            if (diff < 0) diff += 24 * 60; // overnight shift safety
+            return Math.max(0, diff - lunch - brk);
+        }
+        const diff = eff.effOutM - eff.effInM;
+        if (diff <= 0) return 0;
         return Math.max(0, diff - lunch - brk);
     }
 
     function calcRecordWorkedMinutes(rec) {
         if (!rec || !rec.clock_in || !rec.clock_out) return null;
-        return calcWorkedMinutes(rec.clock_in, rec.clock_out, getRecordLunchMinutes(rec), getRecordBreakMinutes(rec));
+        return calcWorkedMinutes(
+            rec.clock_in,
+            rec.clock_out,
+            getRecordLunchMinutes(rec),
+            getRecordBreakMinutes(rec),
+            Boolean(rec.allow_overtime_actual)
+        );
     }
 
     function formatSignedVarianceHours(netMin) {
@@ -937,10 +1091,20 @@
             await syncEmployeesFromSupabase();
             const { data, error } = await client
                 .from('erp_settings')
-                .select('setting_key, setting_value')
-                .in('setting_key', [ATTENDANCE_CLOUD_KEY, GEOFENCE_CLOUD_KEY]);
+                .select('setting_key, setting_value, updated_at')
+                .in('setting_key', [ATTENDANCE_CLOUD_KEY, GEOFENCE_CLOUD_KEY, LEVEL_CLOUD_KEY]);
 
             if (!error && Array.isArray(data)) {
+                const lvlRow = data.find(d => d && d.setting_key === LEVEL_CLOUD_KEY);
+                if (lvlRow && lvlRow.setting_value && window.ERPLevelConfig && typeof window.ERPLevelConfig.applyRemoteSnapshot === 'function') {
+                    const applied = window.ERPLevelConfig.applyRemoteSnapshot({
+                        ...lvlRow.setting_value,
+                        updated_at: lvlRow.setting_value.updated_at || lvlRow.updated_at || ''
+                    });
+                    if (applied && !uiState.levelDirty) {
+                        uiState.levelDraft = window.ERPLevelConfig.getAll();
+                    }
+                }
                 const attRow = data.find(d => d && d.setting_key === ATTENDANCE_CLOUD_KEY);
                 if (attRow && attRow.setting_value) {
                     const val = attRow.setting_value;
@@ -990,32 +1154,70 @@
 
     async function verifyGeofenceBeforePunch() {
         const cfg = loadGeofenceConfig();
-        if (!cfg.enabled) {
+        if (!cfg.enabled || cfg.lat === null || cfg.lng === null) {
             return { allowed: true, distanceM: null };
-        }
-        if (cfg.lat === null || cfg.lng === null) {
-            alert(tHr(
-                'Factory GPS location is not configured yet.\nA Level C+ manager must set the Factory Location in "Factory GPS (1km)" before Clock In / Out can be used.',
-                '공장 GPS 위치가 아직 설정되지 않았습니다.\nLevel C 이상 관리자가 "공장 위치 설정(1km)"에서 공장 좌표를 먼저 지정해야 출/퇴근 버튼을 사용할 수 있습니다.'
-            ));
-            return { allowed: false, distanceM: null };
         }
         const res = await checkGeofenceLocation({ silent: false, forceFresh: false });
         if (!res.allowed) {
             if (res.state.status === 'outside') {
                 alert(tHr(
-                    `Clock In/Out blocked: You are ${formatDistanceLabel(res.state.distanceM)} away from ${cfg.name}.\nMust be within ${formatDistanceLabel(cfg.radius_m)} of the factory.`,
-                    `출/퇴근 불가: 현재 위치가 ${cfg.name}에서 ${formatDistanceLabel(res.state.distanceM)} 떨어져 있습니다.\n공장 반경 ${formatDistanceLabel(cfg.radius_m)} 이내에서만 출/퇴근이 가능합니다.`
+                    `Clock In blocked: You are ${formatDistanceLabel(res.state.distanceM)} away from ${cfg.name}.\nClock In is only allowed within ${formatDistanceLabel(cfg.radius_m)} of the factory.`,
+                    `출근 불가: 현재 위치가 ${cfg.name}에서 ${formatDistanceLabel(res.state.distanceM)} 떨어져 있습니다.\n출근(Clock In)은 공장 반경 ${formatDistanceLabel(cfg.radius_m)} 이내에서만 가능합니다.`
                 ));
             } else {
                 alert(res.state.errorMsg || tHr(
-                    'Unable to verify GPS location. Please allow location access and retry.',
-                    'GPS 위치를 확인할 수 없습니다. 브라우저 위치 권한을 허용한 뒤 다시 시도해 주세요.'
+                    'Unable to verify GPS location for Clock In. Please allow location access and retry.',
+                    '출근용 GPS 위치를 확인할 수 없습니다. 브라우저 위치 권한을 허용한 뒤 다시 시도해 주세요.'
                 ));
             }
             return { allowed: false, distanceM: res.state.distanceM };
         }
         return { allowed: true, distanceM: res.state.distanceM };
+    }
+
+    async function captureOptionalClockOutGeo(timeoutMs = 2500) {
+        const cfg = loadGeofenceConfig();
+        if (!cfg.enabled || cfg.lat === null || cfg.lng === null) {
+            return { distanceM: null, offsite: false };
+        }
+        const gs = uiState.geoState || {};
+        if (gs.distanceM !== null && gs.distanceM !== undefined && (Date.now() - (gs.checkedAt || 0)) < 60000) {
+            return { distanceM: gs.distanceM, offsite: gs.distanceM > cfg.radius_m };
+        }
+        if (!navigator.geolocation) {
+            return { distanceM: null, offsite: false };
+        }
+        return new Promise((resolve) => {
+            let settled = false;
+            const done = (result) => {
+                if (settled) return;
+                settled = true;
+                resolve(result);
+            };
+            const timer = setTimeout(() => done({ distanceM: null, offsite: false }), timeoutMs);
+            try {
+                navigator.geolocation.getCurrentPosition(
+                    (pos) => {
+                        clearTimeout(timer);
+                        const distM = Math.round(calcHaversineMeters(
+                            pos.coords.latitude,
+                            pos.coords.longitude,
+                            cfg.lat,
+                            cfg.lng
+                        ));
+                        done({ distanceM: distM, offsite: distM > cfg.radius_m });
+                    },
+                    () => {
+                        clearTimeout(timer);
+                        done({ distanceM: null, offsite: false });
+                    },
+                    { enableHighAccuracy: false, timeout: timeoutMs, maximumAge: 60000 }
+                );
+            } catch (_) {
+                clearTimeout(timer);
+                done({ distanceM: null, offsite: false });
+            }
+        });
     }
 
     async function handleSelfClockIn() {
@@ -1054,6 +1256,7 @@
             lunch_custom: canEditTimes ? Boolean(uiState.quickLunchCustom) : false,
             break_minutes: breakMin,
             worked_minutes: null,
+            allow_overtime_actual: false,
             clock_in_distance_m: geoCheck.distanceM,
             note,
             source: 'self',
@@ -1063,8 +1266,10 @@
         const list = loadAttendanceRecords();
         list.unshift(newRec);
         saveAttendanceRecords(list, true);
+        const effIn = resolveEffectiveWorkTimes(nowHm, null, false);
+        const calcNote = effIn.inClamped ? tHr(' (Calc from 08:00)', ' (근무계산 08:00부터)') : '';
         const distSuffix = geoCheck.distanceM !== null ? ` (📍 ${formatDistanceLabel(geoCheck.distanceM)})` : '';
-        showToast(tHr(`✓ Clocked IN at ${nowHm}${distSuffix}`, `✓ ${nowHm} 출근이 기록되었습니다${distSuffix}`));
+        showToast(tHr(`✓ Clocked IN at ${nowHm}${calcNote}${distSuffix}`, `✓ ${nowHm} 출근이 기록되었습니다${calcNote}${distSuffix}`));
         renderHrModule();
     }
 
@@ -1075,19 +1280,20 @@
             showToast(tHr('No active Clock-In record found for today.', '오늘 진행 중인 출근 기록이 없습니다.'));
             return;
         }
-        const geoCheck = await verifyGeofenceBeforePunch();
-        if (!geoCheck.allowed) return;
+        // Clock Out is ALWAYS allowed anywhere (including field / site visits outside factory radius)
+        const optGeo = await captureOptionalClockOutGeo(2500);
 
         const now = new Date();
         const nowHm = formatLocalHm(now);
         const canEditTimes = isHrTimesheetEditor(emp);
+        const allowActual = Boolean(activeShift.allow_overtime_actual);
         const lunchEl = document.getElementById('hrQuickLunchMin');
         const brkEl = document.getElementById('hrQuickBreakMin');
         const noteEl = document.getElementById('hrQuickNote');
         const isManualLunch = canEditTimes && Boolean(uiState.quickLunchCustom || activeShift.lunch_custom);
         const lunchMin = isManualLunch
             ? (lunchEl ? Math.max(0, parseInt(lunchEl.value, 10) || 0) : getRecordLunchMinutes(activeShift))
-            : calcStandardLunchOverlapMinutes(activeShift.clock_in, nowHm);
+            : calcStandardLunchOverlapMinutes(activeShift.clock_in, nowHm, allowActual);
         const breakMin = (canEditTimes && brkEl) ? Math.max(0, parseInt(brkEl.value, 10) || 0) : getRecordBreakMinutes(activeShift);
         const note = noteEl ? noteEl.value.trim() : (activeShift.note || '');
         uiState.quickLunchMin = lunchMin;
@@ -1095,7 +1301,7 @@
         uiState.quickBreakMin = breakMin;
         uiState.quickNote = note;
 
-        const workedMin = calcWorkedMinutes(activeShift.clock_in, nowHm, lunchMin, breakMin);
+        const workedMin = calcWorkedMinutes(activeShift.clock_in, nowHm, lunchMin, breakMin, allowActual);
         const list = loadAttendanceRecords().map(r => {
             if (r.id !== activeShift.id) return r;
             return {
@@ -1104,16 +1310,21 @@
                 lunch_minutes: lunchMin,
                 break_minutes: breakMin,
                 worked_minutes: workedMin,
-                clock_out_distance_m: geoCheck.distanceM,
+                clock_out_distance_m: optGeo.distanceM,
+                clock_out_offsite: Boolean(optGeo.offsite),
                 note,
                 updated_at: now.toISOString()
             };
         });
         saveAttendanceRecords(list, true);
-        const distSuffix = geoCheck.distanceM !== null ? ` · 📍 ${formatDistanceLabel(geoCheck.distanceM)}` : '';
+        const effOut = resolveEffectiveWorkTimes(activeShift.clock_in, nowHm, allowActual);
+        const calcNote = effOut.outClamped ? tHr(' (Calc to 17:00)', ' (퇴근계산 17:00 적용)') : '';
+        const distSuffix = optGeo.distanceM !== null
+            ? ` · 📍 ${formatDistanceLabel(optGeo.distanceM)}${optGeo.offsite ? tHr(' (Off-site)', ' (외근/현장)') : ''}`
+            : '';
         showToast(tHr(
-            `✓ Clocked OUT at ${nowHm} · Paid ${formatDurationMinutes(workedMin)} (${formatDecimalHours(workedMin)}h)${distSuffix}`,
-            `✓ ${nowHm} 퇴근 기록 · 급여시간 ${formatDurationMinutes(workedMin)} (${formatDecimalHours(workedMin)}h)${distSuffix}`
+            `✓ Clocked OUT at ${nowHm}${calcNote} · Paid ${formatDurationMinutes(workedMin)} (${formatDecimalHours(workedMin)}h)${distSuffix}`,
+            `✓ ${nowHm} 퇴근 기록${calcNote} · 급여시간 ${formatDurationMinutes(workedMin)} (${formatDecimalHours(workedMin)}h)${distSuffix}`
         ));
         renderHrModule();
     }
@@ -1140,7 +1351,7 @@
         }
         const list = loadAttendanceRecords().map(r => {
             if (r.id !== target.id) return r;
-            const workedMin = r.clock_out ? calcWorkedMinutes(r.clock_in, r.clock_out, lunchMin, breakMin) : null;
+            const workedMin = r.clock_out ? calcWorkedMinutes(r.clock_in, r.clock_out, lunchMin, breakMin, Boolean(r.allow_overtime_actual)) : null;
             return {
                 ...r,
                 lunch_minutes: lunchMin,
@@ -1214,6 +1425,10 @@
                             <input type="number" id="hrAttBreak" min="0" max="240" step="1" value="${DEFAULT_BREAK_MINUTES}">
                         </div>
                     </div>
+                    <label style="display:flex; align-items:center; gap:9px; font-weight:700; font-size:12.5px; cursor:pointer; padding:8px 11px; border-radius:8px; background:rgba(245,158,11,0.08); border:1px solid rgba(245,158,11,0.28); color:var(--text-primary);">
+                        <input type="checkbox" id="hrAttAllowActualOvertime" style="width:16px; height:16px; accent-color:#d97706;">
+                        <span>${tHr('Approved Overtime / Special Shift (Use actual Clock In/Out — ignore 08:00–17:00 cap)', '특근/잔업 승인 (08:00~17:00 제한 해제 · 실제 출퇴근 시간 기준으로 계산)')}</span>
+                    </label>
                     <div id="hrAttCalcPreview" style="padding:9px 12px; border-radius:8px; background:rgba(37,99,235,0.08); border:1px solid rgba(37,99,235,0.2); font-size:12.5px; font-weight:700; color:var(--primary-light); line-height:1.45;">
                         Paid Work Hours: -
                     </div>
@@ -1238,9 +1453,10 @@
         const updatePreview = (autoSyncLunch = false) => {
             const inVal = document.getElementById('hrAttClockIn')?.value || '';
             const outVal = document.getElementById('hrAttClockOut')?.value || '';
+            const allowActual = Boolean(document.getElementById('hrAttAllowActualOvertime')?.checked);
             const lunchEl = document.getElementById('hrAttLunch');
             if (autoSyncLunch && lunchEl && lunchEl.dataset.manualOverride !== '1' && inVal && outVal) {
-                lunchEl.value = calcStandardLunchOverlapMinutes(inVal, outVal);
+                lunchEl.value = calcStandardLunchOverlapMinutes(inVal, outVal, allowActual);
             }
             const lunchVal = parseInt(lunchEl?.value, 10) || 0;
             const brkVal = parseInt(document.getElementById('hrAttBreak')?.value, 10) || 0;
@@ -1250,24 +1466,30 @@
                 prevEl.textContent = tHr('Enter Clock In time', '출근 시간을 입력하세요');
                 return;
             }
+            const eff = resolveEffectiveWorkTimes(inVal, outVal, allowActual);
             if (!outVal) {
+                const startNote = eff.inClamped ? tHr(` (Calc from 08:00)`, ` (계산 시작 08:00)`) : '';
                 prevEl.textContent = tHr(
-                    `Status: Working (Clocked In at ${inVal}) · Policy: Lunch ${lunchVal}m + Break ${brkVal}m`,
-                    `상태: 근무 중 (출근 ${inVal}) · 차감 예정: 점심 ${lunchVal}분 + 휴게 ${brkVal}분`
+                    `Status: Working (Actual In ${inVal}${startNote}) · Policy: Lunch ${lunchVal}m + Break ${brkVal}m`,
+                    `상태: 근무 중 (실제 출근 ${inVal}${startNote}) · 차감 예정: 점심 ${lunchVal}분 + 휴게 ${brkVal}분`
                 );
                 return;
             }
-            const mins = calcWorkedMinutes(inVal, outVal, lunchVal, brkVal);
+            const mins = calcWorkedMinutes(inVal, outVal, lunchVal, brkVal, allowActual);
             const variance = formatSignedVarianceHours(mins);
+            const windowLabel = (eff.inClamped || eff.outClamped)
+                ? tHr(` · Calc Window: ${eff.effInHm}–${eff.effOutHm}`, ` · 계산적용: ${eff.effInHm}~${eff.effOutHm}`)
+                : (allowActual ? tHr(' · OT Actual Mode', ' · 특근 실제시간 계산') : '');
             prevEl.textContent = tHr(
-                `Paid Work: ${formatDurationMinutes(mins)} (${formatDecimalHours(mins)}h) · vs Std 7.60h: ${variance.text} · Unpaid: Lunch ${lunchVal}m + Break ${brkVal}m`,
-                `급여 근무시간: ${formatDurationMinutes(mins)} (${formatDecimalHours(mins)}h) · 기준(7.60h) 대비: ${variance.text} · 제외: 점심 ${lunchVal}분 + 휴게 ${brkVal}분`
+                `Paid Work: ${formatDurationMinutes(mins)} (${formatDecimalHours(mins)}h)${windowLabel} · vs Std 7.60h: ${variance.text} · Unpaid: Lunch ${lunchVal}m + Break ${brkVal}m`,
+                `급여 근무시간: ${formatDurationMinutes(mins)} (${formatDecimalHours(mins)}h)${windowLabel} · 기준(7.60h) 대비: ${variance.text} · 제외: 점심 ${lunchVal}분 + 휴게 ${brkVal}분`
             );
         };
         ['hrAttClockIn', 'hrAttClockOut'].forEach(id => {
             modal.querySelector('#' + id)?.addEventListener('input', () => updatePreview(true));
             modal.querySelector('#' + id)?.addEventListener('change', () => updatePreview(true));
         });
+        modal.querySelector('#hrAttAllowActualOvertime')?.addEventListener('change', () => updatePreview(true));
         modal.querySelector('#hrAttLunch')?.addEventListener('input', (e) => {
             e.target.dataset.manualOverride = '1';
             updatePreview(false);
@@ -1282,6 +1504,7 @@
             const dateVal = document.getElementById('hrAttDate').value;
             const inVal = document.getElementById('hrAttClockIn').value;
             const outVal = document.getElementById('hrAttClockOut').value;
+            const allowActual = Boolean(document.getElementById('hrAttAllowActualOvertime')?.checked);
             const lunchVal = Math.max(0, parseInt(document.getElementById('hrAttLunch').value, 10) || 0);
             const brkVal = Math.max(0, parseInt(document.getElementById('hrAttBreak').value, 10) || 0);
             const noteVal = document.getElementById('hrAttNote').value.trim();
@@ -1294,7 +1517,7 @@
             const empCardId = selectedOpt?.dataset.cardId || '';
             const empLoginId = selectedOpt?.dataset.loginId || '';
             const empName = selectedOpt?.dataset.empName || selectedOpt?.textContent || 'Staff';
-            const workedMin = outVal ? calcWorkedMinutes(inVal, outVal, lunchVal, brkVal) : null;
+            const workedMin = outVal ? calcWorkedMinutes(inVal, outVal, lunchVal, brkVal, allowActual) : null;
             const nowIso = new Date().toISOString();
 
             const list = loadAttendanceRecords();
@@ -1312,6 +1535,7 @@
                         lunch_minutes: lunchVal,
                         lunch_custom: true,
                         break_minutes: brkVal,
+                        allow_overtime_actual: allowActual,
                         worked_minutes: workedMin,
                         note: noteVal,
                         updated_at: nowIso
@@ -1331,6 +1555,7 @@
                     lunch_minutes: lunchVal,
                     lunch_custom: true,
                     break_minutes: brkVal,
+                    allow_overtime_actual: allowActual,
                     worked_minutes: workedMin,
                     note: noteVal,
                     source: 'manual',
@@ -1388,6 +1613,7 @@
         const outEl = document.getElementById('hrAttClockOut');
         const lunchEl = document.getElementById('hrAttLunch');
         const brkEl = document.getElementById('hrAttBreak');
+        const allowOtEl = document.getElementById('hrAttAllowActualOvertime');
         const noteEl = document.getElementById('hrAttNote');
 
         if (record) {
@@ -1401,6 +1627,7 @@
                 lunchEl.dataset.manualOverride = '1';
             }
             brkEl.value = getRecordBreakMinutes(record);
+            if (allowOtEl) allowOtEl.checked = Boolean(record.allow_overtime_actual);
             noteEl.value = record.note || '';
             if (empSel) {
                 const matchOpt = Array.from(empSel.options).find(opt =>
@@ -1421,6 +1648,7 @@
                 lunchEl.dataset.manualOverride = '0';
             }
             brkEl.value = DEFAULT_BREAK_MINUTES;
+            if (allowOtEl) allowOtEl.checked = false;
             noteEl.value = '';
             if (empSel) {
                 const matchSelf = Array.from(empSel.options).find(opt =>
@@ -1451,7 +1679,7 @@
                 <form id="hrGeofenceForm" class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
                     <label style="display:flex; align-items:center; gap:9px; font-weight:800; font-size:13.5px; cursor:pointer; padding:10px 12px; border-radius:10px; background:rgba(37,99,235,0.07); border:1px solid rgba(59,130,246,0.24);">
                         <input type="checkbox" id="hrGeoEnabled" style="width:18px; height:18px;">
-                        <span>${tHr('Enforce Factory Radius for Clock In / Clock Out', '공장 반경 이내에서만 Clock In / Out 허용')}</span>
+                        <span>${tHr('Enforce Factory Radius for Clock In (Clock Out allowed anywhere)', '출근(Clock In) 시 공장 반경 제한 적용 (외근/현장 퇴근은 위치 무관 가능)')}</span>
                     </label>
 
                     <div style="display:grid; grid-template-columns:1.5fr 1fr; gap:10px;">
@@ -1527,18 +1755,26 @@
             }
             const btn = modal.querySelector('#btnHrGeoUseCurrent');
             if (btn) btn.disabled = true;
+            const onOk = (pos) => {
+                if (btn) btn.disabled = false;
+                document.getElementById('hrGeoLat').value = Number(pos.coords.latitude.toFixed(6));
+                document.getElementById('hrGeoLng').value = Number(pos.coords.longitude.toFixed(6));
+                showToast(tHr('✓ Current GPS captured as Factory Center', '✓ 현재 GPS 좌표가 공장 중심으로 입력되었습니다'));
+            };
+            const onErr = (err) => {
+                if (btn) btn.disabled = false;
+                alert((err && err.message) || tHr('Unable to get current GPS location. Check browser permission & HTTPS/localhost.', '현재 위치를 가져올 수 없습니다. 브라우저 위치 권한 및 HTTPS/localhost 환경을 확인해 주세요.'));
+            };
             navigator.geolocation.getCurrentPosition(
-                (pos) => {
-                    if (btn) btn.disabled = false;
-                    document.getElementById('hrGeoLat').value = Number(pos.coords.latitude.toFixed(6));
-                    document.getElementById('hrGeoLng').value = Number(pos.coords.longitude.toFixed(6));
-                    showToast(tHr('✓ Current GPS captured as Factory Center', '✓ 현재 GPS 좌표가 공장 중심으로 입력되었습니다'));
-                },
+                onOk,
                 (err) => {
-                    if (btn) btn.disabled = false;
-                    alert((err && err.message) || tHr('Unable to get current GPS location. Check browser permission & HTTPS/localhost.', '현재 위치를 가져올 수 없습니다. 브라우저 위치 권한 및 HTTPS/localhost 환경을 확인해 주세요.'));
+                    if (err && (err.code === 2 || err.code === 3)) {
+                        navigator.geolocation.getCurrentPosition(onOk, onErr, { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 });
+                        return;
+                    }
+                    onErr(err);
                 },
-                { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+                { enableHighAccuracy: true, timeout: 6000, maximumAge: 0 }
             );
         });
 
@@ -1654,12 +1890,12 @@
                                 <div style="display:flex; align-items:center; gap:6px; width:100%;">
                                     <input type="text" id="hrEmpLoginId" placeholder="${tHr('ERP Login ID (e.g. jun)', 'ERP 로그인 ID')}" style="flex:1;">
                                     <select id="hrEmpLevel" style="width:auto; min-width:170px; font-weight:700; color:#1d4ed8;">
-                                        <option value="Level A">Level A (Full System Access)</option>
-                                        <option value="Level B">Level B (Accounting Access)</option>
-                                        <option value="Level C">Level C (Job &amp; Inventory Status)</option>
-                                        <option value="Level D">Level D (Custom Role)</option>
-                                        <option value="Level E">Level E (Custom Role)</option>
-                                        <option value="Level F">Level F (Work Direction Only)</option>
+                                        <option value="Level A">Level A (General Manager)</option>
+                                        <option value="Level B">Level B (Operations Manager)</option>
+                                        <option value="Level C">Level C (Accountant, Admin)</option>
+                                        <option value="Level D">Level D (Factory Managers)</option>
+                                        <option value="Level E">Level E (Fulltime Workers)</option>
+                                        <option value="Level F">Level F (Casual Workers)</option>
                                     </select>
                                 </div>
                             </div>
@@ -1911,6 +2147,19 @@
         if (pwInp) pwInp.type = 'password';
         if (pwBtn) pwBtn.textContent = 'Show Password';
 
+        // Refresh Level dropdown labels dynamically from live Level Settings
+        const lvlSel = document.getElementById('hrEmpLevel');
+        if (lvlSel && window.ERPLevelConfig && typeof window.ERPLevelConfig.getAll === 'function') {
+            const liveLvls = window.ERPLevelConfig.getAll();
+            lvlSel.innerHTML = VALID_LEVELS.map(lvKey => {
+                const info = liveLvls[lvKey];
+                const rawLbl = info ? (info.label_en || lvKey) : lvKey;
+                const cleanLbl = rawLbl.replace(/^Level\s+[A-F]\s*[—\-:]\s*/i, '').trim();
+                const display = cleanLbl ? `${lvKey} (${cleanLbl})` : lvKey;
+                return `<option value="${esc(lvKey)}">${esc(display)}</option>`;
+            }).join('');
+        }
+
         if (emp) {
             document.getElementById('hrEmpModalTitle').textContent = tHr('EDIT EMPLOYEE HR CARD', '직원 인사 카드 수정');
             document.getElementById('hrEmpCardIdBadge').textContent = emp.card_id || 'EM';
@@ -1972,11 +2221,13 @@
             alert(tHr('No attendance records to export.', '내보낼 출퇴근 기록이 없습니다.'));
             return;
         }
-        const headers = ['Date', 'Card ID', 'Employee Name', 'Login ID', 'Clock In', 'Clock Out', 'Lunch (min)', 'Break (min)', 'Paid Duration', 'Paid Hours (Dec)', 'Std 7.60h Diff (hrs)', 'Status', 'Source', 'Note'];
+        const headers = ['Date', 'Card ID', 'Employee Name', 'Login ID', 'Actual Clock In', 'Actual Clock Out', 'Calc Start', 'Calc End', 'OT Actual Mode', 'Clock Out Off-site', 'Lunch (min)', 'Break (min)', 'Paid Duration', 'Paid Hours (Dec)', 'Std 7.60h Diff (hrs)', 'Status', 'Source', 'Note'];
         const rows = filteredRecords.map(r => {
             const lunchM = getRecordLunchMinutes(r);
             const brkM = getRecordBreakMinutes(r);
-            const mins = r.clock_out ? calcWorkedMinutes(r.clock_in, r.clock_out, lunchM, brkM) : null;
+            const allowActual = Boolean(r.allow_overtime_actual);
+            const eff = resolveEffectiveWorkTimes(r.clock_in, r.clock_out, allowActual);
+            const mins = r.clock_out ? calcWorkedMinutes(r.clock_in, r.clock_out, lunchM, brkM, allowActual) : null;
             const diffDec = mins !== null ? ((mins - STANDARD_WORK_DAY_MINUTES) / 60).toFixed(2) : '';
             return [
                 r.date,
@@ -1985,6 +2236,10 @@
                 r.employee_login_id || '',
                 r.clock_in || '',
                 r.clock_out || '',
+                eff.effInHm || '',
+                r.clock_out ? (eff.effOutHm || '') : '',
+                allowActual ? 'Yes' : 'No',
+                r.clock_out_offsite ? 'Yes' : 'No',
                 lunchM,
                 brkM,
                 mins !== null ? formatDurationMinutes(mins) : '',
@@ -2062,6 +2317,84 @@
             }
             @media (max-width: 960px) {
                 .hr-clock-hero { grid-template-columns: 1fr; }
+            }
+            @media (max-width: 680px) {
+                .hr-timesheet-page-header {
+                    margin-bottom: 10px !important;
+                }
+                .hr-timesheet-page-header .subtitle {
+                    display: none !important;
+                }
+                .hr-clock-hero {
+                    padding: 14px 12px;
+                    gap: 12px;
+                    border-radius: 14px;
+                    margin-bottom: 12px;
+                }
+                .hr-live-clock-time {
+                    font-size: 28px;
+                }
+                .hr-live-clock-date {
+                    font-size: 12px;
+                }
+                .hr-status-pill {
+                    margin-top: 8px;
+                    font-size: 11.5px;
+                    padding: 5px 10px;
+                    max-width: 100%;
+                }
+                .hr-punch-btn-row {
+                    gap: 10px;
+                }
+                .hr-punch-btn {
+                    height: 56px;
+                    font-size: 15.5px;
+                    border-radius: 14px;
+                }
+                .hr-quick-meta-row {
+                    gap: 6px;
+                }
+                .hr-quick-meta-row input[type="text"] {
+                    min-width: 100%;
+                    height: 40px;
+                    font-size: 14px;
+                }
+                .hr-quick-meta-row #btnHrSaveQuickNote {
+                    width: 100%;
+                    height: 38px;
+                }
+                .hr-period-bar {
+                    padding: 10px;
+                    gap: 8px;
+                }
+                .hr-date-range-inputs {
+                    width: 100%;
+                }
+                .hr-date-range-inputs input[type="date"] {
+                    flex: 1;
+                    min-width: 128px;
+                }
+            }
+            .hr-mobile-workstatus-cta {
+                display: none;
+            }
+            @media (max-width: 860px) {
+                .hr-mobile-workstatus-cta {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: 10px;
+                    width: 100%;
+                    padding: 11px 14px;
+                    margin-bottom: 12px;
+                    border-radius: 12px;
+                    border: 1px solid rgba(59, 130, 246, 0.32);
+                    background: var(--primary-soft, rgba(37, 99, 235, 0.1));
+                    color: var(--primary-light, #2563eb);
+                    font-size: 13.5px;
+                    font-weight: 800;
+                    cursor: pointer;
+                }
             }
             .hr-live-clock-time {
                 font-family: 'JetBrains Mono', 'Consolas', monospace;
@@ -2334,6 +2667,122 @@
                 border: 1px solid rgba(148, 163, 184, 0.3);
                 color: var(--text-secondary);
             }
+            /* Access Level Settings Tab (HR -> Employee Details -> Level Settings) */
+            .hr-level-card-grid {
+                display: grid;
+                grid-template-columns: repeat(6, minmax(135px, 1fr));
+                gap: 10px;
+                margin-bottom: 14px;
+            }
+            @media (max-width: 1180px) {
+                .hr-level-card-grid { grid-template-columns: repeat(3, minmax(150px, 1fr)); }
+            }
+            @media (max-width: 680px) {
+                .hr-level-card-grid { grid-template-columns: repeat(2, minmax(140px, 1fr)); }
+            }
+            .hr-level-card {
+                padding: 12px 13px;
+                border-radius: 12px;
+                border: 1.5px solid var(--border-color);
+                background: var(--bg-card);
+                cursor: pointer;
+                transition: transform 0.14s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+                display: flex;
+                flex-direction: column;
+                gap: 6px;
+                text-align: left;
+            }
+            .hr-level-card:hover {
+                border-color: var(--primary);
+                transform: translateY(-1px);
+            }
+            .hr-level-card.is-selected {
+                border-color: var(--primary);
+                box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18);
+                background: linear-gradient(135deg, rgba(37, 99, 235, 0.06) 0%, var(--bg-card) 100%);
+            }
+            .hr-perm-table {
+                width: 100%;
+                border-collapse: collapse;
+                font-size: 13px;
+            }
+            .hr-perm-table th,
+            .hr-perm-table td {
+                padding: 9px 10px;
+                border-bottom: 1px solid var(--border-light);
+                vertical-align: middle;
+            }
+            .hr-perm-table thead th {
+                background: rgba(148, 163, 184, 0.08);
+                font-size: 12px;
+                font-weight: 800;
+                color: var(--text-secondary);
+                text-align: center;
+                white-space: nowrap;
+            }
+            .hr-perm-table thead th:first-child {
+                text-align: left;
+                min-width: 240px;
+            }
+            .hr-perm-table tr.hr-perm-group-row td {
+                background: rgba(37, 99, 235, 0.06);
+                font-size: 11px;
+                font-weight: 900;
+                letter-spacing: 0.05em;
+                text-transform: uppercase;
+                color: var(--primary-light);
+                padding: 7px 10px;
+            }
+            .hr-perm-table td.is-selected-col,
+            .hr-perm-table th.is-selected-col {
+                background: rgba(37, 99, 235, 0.05);
+            }
+            .hr-perm-chk-wrap {
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                position: relative;
+                cursor: pointer;
+            }
+            .hr-perm-chk-wrap.is-locked,
+            .hr-perm-chk-wrap.is-disabled {
+                cursor: not-allowed;
+                opacity: 0.52;
+            }
+            .hr-perm-chk {
+                width: 18px;
+                height: 18px;
+                accent-color: #2563eb;
+                cursor: inherit;
+                margin: 0;
+            }
+            .hr-level-detail-grid {
+                display: grid;
+                grid-template-columns: 1.35fr 1fr;
+                gap: 14px;
+                margin-top: 14px;
+            }
+            @media (max-width: 960px) {
+                .hr-level-detail-grid { grid-template-columns: 1fr; }
+            }
+            .hr-level-staff-chip {
+                display: inline-flex;
+                align-items: center;
+                gap: 7px;
+                padding: 6px 11px;
+                border-radius: 10px;
+                border: 1px solid var(--border-color);
+                background: var(--bg-card);
+                color: var(--text-primary);
+                font-size: 12.5px;
+                font-weight: 700;
+                cursor: pointer;
+                transition: border-color 0.14s ease, background 0.14s ease;
+            }
+            .hr-level-staff-chip:hover {
+                border-color: var(--primary);
+                background: rgba(37, 99, 235, 0.07);
+            }
         `;
         document.head.appendChild(style);
     }
@@ -2358,11 +2807,16 @@
         if (workingRec) {
             statusClass = 'is-working';
             const nowHm = formatLocalHm(now);
-            const lunchPassed = calcStandardLunchOverlapMinutes(workingRec.clock_in, nowHm);
-            const elapsedExclLunch = calcWorkedMinutes(workingRec.clock_in, nowHm, lunchPassed, 0);
+            const allowActual = Boolean(workingRec.allow_overtime_actual);
+            const effNow = resolveEffectiveWorkTimes(workingRec.clock_in, nowHm, allowActual);
+            const lunchPassed = calcStandardLunchOverlapMinutes(workingRec.clock_in, nowHm, allowActual);
+            const elapsedExclLunch = calcWorkedMinutes(workingRec.clock_in, nowHm, lunchPassed, 0, allowActual);
+            const calcHint = effNow.inClamped
+                ? tHr(' · Calc from 08:00', ' · 08:00부터 계산')
+                : (effNow.outClamped ? tHr(' · Capped 17:00', ' · 17:00 마감') : '');
             statusText = tHr(
-                `🟢 Working since ${workingRec.clock_in} · Elapsed ${formatDurationMinutes(elapsedExclLunch)} (12–13 Lunch excl.)`,
-                `🟢 근무 중 · 출근 ${workingRec.clock_in} · 경과 ${formatDurationMinutes(elapsedExclLunch)} (점심 12~13시 제외)`
+                `🟢 Working since ${workingRec.clock_in}${calcHint} · Elapsed ${formatDurationMinutes(elapsedExclLunch)} (12–13 Lunch excl.)`,
+                `🟢 근무 중 · 출근 ${workingRec.clock_in}${calcHint} · 경과 ${formatDurationMinutes(elapsedExclLunch)} (점심 12~13시 제외)`
             );
         } else if (latestDone) {
             statusClass = 'is-done';
@@ -2418,7 +2872,8 @@
         const gs = uiState.geoState || {};
         const geoEnforced = Boolean(geoCfg.enabled);
         const geoConfigured = geoCfg.lat !== null && geoCfg.lng !== null;
-        const geoAllowsPunch = !geoEnforced || (geoConfigured && gs.status === 'ok');
+        // Only enforce GPS lock once Factory coordinates are actually configured
+        const geoAllowsPunch = (!geoEnforced || !geoConfigured) || gs.status === 'ok';
 
         let geoBarCls = 'is-muted';
         let geoBarText = '';
@@ -2427,7 +2882,7 @@
             geoBarText = `📍 ${tHr('Factory GPS restriction is OFF', '공장 위치(GPS) 제한 꺼짐')}`;
         } else if (!geoConfigured) {
             geoBarCls = 'is-warn';
-            geoBarText = `⚠️ ${tHr('Factory GPS not set — Set Factory Location to enable 1km Clock In/Out', '공장 GPS 미설정 — 관리자가 공장 위치를 설정해야 1km 반경 출/퇴근이 활성화됩니다')}`;
+            geoBarText = `⚠️ ${tHr('Factory GPS not set yet (Configure in Settings → 10. HR Location)', '공장 GPS 미설정 상태 (Settings → 10. HR Location에서 설정)')}`;
         } else if (gs.status === 'checking' || gs.status === 'idle') {
             geoBarCls = 'is-warn';
             geoBarText = `⏳ ${tHr(`Verifying GPS location (${geoCfg.name} · ${formatDistanceLabel(geoCfg.radius_m)} radius)...`, `현재 GPS 위치 확인 중 (${geoCfg.name} · 반경 ${formatDistanceLabel(geoCfg.radius_m)})...`)}`;
@@ -2440,13 +2895,21 @@
         } else if (gs.status === 'outside') {
             geoBarCls = 'is-outside';
             geoBarText = `🚫 ${tHr(
-                `Outside Factory Zone · ${formatDistanceLabel(gs.distanceM)} away (Must be within ${formatDistanceLabel(geoCfg.radius_m)})`,
-                `공장 반경 이탈 · ${formatDistanceLabel(gs.distanceM)} 거리 (반경 ${formatDistanceLabel(geoCfg.radius_m)} 이내만 가능)`
+                `Outside Factory Zone · ${formatDistanceLabel(gs.distanceM)} away — Clock In blocked (Limit: ${formatDistanceLabel(geoCfg.radius_m)}) · Clock Out allowed anywhere`,
+                `공장 반경 이탈 · ${formatDistanceLabel(gs.distanceM)} 거리 — 출근(Clock In) 불가 (반경 ${formatDistanceLabel(geoCfg.radius_m)} 이내) · 외근/현장 퇴근(Clock Out) 가능`
             )}`;
         } else {
             geoBarCls = 'is-denied';
-            geoBarText = `⚠️ ${esc(gs.errorMsg || tHr('GPS location unavailable', 'GPS 위치를 확인할 수 없습니다'))}`;
+            geoBarText = `⚠️ ${esc(gs.errorMsg || tHr('GPS location unavailable (Clock In requires GPS · Clock Out allowed anywhere)', 'GPS 위치 확인 불가 (출근 시 GPS 필요 · 외근/현장 퇴근은 가능)'))}`;
         }
+
+        const isLevelF = String(activeEmp?.level || activeEmp?.role || '').trim().toLowerCase() === 'level f';
+        const levelFMobileQuickBtnHtml = isLevelF ? `
+            <button type="button" class="hr-mobile-workstatus-cta" id="btnHrMobileGoWorkstatus">
+                <span>📋 ${tHr('Open Job Status & Work Directions', '작업현황 / 작업지시서 보러가기')}</span>
+                <span>→</span>
+            </button>
+        ` : '';
 
         return `
             <section class="hr-clock-hero">
@@ -2462,6 +2925,16 @@
                 </div>
 
                 <div class="hr-clock-controls">
+                    <div class="hr-punch-btn-row">
+                        <button type="button" class="hr-punch-btn btn-clock-in" id="btnHrClockIn" ${(workingRec || !geoAllowsPunch) ? 'disabled' : ''}>
+                            <i data-lucide="log-in" style="width:20px; height:20px;"></i>
+                            <span>${latestDone && !workingRec ? tHr('Clock In (New Shift)', '재출근 기록') : tHr('Clock In', '출근 기록')}</span>
+                        </button>
+                        <button type="button" class="hr-punch-btn btn-clock-out" id="btnHrClockOut" ${!workingRec ? 'disabled' : ''}>
+                            <i data-lucide="log-out" style="width:20px; height:20px;"></i>
+                            <span>${tHr('Clock Out', '퇴근 기록')}</span>
+                        </button>
+                    </div>
                     <div class="hr-geo-bar ${geoBarCls}">
                         <span>${geoBarText}</span>
                         <div style="display:flex; align-items:center; gap:6px;">
@@ -2470,22 +2943,7 @@
                                     🔄 ${tHr('Recheck GPS', '위치 재확인')}
                                 </button>
                             ` : ''}
-                            ${canEditTimes ? `
-                                <button type="button" class="btn-mini" id="btnHrOpenGeoSettings" style="font-weight:700;">
-                                    ⚙️ ${tHr('Factory GPS', '공장 위치 설정')}
-                                </button>
-                            ` : ''}
                         </div>
-                    </div>
-                    <div class="hr-punch-btn-row">
-                        <button type="button" class="hr-punch-btn btn-clock-in" id="btnHrClockIn" ${(workingRec || !geoAllowsPunch) ? 'disabled' : ''}>
-                            <i data-lucide="log-in" style="width:18px; height:18px;"></i>
-                            <span>${latestDone && !workingRec ? tHr('Clock In (New Shift)', '재출근 기록') : tHr('Clock In', '출근 기록')}</span>
-                        </button>
-                        <button type="button" class="hr-punch-btn btn-clock-out" id="btnHrClockOut" ${(!workingRec || !geoAllowsPunch) ? 'disabled' : ''}>
-                            <i data-lucide="log-out" style="width:18px; height:18px;"></i>
-                            <span>${tHr('Clock Out', '퇴근 기록')}</span>
-                        </button>
                     </div>
                     <div class="hr-quick-meta-row">
                         <label for="hrQuickLunchMin" style="font-size:12px; font-weight:700; color:var(--text-secondary); white-space:nowrap;" title="Unpaid Lunch (12:00~13:00 = 60m)">
@@ -2503,12 +2961,13 @@
                     </div>
                     <div style="font-size:11.5px; color:var(--text-muted); font-weight:600;">
                         ℹ️ ${tHr(
-                            'Standard Workday: 7h 36m (7.60h) · Unpaid Lunch: 60m (12:00–13:00) · Break: 24m · Time editing: Level C+ only',
-                            '기본 근무기준: 1일 7시간 36분 (7.60h) · 점심 60분(12:00~13:00, 급여제외) · 휴게 24분 · 시간 편집: Level C 이상 관리자'
+                            'Standard Window: 08:00–17:00 (Early in → 08:00, Late out → 17:00; Actual times recorded) · Std Day: 7.60h (Lunch 60m + Break 24m) · Clock Out allowed off-site',
+                            '근무시간 계산기준: 08:00~17:00 (조기출근→08:00, 초과퇴근→17:00 계산 · 실제 출퇴근 시간은 기록) · 1일 7.60h (점심 60분 + 휴게 24분) · 외근/현장 퇴근 가능'
                         )}
                     </div>
                 </div>
             </section>
+            ${levelFMobileQuickBtnHtml}
             ${todayBoardHtml}
         `;
     }
@@ -2631,20 +3090,32 @@
         })();
 
         const canEditTimes = isHrTimesheetEditor(activeEmp);
+        const geoCfgRow = loadGeofenceConfig();
         const rowsHtml = filtered.length === 0
             ? `<tr><td colspan="11" style="text-align:center; padding:28px; color:var(--text-muted);">${tHr('No attendance records found for this period. Click "Clock In" above to start recording.', '해당 기간의 출퇴근 기록이 없습니다. 상단 "출근 기록" 버튼을 눌러 기록을 시작하세요.')}</td></tr>`
             : filtered.map(r => {
                 const isWorking = Boolean(r.clock_in && !r.clock_out);
                 const lunchM = getRecordLunchMinutes(r);
                 const brkM = getRecordBreakMinutes(r);
-                const mins = r.clock_out ? calcWorkedMinutes(r.clock_in, r.clock_out, lunchM, brkM) : null;
+                const allowActual = Boolean(r.allow_overtime_actual);
+                const eff = resolveEffectiveWorkTimes(r.clock_in, r.clock_out, allowActual);
+                const mins = r.clock_out ? calcWorkedMinutes(r.clock_in, r.clock_out, lunchM, brkM, allowActual) : null;
                 const variance = mins !== null ? formatSignedVarianceHours(mins) : null;
                 const canEdit = canEditTimes;
                 const canDelete = adminMode;
+                const isOutOffsite = Boolean(r.clock_out_offsite) || (
+                    r.clock_out_distance_m !== null && r.clock_out_distance_m !== undefined &&
+                    geoCfgRow.enabled && r.clock_out_distance_m > geoCfgRow.radius_m
+                );
+                const inCalcBadge = eff.inClamped
+                    ? `<small style="display:block; font-size:10px; color:#2563eb; font-weight:700;" title="Calculated start time">Calc: 08:00</small>` : '';
+                const outCalcBadge = (r.clock_out && eff.outClamped)
+                    ? `<small style="display:block; font-size:10px; color:#2563eb; font-weight:700;" title="Calculated end time">Calc: 17:00</small>` : '';
                 const inDistBadge = (r.clock_in_distance_m !== null && r.clock_in_distance_m !== undefined)
                     ? `<small style="display:block; font-size:10px; color:var(--text-muted); font-weight:600;">📍${formatDistanceLabel(r.clock_in_distance_m)}</small>` : '';
                 const outDistBadge = (r.clock_out_distance_m !== null && r.clock_out_distance_m !== undefined)
-                    ? `<small style="display:block; font-size:10px; color:var(--text-muted); font-weight:600;">📍${formatDistanceLabel(r.clock_out_distance_m)}</small>` : '';
+                    ? `<small style="display:block; font-size:10px; color:${isOutOffsite ? '#d97706' : 'var(--text-muted)'}; font-weight:${isOutOffsite ? '800' : '600'};">📍${formatDistanceLabel(r.clock_out_distance_m)}${isOutOffsite ? ' · Off-site' : ''}</small>`
+                    : (isOutOffsite ? `<small style="display:block; font-size:10px; color:#d97706; font-weight:800;">📍Off-site</small>` : '');
                 return `
                     <tr>
                         <td class="mono" style="font-weight:700;">${esc(r.date)}</td>
@@ -2657,9 +3128,10 @@
                                 ? `<span class="badge badge-success">● ${tHr('Working', '근무 중')}</span>`
                                 : `<span class="badge badge-primary">${tHr('Completed', '퇴근 완료')}</span>`}
                             ${r.source === 'manual' ? `<span class="badge badge-others" style="margin-left:3px;">Manual</span>` : ''}
+                            ${allowActual ? `<span class="badge badge-warning" style="margin-left:3px;" title="Calculated using actual Clock In/Out (OT approved)">OT Actual</span>` : ''}
                         </td>
-                        <td class="text-center mono" style="font-weight:800; color:#059669;">${esc(r.clock_in || '-')}${inDistBadge}</td>
-                        <td class="text-center mono" style="font-weight:800; color:${r.clock_out ? '#e11d48' : 'var(--text-muted)'};">${esc(r.clock_out || '-')}${outDistBadge}</td>
+                        <td class="text-center mono" style="font-weight:800; color:#059669;">${esc(r.clock_in || '-')}${inCalcBadge}${inDistBadge}</td>
+                        <td class="text-center mono" style="font-weight:800; color:${r.clock_out ? '#e11d48' : 'var(--text-muted)'};">${esc(r.clock_out || '-')}${outCalcBadge}${outDistBadge}</td>
                         <td class="text-center mono" style="color:var(--text-secondary);">${lunchM}m</td>
                         <td class="text-center mono" style="color:var(--text-secondary);">${brkM}m</td>
                         <td class="text-center mono" style="font-weight:800; color:var(--primary-light);">
@@ -2785,6 +3257,237 @@
         `;
     }
 
+    function buildLevelSettingsTabHtml(employees) {
+        const draft = ensureLevelDraft(false);
+        const modDefs = (window.ERPLevelConfig && window.ERPLevelConfig.ALL_MODULE_DEFS) || [];
+        const invSubDefs = (window.ERPLevelConfig && window.ERPLevelConfig.INVENTORY_SUBTAB_DEFS) || [];
+        const featDefs = (window.ERPLevelConfig && window.ERPLevelConfig.FEATURE_PERM_DEFS) || [];
+        const selectedKey = VALID_LEVELS.includes(uiState.selectedLevelKey) ? uiState.selectedLevelKey : 'Level A';
+        const selCfg = draft[selectedKey] || {};
+        const selStyle = getLevelStyle(selectedKey);
+
+        const staffByLevel = {};
+        VALID_LEVELS.forEach(k => { staffByLevel[k] = []; });
+        (employees || []).forEach(e => {
+            if (!e) return;
+            const lv = resolveEmployeeLevel(e);
+            if (staffByLevel[lv]) staffByLevel[lv].push(e);
+        });
+
+        const updatedAtRaw = (window.ERPLevelConfig && typeof window.ERPLevelConfig.getUpdatedAt === 'function')
+            ? window.ERPLevelConfig.getUpdatedAt()
+            : '';
+        let updatedLabel = '';
+        if (updatedAtRaw) {
+            try {
+                const dt = new Date(updatedAtRaw);
+                if (!isNaN(dt.getTime())) {
+                    updatedLabel = dt.toLocaleString('en-AU', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+                }
+            } catch (_) {}
+        }
+
+        const levelCardsHtml = VALID_LEVELS.map(lvKey => {
+            const cfg = draft[lvKey] || {};
+            const st = getLevelStyle(lvKey);
+            const assigned = staffByLevel[lvKey] || [];
+            const activeAssigned = assigned.filter(e => (e.status || 'Active') !== 'Inactive');
+            const modCount = Array.isArray(cfg.allowed_views) ? cfg.allowed_views.length : 0;
+            const shortTitle = String(cfg.label_en || lvKey).replace(/^Level\s+[A-F]\s*[—\-:]\s*/i, '').trim() || lvKey;
+            const isSel = lvKey === selectedKey;
+            return `
+                <button type="button" class="hr-level-card ${isSel ? 'is-selected' : ''}" data-select-level="${esc(lvKey)}">
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; width:100%;">
+                        <span class="badge" style="background:${st.bg}; color:${st.fg}; border:1px solid ${st.fg}33; font-weight:800;">${esc(lvKey)}</span>
+                        ${lvKey === 'Level A' ? `<span style="font-size:10px; font-weight:900; color:#1d4ed8; letter-spacing:0.04em;">ADMIN</span>` : `<span style="font-size:11px; font-weight:700; color:var(--text-muted);">${activeAssigned.length} ${tHr('Staff', '명')}</span>`}
+                    </div>
+                    <div style="font-size:12.5px; font-weight:800; color:var(--text-primary); line-height:1.3; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; min-height:32px;">
+                        ${esc(shortTitle)}
+                    </div>
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:11px; color:var(--text-muted); font-weight:700; margin-top:auto;">
+                        <span>${modCount}/${modDefs.length} ${tHr('Modules', '모듈')}</span>
+                        ${lvKey === 'Level A' ? `<span>${activeAssigned.length} ${tHr('Staff', '명')}</span>` : ''}
+                    </div>
+                </button>
+            `;
+        }).join('');
+
+        const moduleRowsHtml = modDefs.map(m => `
+            <tr>
+                <td>
+                    <strong style="color:var(--text-primary);">${esc(tHr(m.label_en, m.label_ko))}</strong>
+                </td>
+                ${VALID_LEVELS.map(lvKey => {
+                    const cfg = draft[lvKey] || {};
+                    const checked = Array.isArray(cfg.allowed_views) && cfg.allowed_views.includes(m.key);
+                    const isLocked = lvKey === 'Level A' && ['dashboard', 'schedule', 'settings'].includes(m.key);
+                    return `
+                        <td class="text-center ${lvKey === selectedKey ? 'is-selected-col' : ''}">
+                            <label class="hr-perm-chk-wrap ${isLocked ? 'is-locked' : ''}" title="${isLocked ? tHr('Required for Level A Admin safety', 'Level A 관리자 보호를 위해 필수 유지됩니다') : `${lvKey} — ${m.label_en}`}">
+                                <input type="checkbox" class="hr-perm-chk hr-lvl-mod-chk" data-lvl="${esc(lvKey)}" data-mod="${esc(m.key)}" ${checked ? 'checked' : ''} ${isLocked ? 'disabled' : ''}>
+                            </label>
+                        </td>
+                    `;
+                }).join('')}
+            </tr>
+        `).join('');
+
+        const invSubRowsHtml = invSubDefs.map(sub => `
+            <tr>
+                <td>
+                    <strong style="color:var(--text-primary);">${esc(tHr(sub.label_en, sub.label_ko))}</strong>
+                    <small style="display:block; font-size:11px; color:var(--text-muted);">${tHr('Applies when Inventory / BOM module is enabled (Inventory Status & 3D Map stay accessible)', 'Inventory 모듈 활성화 시 적용 (해제하면 Inventory Status & 3D MAP만 접근 가능)')}</small>
+                </td>
+                ${VALID_LEVELS.map(lvKey => {
+                    const cfg = draft[lvKey] || {};
+                    const hasInvMod = Array.isArray(cfg.allowed_views) && cfg.allowed_views.includes('inventory');
+                    const isRestricted = Array.isArray(cfg.restricted_inv_tabs) && cfg.restricted_inv_tabs.includes(sub.key);
+                    const allowed = hasInvMod && !isRestricted;
+                    return `
+                        <td class="text-center ${lvKey === selectedKey ? 'is-selected-col' : ''}">
+                            <label class="hr-perm-chk-wrap ${!hasInvMod ? 'is-disabled' : ''}" title="${!hasInvMod ? tHr('Enable Inventory / BOM module first', '먼저 Inventory / BOM 모듈을 허용하세요') : `${lvKey} — ${sub.label_en}`}">
+                                <input type="checkbox" class="hr-perm-chk hr-lvl-invsub-chk" data-lvl="${esc(lvKey)}" data-invsub="${esc(sub.key)}" ${allowed ? 'checked' : ''} ${!hasInvMod ? 'disabled' : ''}>
+                            </label>
+                        </td>
+                    `;
+                }).join('')}
+            </tr>
+        `).join('');
+
+        const featureRowsHtml = featDefs.map(ft => `
+            <tr>
+                <td>
+                    <strong style="color:var(--text-primary);">${esc(tHr(ft.label_en, ft.label_ko))}</strong>
+                    <small style="display:block; font-size:11px; color:var(--text-muted);">${esc(tHr(ft.hint_en, ft.hint_ko))}</small>
+                </td>
+                ${VALID_LEVELS.map(lvKey => {
+                    const cfg = draft[lvKey] || {};
+                    const checked = Boolean(cfg[ft.key]);
+                    const isLocked = lvKey === 'Level A' && ft.key === 'can_manage_hr';
+                    return `
+                        <td class="text-center ${lvKey === selectedKey ? 'is-selected-col' : ''}">
+                            <label class="hr-perm-chk-wrap ${isLocked ? 'is-locked' : ''}" title="${isLocked ? tHr('Level A always retains HR Admin & Level Settings access', 'Level A는 항상 HR 및 레벨 설정 관리 권한을 유지합니다') : `${lvKey} — ${ft.label_en}`}">
+                                <input type="checkbox" class="hr-perm-chk hr-lvl-feat-chk" data-lvl="${esc(lvKey)}" data-feat="${esc(ft.key)}" ${checked ? 'checked' : ''} ${isLocked ? 'disabled' : ''}>
+                            </label>
+                        </td>
+                    `;
+                }).join('')}
+            </tr>
+        `).join('');
+
+        const selAllowedMods = Array.isArray(selCfg.allowed_views) && selCfg.allowed_views.length > 0
+            ? selCfg.allowed_views
+            : ['dashboard'];
+        const selAssignedEmps = staffByLevel[selectedKey] || [];
+
+        return `
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:12px; padding:12px 14px; border-radius:12px; background:var(--bg-card); border:1px solid var(--border-color);">
+                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                    <strong style="font-size:14px; color:var(--text-primary);">🛡️ ${tHr('ERP Access Level Configuration (Level A – Level F)', 'ERP 레벨별 접근 권한 설정 (Level A ~ Level F)')}</strong>
+                    ${uiState.levelDirty
+                        ? `<span class="badge" style="background:rgba(245,158,11,0.16); color:#b45309; border:1px solid rgba(245,158,11,0.4); font-weight:800;">● ${tHr('Unsaved Changes', '저장되지 않은 변경사항')}</span>`
+                        : `<span class="badge badge-success" style="font-weight:800;">✓ ${tHr('Saved', '저장됨')}${updatedLabel ? ` · ${esc(updatedLabel)}` : ''}</span>`}
+                </div>
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <button type="button" class="btn btn-secondary" id="btnHrResetLevels">
+                        <i data-lucide="rotate-ccw"></i> ${tHr('Reset Defaults', '기본값 복원')}
+                    </button>
+                    <button type="button" class="btn btn-primary" id="btnHrSaveLevels" style="${uiState.levelDirty ? 'box-shadow:0 4px 14px rgba(37,99,235,0.38);' : ''}">
+                        <i data-lucide="save"></i> ${tHr('Save & Sync Levels', '레벨 설정 저장 및 적용')}
+                    </button>
+                </div>
+            </div>
+
+            <div class="hr-level-card-grid">
+                ${levelCardsHtml}
+            </div>
+
+            <section class="panel-card" style="padding:14px 16px;">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+                    <div>
+                        <h3 class="card-title" style="margin:0; font-size:14.5px;">📋 ${tHr('Permission Matrix by Level', '레벨별 메뉴 및 기능 권한 매트릭스')}</h3>
+                        <small style="color:var(--text-muted);">${tHr('Check or uncheck modules and feature permissions for each level, then click "Save & Sync Levels" to apply immediately across the ERP.', '각 레벨의 메뉴 접근 및 기능 권한을 체크한 뒤 [레벨 설정 저장 및 적용]을 누르면 ERP 전체에 즉시 반영됩니다.')}</small>
+                    </div>
+                </div>
+                <div class="table-container" style="overflow-x:auto;">
+                    <table class="hr-perm-table">
+                        <thead>
+                            <tr>
+                                <th>${tHr('Module / Permission', '메뉴 / 세부 권한')}</th>
+                                ${VALID_LEVELS.map(lvKey => {
+                                    const st = getLevelStyle(lvKey);
+                                    return `
+                                        <th class="${lvKey === selectedKey ? 'is-selected-col' : ''}" style="cursor:pointer;" data-select-level="${esc(lvKey)}">
+                                            <span class="badge" style="background:${st.bg}; color:${st.fg}; border:1px solid ${st.fg}33; font-weight:800;">${esc(lvKey)}</span>
+                                        </th>
+                                    `;
+                                }).join('')}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr class="hr-perm-group-row"><td colspan="7">1. ${tHr('MAIN ERP MODULES (SIDEBAR ACCESS)', '메인 메뉴 접근 권한 (사이드바 모듈)')}</td></tr>
+                            ${moduleRowsHtml}
+                            <tr class="hr-perm-group-row"><td colspan="7">2. ${tHr('INVENTORY SUB-TABS (DB ACCESS)', '인벤토리 하위 DB 접근 권한')}</td></tr>
+                            ${invSubRowsHtml}
+                            <tr class="hr-perm-group-row"><td colspan="7">3. ${tHr('FEATURE & ACTION PERMISSIONS', '세부 기능 및 편집 권한')}</td></tr>
+                            ${featureRowsHtml}
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <div class="hr-level-detail-grid">
+                <section class="panel-card" style="padding:14px 16px;">
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:12px;">
+                        <div style="display:flex; align-items:center; gap:8px;">
+                            <span class="badge" style="background:${selStyle.bg}; color:${selStyle.fg}; border:1px solid ${selStyle.fg}33; font-weight:800; font-size:12.5px;">${esc(selectedKey)}</span>
+                            <h3 class="card-title" style="margin:0; font-size:14px;">${tHr('Level Profile & Start Page', '선택 레벨 이름 · 기본 시작 페이지')}</h3>
+                        </div>
+                        <button type="button" class="btn-mini" id="btnHrResetSingleLevel" data-lvl="${esc(selectedKey)}" title="${tHr('Reset only this level to default', '이 레벨만 기본값으로 복원')}">
+                            ↺ ${tHr('Reset', '초기화')} ${esc(selectedKey)}
+                        </button>
+                    </div>
+                    <div style="display:flex; flex-direction:column; gap:10px;">
+                        <div class="form-group" style="margin:0;">
+                            <label for="hrLvlLabelInput" style="font-size:12px; font-weight:700; color:var(--text-secondary);">${tHr('Level Display Title', '레벨 표시 명칭')}</label>
+                            <input type="text" id="hrLvlLabelInput" value="${esc(selCfg.label_en || '')}" placeholder="e.g. Level D — Sales Coordinator" style="width:100%; height:36px; padding:0 11px; border-radius:9px; border:1px solid var(--border-color); background:var(--bg-card); color:var(--text-primary); font-weight:700;">
+                        </div>
+                        <div class="form-group" style="margin:0;">
+                            <label for="hrLvlDefaultViewSelect" style="font-size:12px; font-weight:700; color:var(--text-secondary);">${tHr('Default Start Page on Login', '로그인 시 기본 시작 페이지')}</label>
+                            <select id="hrLvlDefaultViewSelect" style="width:100%; height:36px; padding:0 10px; border-radius:9px; border:1px solid var(--border-color); background:var(--bg-card); color:var(--text-primary); font-weight:700;">
+                                ${modDefs.filter(m => selAllowedMods.includes(m.key)).map(m => `
+                                    <option value="${esc(m.key)}" ${selCfg.default_view === m.key ? 'selected' : ''}>${esc(tHr(m.label_en, m.label_ko))}</option>
+                                `).join('')}
+                            </select>
+                        </div>
+                        <div class="form-group" style="margin:0;">
+                            <label for="hrLvlDescInput" style="font-size:12px; font-weight:700; color:var(--text-secondary);">${tHr('Description / Policy Note', '권한 설명 / 메모')}</label>
+                            <textarea id="hrLvlDescInput" rows="2" placeholder="${tHr('Describe what this access level covers...', '이 권한 레벨의 역할 및 접근 범위를 입력하세요...')}" style="width:100%; padding:8px 11px; border-radius:9px; border:1px solid var(--border-color); background:var(--bg-card); color:var(--text-primary); font-size:12.5px; resize:vertical;">${esc(selCfg.description || '')}</textarea>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="panel-card" style="padding:14px 16px;">
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px;">
+                        <h3 class="card-title" style="margin:0; font-size:14px;">👥 ${tHr(`Assigned Employees (${selAssignedEmps.length})`, `이 레벨에 배정된 직원 (${selAssignedEmps.length}명)`)}</h3>
+                        <small style="color:var(--text-muted);">${tHr('Click to edit card', '클릭하여 직원 수정')}</small>
+                    </div>
+                    ${selAssignedEmps.length === 0
+                        ? `<div style="padding:20px 12px; text-align:center; border-radius:10px; border:1px dashed var(--border-color); color:var(--text-muted); font-size:12.5px;">${tHr(`No employees are currently assigned to ${selectedKey}.`, `현재 ${selectedKey}에 배정된 직원이 없습니다.`)}</div>`
+                        : `<div style="display:flex; flex-wrap:wrap; gap:8px;">
+                            ${selAssignedEmps.map(emp => `
+                                <button type="button" class="hr-level-staff-chip btn-hr-edit-emp" data-emp-id="${esc(emp.id)}" title="${esc(emp.name)} (${esc(emp.card_id || '')})">
+                                    <span>${esc(emp.name)}</span>
+                                    <span class="mono" style="font-size:11px; color:var(--text-muted);">${esc(emp.login_id || emp.card_id || '')}</span>
+                                    ${(emp.status || 'Active') === 'Inactive' ? `<span class="badge badge-danger" style="font-size:10px; padding:1px 6px;">Inactive</span>` : ''}
+                                </button>
+                            `).join('')}
+                        </div>`}
+                </section>
+            </div>
+        `;
+    }
+
     function buildStaffTabHtml(activeEmp, employees) {
         const adminMode = isHrAdmin(activeEmp);
 
@@ -2802,7 +3505,7 @@
                     <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:14px;">
                         <div>
                             <h3 class="card-title" style="margin:0;">👤 ${tHr('My Staff Profile & ERP Account', '내 직원 정보 및 ERP 계정')}</h3>
-                            <small style="color:var(--text-muted);">${tHr('Full staff directory & ERP password management is restricted to Level A (Admin).', '전체 직원 인사정보 및 ERP 비밀번호 관리는 관리자(Level A)만 가능합니다.')}</small>
+                            <small style="color:var(--text-muted);">${tHr('Full staff directory, ERP password & access level management is restricted to HR Admins.', '전체 직원 인사정보, ERP 비밀번호 및 레벨 설정 관리는 HR 관리자만 가능합니다.')}</small>
                         </div>
                         <span class="badge badge-primary" style="font-weight:800;">${esc(activeEmp.level || activeEmp.role || 'Staff')}</span>
                     </div>
@@ -2819,6 +3522,25 @@
                     </div>
                 </section>
             `;
+        }
+
+        const innerTab = uiState.staffInnerTab === 'levels' ? 'levels' : 'list';
+        const innerTabsHtml = `
+            <div class="hr-subtabs" role="tablist" aria-label="Employee Details Sub-Tabs">
+                <button type="button" class="hr-subtab-btn hr-staff-inner-tab-btn ${innerTab === 'list' ? 'is-active' : ''}" data-staff-inner-tab="list">
+                    <i data-lucide="users" style="width:15px; height:15px;"></i>
+                    <span>${tHr(`Employee List (${employees.length})`, `직원 목록 (${employees.length})`)}</span>
+                </button>
+                <button type="button" class="hr-subtab-btn hr-staff-inner-tab-btn ${innerTab === 'levels' ? 'is-active' : ''}" data-staff-inner-tab="levels">
+                    <i data-lucide="shield-check" style="width:15px; height:15px;"></i>
+                    <span>${tHr('Level Settings (Level A–F)', '레벨 권한 설정 (Level A~F)')}</span>
+                    ${uiState.levelDirty ? `<span style="display:inline-block; width:7px; height:7px; border-radius:50%; background:#fbbf24;"></span>` : ''}
+                </button>
+            </div>
+        `;
+
+        if (innerTab === 'levels') {
+            return `${innerTabsHtml}${buildLevelSettingsTabHtml(employees)}`;
         }
 
         const q = (uiState.staffSearch || '').trim().toLowerCase();
@@ -2888,6 +3610,7 @@
             }).join('');
 
         return `
+            ${innerTabsHtml}
             <div class="sched-kpi-strip" style="margin-bottom:14px;">
                 <div class="sched-kpi-pill">
                     <span>👥 ${tHr('Total Staff', '전체 직원')}</span>
@@ -2983,27 +3706,18 @@
         const isStaffView = uiState.subTab === 'staff';
 
         container.innerHTML = `
-            <header class="page-header" style="margin-bottom:14px;">
+            <header class="page-header ${!isStaffView ? 'hr-timesheet-page-header' : ''}" style="margin-bottom:14px;">
                 <div>
                     <h2>${isStaffView
                         ? tHr('HR — Employee Details', 'HR — Employee Details (직원 신상 · ERP 계정)')
                         : tHr('HR — Timesheet', 'HR — Timesheet (출/퇴근 기록 관리)')}</h2>
-                    <p class="subtitle">
-                        ${isStaffView
-                            ? tHr('Manage employee personal details, service period & internal ERP access control', '직원 기본 신상내역, 근무년월 및 내부 ERP 접속 권한 관리')
-                            : tHr('Self clock-in/clock-out attendance tracking (Standard 7.60h · Lunch 60m · Break 24m)', '직원 자가 출/퇴근 기록 및 급여 근무시간 관리 (기본 7시간 36분 · 점심 60분 · 휴게 24분)')}
-                    </p>
                 </div>
+                ${!isStaffView ? `
                 <div class="header-actions" style="display:flex; gap:8px; flex-wrap:wrap;">
-                    ${isStaffView && adminMode ? `
-                        <button type="button" class="btn btn-primary" id="btnHrHeaderAddEmp">
-                            <i data-lucide="user-plus"></i> ${tHr('Add Employee', '신규 직원 등록')}
-                        </button>
-                    ` : ''}
                     <button type="button" class="btn btn-secondary" id="btnHrHeaderSync">
                         <i data-lucide="refresh-cw"></i> ${tHr('Sync Cloud', '클라우드 동기화')}
                     </button>
-                </div>
+                </div>` : ''}
             </header>
 
             ${!isStaffView ? buildClockHeroHtml(activeEmp, allRecords, employees) : ''}
@@ -3048,11 +3762,16 @@
             const pillEl = document.getElementById('hrLiveStatusPill');
             if (activeShift && pillEl) {
                 const nowHm = formatLocalHm(now);
-                const lunchPassed = calcStandardLunchOverlapMinutes(activeShift.clock_in, nowHm);
-                const elapsedExclLunch = calcWorkedMinutes(activeShift.clock_in, nowHm, lunchPassed, 0);
+                const allowActual = Boolean(activeShift.allow_overtime_actual);
+                const effNow = resolveEffectiveWorkTimes(activeShift.clock_in, nowHm, allowActual);
+                const lunchPassed = calcStandardLunchOverlapMinutes(activeShift.clock_in, nowHm, allowActual);
+                const elapsedExclLunch = calcWorkedMinutes(activeShift.clock_in, nowHm, lunchPassed, 0, allowActual);
+                const calcHint = effNow.inClamped
+                    ? tHr(' · Calc from 08:00', ' · 08:00부터 계산')
+                    : (effNow.outClamped ? tHr(' · Capped 17:00', ' · 17:00 마감') : '');
                 pillEl.textContent = tHr(
-                    `🟢 Working since ${activeShift.clock_in} · Elapsed ${formatDurationMinutes(elapsedExclLunch)} (12–13 Lunch excl.)`,
-                    `🟢 근무 중 · 출근 ${activeShift.clock_in} · 경과 ${formatDurationMinutes(elapsedExclLunch)} (점심 12~13시 제외)`
+                    `🟢 Working since ${activeShift.clock_in}${calcHint} · Elapsed ${formatDurationMinutes(elapsedExclLunch)} (12–13 Lunch excl.)`,
+                    `🟢 근무 중 · 출근 ${activeShift.clock_in}${calcHint} · 경과 ${formatDurationMinutes(elapsedExclLunch)} (점심 12~13시 제외)`
                 );
             }
         }, 1000);
@@ -3068,7 +3787,13 @@
         container.querySelector('#btnHrClockOut')?.addEventListener('click', handleSelfClockOut);
         container.querySelector('#btnHrSaveQuickNote')?.addEventListener('click', saveQuickNoteOnTodayRecord);
         container.querySelector('#btnHrRecheckGeo')?.addEventListener('click', () => checkGeofenceLocation({ silent: false, forceFresh: true }));
-        container.querySelector('#btnHrOpenGeoSettings')?.addEventListener('click', openGeofenceModal);
+        container.querySelector('#btnHrMobileGoWorkstatus')?.addEventListener('click', () => {
+            if (window.ERPApp && typeof window.ERPApp.navigateShell === 'function') {
+                window.ERPApp.navigateShell('workstatus', { tab: 'board' });
+            } else {
+                window.location.href = 'workstatus.html';
+            }
+        });
 
         const qLunch = container.querySelector('#hrQuickLunchMin');
         const qBrk = container.querySelector('#hrQuickBreakMin');
@@ -3082,9 +3807,11 @@
         if (qBrk) qBrk.addEventListener('input', () => { uiState.quickBreakMin = Math.max(0, parseInt(qBrk.value, 10) || 0); });
         if (qNote) qNote.addEventListener('input', () => { uiState.quickNote = qNote.value; });
 
-        container.querySelectorAll('.hr-subtab-btn').forEach(btn => {
+        container.querySelectorAll('.hr-subtab-btn[data-hr-subtab]').forEach(btn => {
             btn.addEventListener('click', () => {
-                uiState.subTab = btn.dataset.hrSubtab || 'attendance';
+                const targetSub = btn.dataset.hrSubtab;
+                if (!targetSub) return;
+                uiState.subTab = targetSub;
                 renderHrModule(container);
             });
         });
@@ -3149,6 +3876,130 @@
             });
         });
 
+        // Staff Directory & Level Settings inner tabs
+        container.querySelectorAll('.hr-staff-inner-tab-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const nextTab = btn.dataset.staffInnerTab === 'levels' ? 'levels' : 'list';
+                if (uiState.staffInnerTab === nextTab) return;
+                uiState.staffInnerTab = nextTab;
+                if (nextTab === 'levels') ensureLevelDraft(false);
+                renderHrModule(container);
+            });
+        });
+
+        // Level Settings tab controls
+        container.querySelectorAll('[data-select-level]').forEach(el => {
+            el.addEventListener('click', () => {
+                const lv = el.dataset.selectLevel;
+                if (lv && VALID_LEVELS.includes(lv) && uiState.selectedLevelKey !== lv) {
+                    uiState.selectedLevelKey = lv;
+                    renderHrModule(container);
+                }
+            });
+        });
+
+        container.querySelectorAll('.hr-lvl-mod-chk').forEach(chk => {
+            chk.addEventListener('change', () => {
+                const lv = chk.dataset.lvl;
+                const mod = chk.dataset.mod;
+                const draft = ensureLevelDraft(false);
+                if (!draft[lv]) return;
+                const cur = Array.isArray(draft[lv].allowed_views) ? [...draft[lv].allowed_views] : [];
+                if (chk.checked) {
+                    if (!cur.includes(mod)) cur.push(mod);
+                } else {
+                    const idx = cur.indexOf(mod);
+                    if (idx !== -1) cur.splice(idx, 1);
+                }
+                if (cur.length === 0) {
+                    cur.push(mod);
+                    chk.checked = true;
+                    showToast(tHr('Each level must have at least 1 module enabled.', '각 레벨은 최소 1개 이상의 메뉴가 허용되어야 합니다.'));
+                    return;
+                }
+                draft[lv].allowed_views = cur;
+                if (!cur.includes(draft[lv].default_view)) {
+                    draft[lv].default_view = cur[0];
+                }
+                uiState.selectedLevelKey = lv;
+                uiState.levelDirty = true;
+                renderHrModule(container);
+            });
+        });
+
+        container.querySelectorAll('.hr-lvl-invsub-chk').forEach(chk => {
+            chk.addEventListener('change', () => {
+                const lv = chk.dataset.lvl;
+                const subKey = chk.dataset.invsub;
+                const draft = ensureLevelDraft(false);
+                if (!draft[lv]) return;
+                const restricted = Array.isArray(draft[lv].restricted_inv_tabs) ? [...draft[lv].restricted_inv_tabs] : [];
+                if (chk.checked) {
+                    draft[lv].restricted_inv_tabs = restricted.filter(k => k !== subKey);
+                } else if (!restricted.includes(subKey)) {
+                    restricted.push(subKey);
+                    draft[lv].restricted_inv_tabs = restricted;
+                }
+                uiState.selectedLevelKey = lv;
+                uiState.levelDirty = true;
+                renderHrModule(container);
+            });
+        });
+
+        container.querySelectorAll('.hr-lvl-feat-chk').forEach(chk => {
+            chk.addEventListener('change', () => {
+                const lv = chk.dataset.lvl;
+                const feat = chk.dataset.feat;
+                const draft = ensureLevelDraft(false);
+                if (!draft[lv]) return;
+                draft[lv][feat] = Boolean(chk.checked);
+                uiState.selectedLevelKey = lv;
+                uiState.levelDirty = true;
+                renderHrModule(container);
+            });
+        });
+
+        container.querySelector('#hrLvlLabelInput')?.addEventListener('input', (e) => {
+            const draft = ensureLevelDraft(false);
+            const lv = uiState.selectedLevelKey;
+            if (!draft[lv]) return;
+            draft[lv].label_en = e.target.value;
+            draft[lv].label_ko = e.target.value;
+            uiState.levelDirty = true;
+        });
+
+        container.querySelector('#hrLvlDefaultViewSelect')?.addEventListener('change', (e) => {
+            const draft = ensureLevelDraft(false);
+            const lv = uiState.selectedLevelKey;
+            if (!draft[lv]) return;
+            draft[lv].default_view = e.target.value;
+            uiState.levelDirty = true;
+            renderHrModule(container);
+        });
+
+        container.querySelector('#hrLvlDescInput')?.addEventListener('input', (e) => {
+            const draft = ensureLevelDraft(false);
+            const lv = uiState.selectedLevelKey;
+            if (!draft[lv]) return;
+            draft[lv].description = e.target.value;
+            draft[lv].description_ko = e.target.value;
+            uiState.levelDirty = true;
+        });
+
+        container.querySelector('#btnHrSaveLevels')?.addEventListener('click', saveLevelDraftAndSync);
+        container.querySelector('#btnHrResetLevels')?.addEventListener('click', resetLevelDraftToDefaults);
+        container.querySelector('#btnHrResetSingleLevel')?.addEventListener('click', (e) => {
+            const lv = e.currentTarget.dataset.lvl || uiState.selectedLevelKey;
+            if (!window.ERPLevelConfig) return;
+            const defaults = window.ERPLevelConfig.getDefaults();
+            if (!defaults[lv]) return;
+            const draft = ensureLevelDraft(false);
+            draft[lv] = defaults[lv];
+            uiState.levelDirty = true;
+            renderHrModule(container);
+            showToast(tHr(`↺ ${lv} reset to defaults (Click "Save & Sync Levels" to apply)`, `↺ ${lv} 기본값으로 복원됨 ([레벨 설정 저장 및 적용]을 눌러 반영하세요)`));
+        });
+
         // Staff Directory tab controls
         container.querySelector('#hrStaffSearchInput')?.addEventListener('input', (e) => {
             uiState.staffSearch = e.target.value;
@@ -3197,7 +4048,16 @@
     }
 
     window.addEventListener('storage', (e) => {
-        if (e.key === ATTENDANCE_STORAGE_KEY || e.key === CONTACTS_STORAGE_KEY) {
+        if (e.key === GEOFENCE_STORAGE_KEY) {
+            uiState.geoState = { status: 'idle', distanceM: null, accuracyM: null, lat: null, lng: null, checkedAt: 0, errorMsg: '' };
+            if (document.getElementById('hrModuleRoot')) renderHrModule();
+            return;
+        }
+        if (e.key === ATTENDANCE_STORAGE_KEY || e.key === CONTACTS_STORAGE_KEY || (window.ERPLevelConfig && e.key === window.ERPLevelConfig.STORAGE_KEY)) {
+            if (window.ERPLevelConfig && e.key === window.ERPLevelConfig.STORAGE_KEY && !uiState.levelDirty) {
+                window.ERPLevelConfig.reloadFromStorage();
+                uiState.levelDraft = window.ERPLevelConfig.getAll();
+            }
             if (document.getElementById('hrModuleRoot')) renderHrModule();
         }
     });

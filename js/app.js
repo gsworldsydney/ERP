@@ -71,6 +71,186 @@
         return Boolean(document.getElementById('erpContentFrame'));
     }
 
+    function isMobileViewport() {
+        try {
+            if (window.innerWidth <= 860) return true;
+            if (window.matchMedia && window.matchMedia('(max-width: 860px)').matches) return true;
+            const ua = navigator.userAgent || '';
+            if (/Android|iPhone|iPad|iPod|Mobile|webOS|BlackBerry|IEMobile|Opera Mini/i.test(ua) && window.innerWidth <= 1024) {
+                return true;
+            }
+        } catch (_) {}
+        return false;
+    }
+
+    function isLevelFEmployee(emp) {
+        if (!emp) return false;
+        const lv = String(emp.level || emp.role || '').trim().toLowerCase();
+        return lv === 'level f' || lv === 'level 6';
+    }
+
+    function openMobileDrawer() {
+        if (IS_EMBEDDED_FRAME) return;
+        document.body.classList.add('mobile-nav-open');
+    }
+
+    function closeMobileDrawer() {
+        if (IS_EMBEDDED_FRAME) return;
+        document.body.classList.remove('mobile-nav-open');
+    }
+
+    function toggleMobileDrawer() {
+        if (IS_EMBEDDED_FRAME) return;
+        document.body.classList.toggle('mobile-nav-open');
+    }
+
+    function resolveMobilePageLabel(mod, paramsObj = {}) {
+        const m = String(mod || activeModule || 'dashboard').toLowerCase();
+        if (m === 'schedule') {
+            const tab = paramsObj.tab || activeShellSubTabs.schedule || 'schedule';
+            if (tab === 'hr') {
+                const st = paramsObj.subtab || activeShellSubTabs.hr || 'attendance';
+                return st === 'staff' ? 'HR · Employee Details' : 'HR · Clock In / Out';
+            }
+            return 'Schedule & Chat';
+        }
+        if (m === 'workstatus') {
+            const tab = paramsObj.tab || activeShellSubTabs.workstatus || 'board';
+            const stageNames = {
+                board: 'Job Status · Board',
+                Fabric: '1. Fabric',
+                Cutting: '2. Cutting',
+                Coating: '3. Coating',
+                Assemble: '4. Assemble',
+                Packing: '5. Packing',
+                Dispatch: '6. Dispatch'
+            };
+            return stageNames[tab] || 'Job Status';
+        }
+        if (m === 'orders') {
+            const tab = paramsObj.tab || activeShellSubTabs.orders || 'new-order';
+            if (tab === 'order-list') return 'Sales Register';
+            if (tab === 'portal-orders') return 'Portal Orders';
+            return 'New Order';
+        }
+        if (m === 'inventory') {
+            const tab = paramsObj.tab || activeShellSubTabs.inventory || 'full-inventory';
+            if (tab === 'profiles') return 'Profile DB';
+            if (tab === 'parts') return 'Part DB';
+            if (tab === '3d-map') return '3D MAP';
+            return 'Inventory Status';
+        }
+        const map = {
+            dashboard: 'Dashboard',
+            contacts: 'Contacts',
+            accounting: 'Accounting & Sales',
+            analysis: 'Analysis',
+            settings: 'Settings'
+        };
+        return map[m] || 'GSWORLD ERP';
+    }
+
+    function updateMobileTopbarUI(mod = activeModule, paramsObj = {}) {
+        if (IS_EMBEDDED_FRAME) return;
+        const titleEl = document.getElementById('erpMobilePageTitle');
+        if (titleEl) {
+            titleEl.textContent = resolveMobilePageLabel(mod, paramsObj);
+        }
+        const levelEl = document.getElementById('erpMobileLevelPill');
+        if (levelEl && activeEmployee) {
+            const lv = String(activeEmployee.level || activeEmployee.role || 'STAFF').toUpperCase();
+            levelEl.textContent = lv;
+        }
+        const clockBtn = document.getElementById('btnMobileQuickClock');
+        if (clockBtn) {
+            const allowedViews = adminOverride
+                ? ALL_MODULES
+                : (activeEmployee?.allowed_views || ALL_MODULES);
+            const canClock = allowedViews.includes('schedule');
+            clockBtn.style.display = canClock ? '' : 'none';
+            const curTab = paramsObj.tab || activeShellSubTabs.schedule;
+            const curSub = paramsObj.subtab || activeShellSubTabs.hr;
+            const isClockActive = (mod === 'schedule' && curTab === 'hr' && curSub !== 'staff');
+            clockBtn.classList.toggle('is-active', isClockActive);
+        }
+    }
+
+    function ensureMobileShellChrome() {
+        if (IS_EMBEDDED_FRAME) return;
+        const layout = document.querySelector('.erp-layout');
+        const sidebar = document.querySelector('.sidebar');
+        const mainContent = document.querySelector('.main-content');
+        if (!layout || !sidebar || !mainContent) return;
+
+        // 1. Add drawer close button inside sidebar brand header (visible on <= 860px)
+        const brandEl = sidebar.querySelector('.brand');
+        if (brandEl && !document.getElementById('btnMobileNavClose')) {
+            const closeBtn = document.createElement('button');
+            closeBtn.type = 'button';
+            closeBtn.id = 'btnMobileNavClose';
+            closeBtn.className = 'erp-mobile-close-btn';
+            closeBtn.setAttribute('aria-label', 'Close navigation menu');
+            closeBtn.innerHTML = '&times;';
+            closeBtn.addEventListener('click', closeMobileDrawer);
+            brandEl.appendChild(closeBtn);
+        }
+
+        // 2. Add dimmed backdrop behind open drawer
+        if (!document.getElementById('erpMobileDrawerBackdrop')) {
+            const backdrop = document.createElement('div');
+            backdrop.id = 'erpMobileDrawerBackdrop';
+            backdrop.className = 'erp-mobile-drawer-backdrop';
+            backdrop.addEventListener('click', closeMobileDrawer);
+            sidebar.insertAdjacentElement('afterend', backdrop);
+        }
+
+        // 3. Add top mobile navigation bar above .main-content
+        if (!document.getElementById('erpMobileTopbar')) {
+            const topbar = document.createElement('header');
+            topbar.id = 'erpMobileTopbar';
+            topbar.className = 'erp-mobile-topbar';
+            topbar.innerHTML = `
+                <div class="erp-mobile-topbar-left">
+                    <button type="button" class="erp-mobile-menu-btn" id="btnMobileNavToggle" aria-label="Open menu">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+                            <line x1="3" y1="6" x2="21" y2="6"></line>
+                            <line x1="3" y1="12" x2="21" y2="12"></line>
+                            <line x1="3" y1="18" x2="21" y2="18"></line>
+                        </svg>
+                    </button>
+                    <div class="erp-mobile-title-wrap">
+                        <span class="erp-mobile-brand-kicker">GSWORLD ERP</span>
+                        <span class="erp-mobile-page-title" id="erpMobilePageTitle">Dashboard</span>
+                    </div>
+                </div>
+                <div class="erp-mobile-topbar-right">
+                    <button type="button" class="erp-mobile-clock-btn" id="btnMobileQuickClock" title="Clock In / Out">
+                        <span>⏱</span>
+                        <span>Clock</span>
+                    </button>
+                    <button type="button" class="erp-mobile-level-pill" id="erpMobileLevelPill" title="Menu &amp; Account">LEVEL</button>
+                </div>
+            `;
+            mainContent.insertAdjacentElement('beforebegin', topbar);
+
+            topbar.querySelector('#btnMobileNavToggle')?.addEventListener('click', toggleMobileDrawer);
+            topbar.querySelector('#erpMobileLevelPill')?.addEventListener('click', toggleMobileDrawer);
+            topbar.querySelector('#btnMobileQuickClock')?.addEventListener('click', () => {
+                closeMobileDrawer();
+                navigateShell('schedule', { tab: 'hr', subtab: 'attendance' });
+            });
+        }
+
+        if (!window.__erpMobileEscBound) {
+            window.__erpMobileEscBound = true;
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape') closeMobileDrawer();
+            });
+        }
+
+        updateMobileTopbarUI(activeModule);
+    }
+
     function parseShellRouteFromSearch(searchStr = window.location.search) {
         const params = new URLSearchParams(searchStr || '');
         const rawPage = String(params.get('page') || params.get('module') || '').trim().toLowerCase();
@@ -253,6 +433,23 @@
         } catch (_) {}
     }
 
+    async function syncEmployeeLevelsFromSupabase() {
+        if (!window.erpSupabaseClient || !window.ERPLevelConfig) return;
+        try {
+            const { data, error } = await window.erpSupabaseClient
+                .from('erp_settings')
+                .select('setting_value, updated_at')
+                .eq('setting_key', window.ERPLevelConfig.CLOUD_KEY)
+                .maybeSingle();
+            if (!error && data && data.setting_value) {
+                window.ERPLevelConfig.applyRemoteSnapshot({
+                    ...data.setting_value,
+                    updated_at: data.setting_value.updated_at || data.updated_at || ''
+                });
+            }
+        } catch (_) {}
+    }
+
     function resolveEmployeeLevel(empCard) {
         const levelAliases = {
             'level a': 'Level A', 'level 1': 'Level A',
@@ -324,7 +521,6 @@
         if (typeof ERP_EMPLOYEE_LEVELS !== 'undefined' && ERP_EMPLOYEE_LEVELS[lvl] && Array.isArray(ERP_EMPLOYEE_LEVELS[lvl].restricted_inv_tabs)) {
             return ERP_EMPLOYEE_LEVELS[lvl].restricted_inv_tabs;
         }
-        if (lvl === 'Level C') return ['profiles', 'parts'];
         return [];
     }
 
@@ -888,6 +1084,8 @@
             roleBadge.textContent = `${String(levelKey).toUpperCase()}${adminOverride && levelKey !== 'Level A' ? ' · ALL' : ''}`;
         }
 
+        updateMobileTopbarUI(activeModule);
+
         if (roleDesc) {
             roleDesc.textContent = tApp(activeEmployee.description || '', activeEmployee.description_ko || activeEmployee.description || '');
         }
@@ -980,15 +1178,22 @@
         }
 
         if (!allowedViews.includes(activeModule)) {
-            const targetView = allowedViews.includes(activeEmployee.default_view)
-                ? activeEmployee.default_view
-                : (allowedViews[0] || 'dashboard');
+            const preferLevelFMobileClock = isMobileViewport() && isLevelFEmployee(activeEmployee) && allowedViews.includes('schedule');
+            const targetView = preferLevelFMobileClock
+                ? 'schedule'
+                : (allowedViews.includes(activeEmployee.default_view)
+                    ? activeEmployee.default_view
+                    : (allowedViews[0] || 'dashboard'));
+            const targetParams = preferLevelFMobileClock ? { tab: 'hr', subtab: 'attendance' } : {};
             if (isPersistentShellHost()) {
-                navigateShell(targetView, {}, { animate: false, replaceHistory: true });
+                navigateShell(targetView, targetParams, { animate: false, replaceHistory: true });
             } else if (IS_EMBEDDED_FRAME) {
-                requestParentShellNavigate(targetView, {}, { animate: false, replaceHistory: true });
+                requestParentShellNavigate(targetView, targetParams, { animate: false, replaceHistory: true });
             } else {
-                window.location.replace(MODULE_PAGES[targetView] || 'index.html');
+                const targetUrl = preferLevelFMobileClock
+                    ? 'index.html?page=schedule&tab=hr&subtab=attendance'
+                    : (MODULE_PAGES[targetView] || 'index.html');
+                window.location.replace(targetUrl);
             }
         } else if (activeModule === 'inventory') {
             const restrictedInvTabs = getRestrictedInventoryTabs();
@@ -1109,7 +1314,7 @@
             }
         });
         q.set('embed', '1');
-        q.set('v', '208');
+        q.set('v', '232');
         return `${baseFile}?${q.toString()}`;
     }
 
@@ -1291,6 +1496,8 @@
         activeModule = cleanMod;
         applyRolePermissionsUI();
         syncSidebarSubmenuHighlight(cleanMod, resolvedParams.tab || '', resolvedParams.subtab || '');
+        updateMobileTopbarUI(cleanMod, resolvedParams);
+        closeMobileDrawer();
 
         if (window.GSThemeMotion && typeof window.GSThemeMotion.positionNavPill === 'function') {
             window.GSThemeMotion.positionNavPill(animatePill);
@@ -1373,6 +1580,7 @@
             applyRolePermissionsUI();
         }
         syncSidebarSubmenuHighlight(cleanMod, paramsObj.tab || '', paramsObj.subtab || '');
+        updateMobileTopbarUI(cleanMod, paramsObj);
         if ((modChanged || schedTabChanged) && window.GSThemeMotion && typeof window.GSThemeMotion.positionNavPill === 'function') {
             window.GSThemeMotion.positionNavPill(true);
         }
@@ -1675,6 +1883,11 @@
 
             window.addEventListener('storage', (e) => {
                 if (!e || !e.key) return;
+                if (window.ERPLevelConfig && e.key === window.ERPLevelConfig.STORAGE_KEY) {
+                    window.ERPLevelConfig.reloadFromStorage();
+                    syncShellDataFromChild();
+                    return;
+                }
                 if (e.key.startsWith('gsworld_erp_') || e.key.startsWith('smart_factory_')) {
                     syncShellDataFromChild();
                 }
@@ -1812,7 +2025,21 @@
             }
         });
 
+        window.addEventListener('erp-levels-changed', () => {
+            if (window.ERPLevelConfig && typeof window.ERPLevelConfig.reloadFromStorage === 'function') {
+                window.ERPLevelConfig.reloadFromStorage();
+            }
+            if (isEmployeeAuthenticated && activeEmployee) {
+                activeEmployee = getEmployeeAccount(activeEmployee.login_id || activeEmployee.card_id);
+                adminOverride = Boolean(activeEmployee.is_admin);
+                applyRolePermissionsUI();
+            }
+        });
+
         window.addEventListener('erp-data-changed', () => {
+            if (window.ERPLevelConfig && typeof window.ERPLevelConfig.reloadFromStorage === 'function') {
+                window.ERPLevelConfig.reloadFromStorage();
+            }
             if (isEmployeeAuthenticated && activeEmployee) {
                 activeEmployee = getEmployeeAccount(activeEmployee.login_id || activeEmployee.card_id);
                 applyRolePermissionsUI();
@@ -2075,6 +2302,7 @@
         }
 
         initGlobalSupabaseShell();
+        ensureMobileShellChrome();
         ensureErpEmployeeLoginGate();
         bindShellEvents();
 
@@ -2112,14 +2340,30 @@
 
         // 3. Persistent Shell Mode: mount initial right-side iframe immediately without waiting for Supabase!
         if (isPersistentShellHost()) {
+            const rawSearchParams = new URLSearchParams(window.location.search || '');
+            const hasExplicitPage = Boolean(rawSearchParams.get('page') || rawSearchParams.get('module'));
             const initialRoute = parseShellRouteFromSearch(window.location.search);
             const allowedViews = adminOverride
                 ? ALL_MODULES
                 : (activeEmployee.allowed_views || ALL_MODULES);
-            const startMod = allowedViews.includes(initialRoute.mod)
-                ? initialRoute.mod
-                : (allowedViews.includes(activeEmployee.default_view) ? activeEmployee.default_view : (allowedViews[0] || 'dashboard'));
-            navigateShell(startMod, initialRoute.params, { animate: false, replaceHistory: true });
+
+            // Level F on mobile: always open Clock In / Clock Out (HR -> Timesheet) first on fresh landing
+            const shouldOpenLevelFMobileClock = !hasExplicitPage
+                && isMobileViewport()
+                && isLevelFEmployee(activeEmployee)
+                && allowedViews.includes('schedule');
+
+            const startMod = shouldOpenLevelFMobileClock
+                ? 'schedule'
+                : (allowedViews.includes(initialRoute.mod)
+                    ? initialRoute.mod
+                    : (allowedViews.includes(activeEmployee.default_view) ? activeEmployee.default_view : (allowedViews[0] || 'dashboard')));
+            const startParams = shouldOpenLevelFMobileClock
+                ? { tab: 'hr', subtab: 'attendance' }
+                : initialRoute.params;
+
+            navigateShell(startMod, startParams, { animate: false, replaceHistory: true });
+            updateMobileTopbarUI(startMod, startParams);
             if (window.lucide) {
                 try { window.lucide.createIcons(); } catch (_) {}
             }
@@ -2127,7 +2371,7 @@
             // Background cloud syncs update badges & employee permissions smoothly without blocking UI
             syncGlobal3dInventoryOnStartup();
             syncGlobalOrdersFromSupabaseOnStartup();
-            await syncEmployeeContactsFromSupabase();
+            await Promise.all([syncEmployeeContactsFromSupabase(), syncEmployeeLevelsFromSupabase()]);
             activeEmployee = getEmployeeAccount(restoredAuth.login_id || restoredAuth.card_id || restoredAuth.email, restoredAuth);
             adminOverride = Boolean(activeEmployee.is_admin);
             applyRolePermissionsUI();
@@ -2164,7 +2408,9 @@
         } else if (activeModule === 'contacts' && window.ContactsModule && typeof window.ContactsModule.init === 'function') {
             await window.ContactsModule.init();
         } else if (!IS_EMBEDDED_FRAME) {
-            await syncEmployeeContactsFromSupabase();
+            await Promise.all([syncEmployeeContactsFromSupabase(), syncEmployeeLevelsFromSupabase()]);
+        } else {
+            syncEmployeeLevelsFromSupabase();
         }
 
         if (restoredAuth) {

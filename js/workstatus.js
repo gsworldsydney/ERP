@@ -46,6 +46,7 @@
     let issueOnlyFilter = false;
     let sortByProduct = false;
     let stageSubView = 'active'; // 'active' | 'completed' | 'pending' (never active & completed simultaneously)
+    let fabricStepFilter = 'all'; // 'all' | 'not_yet' | 'ordered' (filter inside active 1. Fabric queue)
     let assemblePendingFilter = 'all'; // 'all' | 'fabric_incomplete' | 'coating_incomplete'
     let activeJobSheetId = null;
     let activeIssueJobId = null;
@@ -84,6 +85,19 @@
         return [rawStage];
     }
 
+    function resolveFabricStepStatus(job) {
+        if (!job) return 'not_yet';
+        const activeStages = resolveJobActiveStages(job);
+        if (job.fabric_completed === true || (job.product_code !== 'Louvre' && !activeStages.includes('Fabric'))) {
+            return 'completed';
+        }
+        const raw = String(job.fabric_status || '').trim().toLowerCase();
+        if (raw === 'ordered' || job.fabric_ordered === true) {
+            return 'ordered';
+        }
+        return 'not_yet';
+    }
+
     function isJobDispatched(j) {
         if (!j) return false;
         if (j.is_dispatched || j.current_stage === 'Dispatch' || j.stage === 'Dispatch' || j.current_stage === 'Dispatched' || j.current_stage === 'Completed') {
@@ -101,6 +115,9 @@
             : (STAGE_KEYS.includes(j.stage) ? j.stage : 'Fabric'));
         const hasIssue = Boolean(j.has_issue || j.issue || (j.issue_description && j.issue_description.trim() !== ''));
         const issueDesc = j.issue_description || j.issue_note || j.issue || '';
+        const normFabricStatus = (j.fabric_completed === true || (j.product_code !== 'Louvre' && !activeStages.includes('Fabric')))
+            ? 'completed'
+            : ((String(j.fabric_status || '').trim().toLowerCase() === 'ordered' || j.fabric_ordered === true) ? 'ordered' : 'not_yet');
         return {
             ...j,
             id: j.id || j.job_no || ('job-' + Date.now()),
@@ -120,6 +137,9 @@
             current_stage: stage,
             stage: stage,
             active_stages: activeStages,
+            fabric_status: normFabricStatus,
+            fabric_ordered: normFabricStatus === 'ordered' || normFabricStatus === 'completed',
+            fabric_ordered_at: j.fabric_ordered_at || null,
             assigned_worker: cleanWorkerName(j.assigned_worker || j.worker || 'Minsoo Kim'),
             has_issue: hasIssue,
             issue_description: issueDesc,
@@ -371,6 +391,8 @@
                                 if (it.job_no === job.job_no) {
                                     it.production_stage = stageDisplay;
                                     it.active_stages = [...activeStages];
+                                    it.fabric_status = resolveFabricStepStatus(job);
+                                    it.fabric_ordered = Boolean(job.fabric_ordered);
                                     it.fabric_completed = Boolean(job.fabric_completed);
                                     it.cutting_completed = Boolean(job.cutting_completed);
                                     it.coating_completed = Boolean(job.coating_completed);
@@ -409,6 +431,8 @@
                                 if (it.job_no === job.job_no) {
                                     it.production_stage = stageDisplay;
                                     it.active_stages = [...activeStages];
+                                    it.fabric_status = resolveFabricStepStatus(job);
+                                    it.fabric_ordered = Boolean(job.fabric_ordered);
                                     it.fabric_completed = Boolean(job.fabric_completed);
                                     it.cutting_completed = Boolean(job.cutting_completed);
                                     it.coating_completed = Boolean(job.coating_completed);
@@ -469,6 +493,9 @@
             jobNo: job.job_no,
             prevCurrentStage: job.current_stage,
             prevActiveStages: [...activeStages],
+            prevFabricStatus: resolveFabricStepStatus(job),
+            prevFabricOrdered: Boolean(job.fabric_ordered),
+            prevFabricOrderedAt: job.fabric_ordered_at || null,
             prevFabricCompleted: job.fabric_completed,
             prevFabricCompletedAt: job.fabric_completed_at || null,
             prevCuttingCompleted: job.cutting_completed,
@@ -494,6 +521,9 @@
             job.current_stage = 'Fabric';
             job.stage = 'Fabric';
             job.is_dispatched = false;
+            job.fabric_status = 'not_yet';
+            job.fabric_ordered = false;
+            job.fabric_ordered_at = null;
             job.fabric_completed = false;
             job.fabric_completed_at = null;
             job.cutting_completed = false;
@@ -660,8 +690,12 @@
 
         // 3) Completing 1. Fabric -> Moves to 4. Assemble ONLY if 3. Coating is ALSO completed!
         if (!targetStage && (fromStage === 'Fabric' || (!fromStage && activeStages.length === 1 && activeStages[0] === 'Fabric'))) {
+            job.fabric_status = 'completed';
+            job.fabric_ordered = true;
+            if (!job.fabric_ordered_at) job.fabric_ordered_at = nowStr;
             job.fabric_completed = true;
             job.fabric_completed_at = nowStr;
+            job.updated_at = new Date().toISOString();
 
             if (activeStages.includes('Cutting')) {
                 job.active_stages = ['Cutting'];
@@ -810,6 +844,38 @@
         notifyDataChanged({ action: 'stage-move', jobId: job.id, stage: nextStage });
     }
 
+    function setFabricOrderedState(jobId, isOrdered = true) {
+        const jobs = getJobs();
+        const idx = jobs.findIndex(j => j.id === jobId || j.job_no === jobId);
+        if (idx === -1) return;
+        const job = jobs[idx];
+        const activeStages = resolveJobActiveStages(job);
+        const nowStr = new Date().toLocaleString('en-AU');
+
+        job.fabric_status = isOrdered ? 'ordered' : 'not_yet';
+        job.fabric_ordered = Boolean(isOrdered);
+        job.fabric_ordered_at = isOrdered ? nowStr : null;
+        job.fabric_completed = false;
+        job.fabric_completed_at = null;
+        job.updated_at = new Date().toISOString();
+        job.stage_history = job.stage_history || [];
+        job.stage_history.push({
+            stage: isOrdered ? 'Fabric (Ordered)' : 'Fabric (Not yet)',
+            active_stages: [...activeStages],
+            worker: job.assigned_worker || 'Factory Staff',
+            time: nowStr,
+            timestamp: nowStr,
+            note: isOrdered
+                ? '1. Fabric status updated: Not yet → Ordered'
+                : '1. Fabric status reverted: Ordered → Not yet'
+        });
+
+        saveJobs(jobs);
+        syncLinkedOrderStage(job);
+        render();
+        notifyDataChanged({ action: isOrdered ? 'fabric-ordered' : 'fabric-not-yet', jobId: job.id, stage: 'Fabric' });
+    }
+
     function restoreJobToFabric(jobId) {
         const jobs = getJobs();
         const idx = jobs.findIndex(j => j.id === jobId || j.job_no === jobId);
@@ -839,8 +905,11 @@
         job.packing_completed_at = null;
         job.assemble_completed = false;
         job.assemble_completed_at = null;
+        job.fabric_status = 'ordered';
+        job.fabric_ordered = true;
         job.fabric_completed = false;
         job.fabric_completed_at = null;
+        job.updated_at = new Date().toISOString();
         job.stage_history = job.stage_history || [];
         job.stage_history.push({
             stage: restoredStages.join(' & '),
@@ -1042,6 +1111,9 @@
         job.current_stage = snap.prevCurrentStage;
         job.stage = snap.prevCurrentStage;
         job.active_stages = [...snap.prevActiveStages];
+        job.fabric_status = snap.prevFabricStatus || (snap.prevFabricCompleted ? 'completed' : (snap.prevFabricOrdered ? 'ordered' : 'not_yet'));
+        job.fabric_ordered = Boolean(snap.prevFabricOrdered);
+        job.fabric_ordered_at = snap.prevFabricOrderedAt || null;
         job.fabric_completed = snap.prevFabricCompleted;
         job.fabric_completed_at = snap.prevFabricCompletedAt;
         job.cutting_completed = snap.prevCuttingCompleted;
@@ -1258,15 +1330,12 @@
             : (currentStageMeta ? `${currentStageMeta.label} (${t(currentStageMeta.enSub, currentStageMeta.koSub)})` : activeSubTab);
 
         container.innerHTML = `
-            <div class="module-header" style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:14px;gap:12px;flex-wrap:wrap;">
+            <div class="module-header" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;gap:12px;flex-wrap:wrap;">
                 <div>
-                    <h2 style="font-size:20px;font-weight:800;color:#0f172a;display:flex;align-items:center;gap:8px;">
+                    <h2>
                         <span>${t('Job Status', 'Job Status (공장 작업 현황)')} — ${activeTabLabel}</span>
-                        ${totalIssues > 0 ? `<span style="background:#fef2f2;color:#dc2626;border:1px solid #fecaca;font-size:12px;padding:2px 8px;border-radius:99px;font-weight:700;">⚠️ ${totalIssues} ${t('Issue(s) Active', '이슈 발생')}</span>` : ''}
+                        ${totalIssues > 0 ? `<span class="ws-title-issue-badge">⚠️ ${totalIssues} ${t('Issue(s) Active', '이슈 발생')}</span>` : ''}
                     </h2>
-                    <p style="font-size:12.5px;color:#64748b;margin-top:2px;">
-                        ${t('Click any stage or count to open its station detail page. Dispatched jobs are excluded from Work Board counts.', '상단 공정 또는 숫자를 클릭하면 해당 공정 상세페이지로 이동합니다. (출고 완료된 Dispatched 건은 Work Board 수량에서 자동 제외)')}
-                    </p>
                 </div>
                 <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                     <button type="button" class="btn ${issueOnlyFilter ? 'btn-primary' : 'btn-secondary'}" id="wsBtnToggleIssues" style="${issueOnlyFilter ? 'background:#dc2626;border-color:#dc2626;' : ''}">
@@ -1770,11 +1839,14 @@
                         const { sysName, extraSizeLines } = resolveJobSystemAndSpec(job, allOrders);
                         const st = evaluatePreAssembleReadiness(job);
 
+                        const fabricStep = resolveFabricStepStatus(job);
                         const fabricBadgeHtml = st.isLouvre
                             ? `<span style="background:#f1f5f9; color:#475569; border:1px solid #cbd5e1; padding:4px 10px; border-radius:99px; font-size:12.5px; font-weight:800; white-space:nowrap;">— ${t('N/A (Louvre)', '원단 없음')}</span>`
                             : (st.fabricDone
-                                ? `<span style="background:#dcfce7; color:#166534; border:1px solid #86efac; padding:4px 10px; border-radius:99px; font-size:13px; font-weight:800; white-space:nowrap;">✓ ${t('Fabric Done', 'Fabric 완료')}</span>`
-                                : `<span style="background:#fee2e2; color:#b91c1c; border:1.5px solid #f87171; padding:4px 10px; border-radius:99px; font-size:13px; font-weight:800; white-space:nowrap;">✕ ${t('Fabric Incomplete', 'Fabric 미완료')}</span>`);
+                                ? `<span style="background:#dcfce7; color:#166534; border:1px solid #86efac; padding:4px 10px; border-radius:99px; font-size:13px; font-weight:800; white-space:nowrap;">✓ ${t('Fabric Completed', 'Fabric 완료')}</span>`
+                                : (fabricStep === 'ordered'
+                                    ? `<span style="background:#fef3c7; color:#b45309; border:1.5px solid #fbbf24; padding:4px 10px; border-radius:99px; font-size:13px; font-weight:800; white-space:nowrap;">📦 ${t('Fabric Ordered', 'Fabric 발주완료')}</span>`
+                                    : `<span style="background:#fee2e2; color:#b91c1c; border:1.5px solid #f87171; padding:4px 10px; border-radius:99px; font-size:13px; font-weight:800; white-space:nowrap;">✕ ${t('Fabric Not yet', 'Fabric 미진행')}</span>`));
 
                         const coatingBadgeHtml = st.coatingDone
                             ? `<span style="background:#dcfce7; color:#166534; border:1px solid #86efac; padding:4px 10px; border-radius:99px; font-size:13px; font-weight:800; white-space:nowrap;">✓ ${t('Coating Done', 'Coating 완료')}</span>`
@@ -2051,6 +2123,12 @@
 
         // Unified Active Queue <-> Completed History View for 1. Fabric, 2. Cutting, 3. Coating, 5. Packing, 6. Dispatch
         const showCompletedOnly = stageSubView === 'completed';
+        const isFabricStage = stageKey === 'Fabric';
+        const fabricNotYetCount = isFabricStage ? activeToRender.filter(j => resolveFabricStepStatus(j) === 'not_yet').length : 0;
+        const fabricOrderedCount = isFabricStage ? activeToRender.filter(j => resolveFabricStepStatus(j) === 'ordered').length : 0;
+        const activeDisplayedJobs = (isFabricStage && !showCompletedOnly && fabricStepFilter !== 'all')
+            ? activeToRender.filter(j => resolveFabricStepStatus(j) === fabricStepFilter)
+            : activeToRender;
         const stageIconMap = {
             Fabric: '✂️',
             Cutting: '📏',
@@ -2062,26 +2140,47 @@
 
         const stageBottomToggleHtml = `
             <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; padding-top:10px; border-top:1px solid #e2e8f0;">
-                <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                    <button type="button" data-ws-stage-view="active" style="cursor:pointer; padding:9px 18px; border-radius:8px; font-size:14px; font-weight:800; border:1.5px solid ${!showCompletedOnly ? '#2563eb' : '#cbd5e1'}; background:${!showCompletedOnly ? '#2563eb' : '#f8fafc'}; color:${!showCompletedOnly ? '#ffffff' : '#1e40af'};">
-                        ${stIcon} ${t(`Active ${stageKey} Queue`, '현재 작업 리스트')} (${activeToRender.length})
-                    </button>
-                    <button type="button" data-ws-stage-view="completed" style="cursor:pointer; padding:9px 18px; border-radius:8px; font-size:14px; font-weight:800; border:1.5px solid ${showCompletedOnly ? '#059669' : '#cbd5e1'}; background:${showCompletedOnly ? '#059669' : '#f8fafc'}; color:${showCompletedOnly ? '#ffffff' : '#047857'};">
-                        ✅ ${t(`Completed ${stageKey} History`, '완료된 작업 공간')} (${completedToRender.length})
-                    </button>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                    ${isFabricStage ? `
+                        <button type="button" data-ws-fabric-step="all" style="cursor:pointer; padding:9px 16px; border-radius:8px; font-size:14px; font-weight:800; border:1.5px solid ${(!showCompletedOnly && fabricStepFilter === 'all') ? '#2563eb' : '#cbd5e1'}; background:${(!showCompletedOnly && fabricStepFilter === 'all') ? '#2563eb' : '#f8fafc'}; color:${(!showCompletedOnly && fabricStepFilter === 'all') ? '#ffffff' : '#1e40af'};">
+                            ✂️ ${t('All Active Fabric', '전체 진행 중')} (${activeToRender.length})
+                        </button>
+                        <button type="button" data-ws-fabric-step="not_yet" style="cursor:pointer; padding:9px 15px; border-radius:8px; font-size:13.5px; font-weight:800; border:1.5px solid ${(!showCompletedOnly && fabricStepFilter === 'not_yet') ? '#475569' : '#cbd5e1'}; background:${(!showCompletedOnly && fabricStepFilter === 'not_yet') ? '#475569' : '#f8fafc'}; color:${(!showCompletedOnly && fabricStepFilter === 'not_yet') ? '#ffffff' : '#334155'};">
+                            1. Not yet (${fabricNotYetCount})
+                        </button>
+                        <span style="color:#94a3b8; font-weight:900; font-size:13px;">→</span>
+                        <button type="button" data-ws-fabric-step="ordered" style="cursor:pointer; padding:9px 15px; border-radius:8px; font-size:13.5px; font-weight:800; border:1.5px solid ${(!showCompletedOnly && fabricStepFilter === 'ordered') ? '#d97706' : '#fcd34d'}; background:${(!showCompletedOnly && fabricStepFilter === 'ordered') ? '#d97706' : '#fffbeb'}; color:${(!showCompletedOnly && fabricStepFilter === 'ordered') ? '#ffffff' : '#b45309'};">
+                            2. 📦 Ordered (${fabricOrderedCount})
+                        </button>
+                        <span style="color:#94a3b8; font-weight:900; font-size:13px;">→</span>
+                        <button type="button" data-ws-stage-view="completed" style="cursor:pointer; padding:9px 15px; border-radius:8px; font-size:13.5px; font-weight:800; border:1.5px solid ${showCompletedOnly ? '#059669' : '#86efac'}; background:${showCompletedOnly ? '#059669' : '#ecfdf5'}; color:${showCompletedOnly ? '#ffffff' : '#047857'};">
+                            3. ✅ Completed (${completedToRender.length})
+                        </button>
+                    ` : `
+                        <button type="button" data-ws-stage-view="active" style="cursor:pointer; padding:9px 18px; border-radius:8px; font-size:14px; font-weight:800; border:1.5px solid ${!showCompletedOnly ? '#2563eb' : '#cbd5e1'}; background:${!showCompletedOnly ? '#2563eb' : '#f8fafc'}; color:${!showCompletedOnly ? '#ffffff' : '#1e40af'};">
+                            ${stIcon} ${t(`Active ${stageKey} Queue`, '현재 작업 리스트')} (${activeToRender.length})
+                        </button>
+                        <button type="button" data-ws-stage-view="completed" style="cursor:pointer; padding:9px 18px; border-radius:8px; font-size:14px; font-weight:800; border:1.5px solid ${showCompletedOnly ? '#059669' : '#cbd5e1'}; background:${showCompletedOnly ? '#059669' : '#f8fafc'}; color:${showCompletedOnly ? '#ffffff' : '#047857'};">
+                            ✅ ${t(`Completed ${stageKey} History`, '완료된 작업 공간')} (${completedToRender.length})
+                        </button>
+                    `}
                 </div>
                 <span style="font-size:12.5px; color:#64748b;">
-                    ${!showCompletedOnly
-                        ? t(`Showing active ${stObj.label} queue only · Switch to [Completed ${stageKey} History] to review or restore completed works.`, '현재 작업해야 할 리스트만 표시 중 · 실수로 완료했거나 지난 작업을 확인하려면 [완료된 작업 공간]을 클릭하세요.')
-                        : t(`Showing completed ${stObj.label} works only · Click [↩ Restore to ${stageKey}] to return a job to active work.`, '완료된 작업만 표시 중 · 행 클릭 시 작업지시서 열람, [↩ 작업으로 복귀] 클릭 시 현재 작업 리스트로 복구됩니다.')}
+                    ${isFabricStage
+                        ? (!showCompletedOnly
+                            ? t('3-Step Fabric Process: Not yet → Ordered → Completed', '원단 3단계 공정: Not yet → Ordered → Completed 순서로 진행됩니다.')
+                            : t('Showing Completed Fabric works only · Click [↩ Restore to Fabric] to return a job to Ordered.', '완료된 Fabric 작업만 표시 중 · [↩ 작업으로 복귀] 클릭 시 Ordered 상태로 되돌아갑니다.'))
+                        : (!showCompletedOnly
+                            ? t(`Showing active ${stObj.label} queue only · Switch to [Completed ${stageKey} History] to review or restore completed works.`, '현재 작업해야 할 리스트만 표시 중 · 실수로 완료했거나 지난 작업을 확인하려면 [완료된 작업 공간]을 클릭하세요.')
+                            : t(`Showing completed ${stObj.label} works only · Click [↩ Restore to ${stageKey}] to return a job to active work.`, '완료된 작업만 표시 중 · 행 클릭 시 작업지시서 열람, [↩ 작업으로 복귀] 클릭 시 현재 작업 리스트로 복구됩니다.'))}
                 </span>
             </div>
         `;
 
         const stageSubNoteHtml = stageKey === 'Fabric'
             ? t(
-                `Click [✓ Complete Fabric] when finished to move to Completed Fabric History.`,
-                `원단 작업 완료 시 [✓ Fabric 완료] 버튼을 누르면 [완료된 작업 공간]으로 이동합니다.`
+                `3-Step Workflow: [Not yet] → click [📦 Ordered] → click [✓ Complete Fabric] to finish and move to Completed.`,
+                `3단계 공정: [Not yet] → [📦 Ordered] 클릭 → 원단 완료 시 [✓ Complete Fabric] 클릭하여 Completed로 이동합니다.`
             )
             : (stageKey === 'Cutting'
                 ? t(
@@ -2104,7 +2203,7 @@
             ${!showCompletedOnly ? `
                 <div style="background:${stObj.bg};border:1px solid ${stObj.color};border-radius:8px;padding:12px 16px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
                     <div>
-                        <h3 style="font-size:16px;font-weight:800;color:#0f172a;">${stIcon} ${stObj.label} — ${t('Active Work Queue', '현재 작업 리스트')} (${activeToRender.length})</h3>
+                        <h3 style="font-size:16px;font-weight:800;color:#0f172a;">${stIcon} ${stObj.label} — ${isFabricStage ? (fabricStepFilter === 'not_yet' ? 'Not yet' : (fabricStepFilter === 'ordered' ? 'Ordered' : t('Active Work Queue (Not yet / Ordered)', '현재 작업 리스트 (Not yet / Ordered)'))) : t('Active Work Queue', '현재 작업 리스트')} (${activeDisplayedJobs.length})</h3>
                         <p style="font-size:12.5px;color:#334155;margin-top:2px;">${stageSubNoteHtml}</p>
                     </div>
                     <div style="font-size:12.5px;font-weight:800;color:${stObj.color};display:flex;flex-direction:column;align-items:flex-end;gap:4px;">
@@ -2112,7 +2211,7 @@
                     </div>
                 </div>
                 <div class="table-container" style="margin-bottom:16px;">
-                    ${renderJobsTable(activeToRender, workerOptions)}
+                    ${renderJobsTable(activeDisplayedJobs, workerOptions)}
                 </div>
             ` : `
                 <div style="border:1.5px solid #86efac; border-radius:10px; overflow:hidden; background:#ffffff; box-shadow:0 1px 3px rgba(15,23,42,0.05);">
@@ -2238,6 +2337,7 @@
 
         return {
             fabric: fabricDone,
+            fabricOrdered: !fabricDone && resolveFabricStepStatus(job) === 'ordered',
             cutting: cuttingDone,
             coating: coatingDone,
             assemble: assembleDone,
@@ -2249,9 +2349,14 @@
         const flags = resolveJobStageCompletionFlags(job, linkedOrder);
         const boxesHtml = STAGE_PROGRESS_STEPS.map((step, idx) => {
             const isDone = Boolean(flags[step.key]);
-            const fillBg = isDone ? step.color : 'transparent';
-            const tipText = `${step.label}: ${isDone ? 'Completed' : 'Pending'}`;
-            return `<span title="${escapeHtml(tipText)}" style="display:inline-flex; align-items:center; justify-content:center; width:19px; height:19px; box-sizing:border-box; border:1px solid #94a3b8; background:#ffffff; padding:1.5px; ${idx > 0 ? 'margin-left:-1px;' : ''}"><span style="display:block; width:100%; height:100%; background:${fillBg};"></span></span>`;
+            const isFabricOrdered = step.key === 'fabric' && !isDone && Boolean(flags.fabricOrdered);
+            const fillBg = isDone
+                ? step.color
+                : (isFabricOrdered ? `linear-gradient(135deg, #f59e0b 50%, #fef3c7 50%)` : 'transparent');
+            const tipText = isFabricOrdered
+                ? 'Fabric: Ordered (In Progress)'
+                : `${step.label}: ${isDone ? 'Completed' : (step.key === 'fabric' ? 'Not yet' : 'Pending')}`;
+            return `<span title="${escapeHtml(tipText)}" style="display:inline-flex; align-items:center; justify-content:center; width:19px; height:19px; box-sizing:border-box; border:1px solid ${isFabricOrdered ? '#d97706' : '#94a3b8'}; background:#ffffff; padding:1.5px; ${idx > 0 ? 'margin-left:-1px;' : ''}"><span style="display:block; width:100%; height:100%; background:${fillBg};"></span></span>`;
         }).join('');
         return `<div class="erp-stage-progress-bar" style="display:inline-flex; align-items:center; vertical-align:middle;">${boxesHtml}</div>`;
     }
@@ -2277,6 +2382,7 @@
             ? window.ERPState.getOrders()
             : [];
         const isBoardOverview = activeSubTab === 'board';
+        const isFabricTab = activeSubTab === 'Fabric';
 
         return `
             <table class="erp-table" style="font-size:14px;">
@@ -2288,15 +2394,17 @@
                         <th style="padding:11px 14px;">${t('Size (W × Drop)', '사이즈 (W × Drop)')}</th>
                         <th style="padding:11px 14px;">${t('Color', '컬러 (Color)')}</th>
                         <th style="padding:11px 14px;">${t('Fabric', '원단 (Fabric)')}</th>
-                        <th style="padding:11px 14px;">${t('Operating', '구동방식 (Operating)')}</th>
+                        ${!isFabricTab ? `<th style="padding:11px 14px;">${t('Operating', '구동방식 (Operating)')}</th>` : ''}
+                        ${isFabricTab ? `<th style="padding:11px 14px;">${t('Fabric Status', '원단 진행상태')}</th>` : ''}
                         ${isBoardOverview ? `<th style="padding:11px 14px;">${t('Stage', 'Stage')}</th>` : ''}
-                        <th style="padding:11px 14px;">${t('Issue Status', '이슈 상태')}</th>
-                        <th class="text-right" style="padding:11px 14px;">${isBoardOverview ? t('Issue Action', '이슈 관리') : t('Stage Control', '공정 제어')}</th>
+                        <th style="padding:11px 14px; text-align:center;">${t('Issue Status', '이슈 상태')}</th>
+                        ${!isBoardOverview ? `<th class="text-right" style="padding:11px 14px;">${t('Stage Control', '공정 제어')}</th>` : ''}
                     </tr>
                 </thead>
                 <tbody>
                     ${jobs.map(job => {
                         const activeStages = resolveJobActiveStages(job);
+                        const fabricStep = isFabricTab ? resolveFabricStepStatus(job) : 'not_yet';
                         let nextActionLabel = null;
                         let fromStageAttr = '';
 
@@ -2332,9 +2440,55 @@
                         const cleanColor = formatWorkBoardColor(job.frame_color);
                         const cleanFabric = formatWorkBoardFabric(job.fabric_spec);
                         const cleanOperating = formatWorkBoardOperating(job.motor_type);
+                        const rowBgStyle = job.has_issue
+                            ? 'background:#fef2f2;'
+                            : (isFabricTab && fabricStep === 'ordered' ? 'background:#fffbeb;' : '');
+
+                        const fabricStatusCellHtml = isFabricTab ? `
+                            <td style="padding:12px 14px; white-space:nowrap;">
+                                ${fabricStep === 'ordered' ? `
+                                    <span title="${job.fabric_ordered_at ? escapeHtml('Ordered: ' + job.fabric_ordered_at) : 'Ordered'}" style="display:inline-flex; align-items:center; gap:5px; background:#fef3c7; color:#b45309; border:1.5px solid #f59e0b; padding:4px 10px; border-radius:99px; font-size:12.5px; font-weight:800;">
+                                        📦 Ordered
+                                    </span>
+                                ` : `
+                                    <span style="display:inline-flex; align-items:center; gap:5px; background:#f1f5f9; color:#475569; border:1px solid #cbd5e1; padding:4px 10px; border-radius:99px; font-size:12.5px; font-weight:800;">
+                                        ● Not yet
+                                    </span>
+                                `}
+                            </td>
+                        ` : '';
+
+                        const stageControlButtonsHtml = (() => {
+                            if (isBoardOverview) return '';
+                            if (isFabricTab) {
+                                if (fabricStep === 'not_yet') {
+                                    return `
+                                        <button type="button" class="btn" data-ws-action="fabric-order" data-job-id="${job.id}" style="padding:6px 12px; font-size:13px; font-weight:800; white-space:nowrap; background:#d97706 !important; border:1px solid #b45309 !important; color:#ffffff !important; border-radius:99px; cursor:pointer; box-shadow:0 1px 3px rgba(180,83,9,0.25);">
+                                            📦 ${t('Mark Ordered', 'Ordered 처리')}
+                                        </button>
+                                    `;
+                                }
+                                return `
+                                    <button type="button" class="btn-mini" data-ws-action="fabric-unorder" data-job-id="${job.id}" title="${t('Revert status back to Not yet', 'Not yet 상태로 되돌리기')}" aria-label="Revert to Not yet" style="width:32px; height:32px; padding:0; display:inline-flex; align-items:center; justify-content:center; border-radius:99px; font-size:15px; font-weight:800; line-height:1; background:#f8fafc; color:#475569; border:1px solid #cbd5e1; cursor:pointer;">
+                                        ↩
+                                    </button>
+                                    <button type="button" class="btn" data-ws-action="next" data-job-id="${job.id}" data-from-stage="Fabric" style="padding:6px 12px; font-size:13px; font-weight:800; white-space:nowrap; background:#059669 !important; border:1px solid #047857 !important; color:#ffffff !important; border-radius:99px; cursor:pointer; box-shadow:0 1px 3px rgba(4,120,87,0.25);">
+                                        ✓ ${nextActionLabel}
+                                    </button>
+                                `;
+                            }
+                            if (nextActionLabel) {
+                                return `
+                                    <button type="button" class="btn btn-primary" data-ws-action="next" data-job-id="${job.id}" data-from-stage="${fromStageAttr}" style="padding:6px 12px; font-size:13px; font-weight:800; white-space:nowrap;">
+                                        ✓ ${nextActionLabel}
+                                    </button>
+                                `;
+                            }
+                            return '';
+                        })();
 
                         return `
-                            <tr class="ws-job-row" data-job-id="${job.id}" title="${t('Click to open Work Direction', '클릭하면 작업지시서(Work Direction)가 열립니다')}" style="cursor:pointer; ${job.has_issue ? 'background:#fef2f2;' : ''}">
+                            <tr class="ws-job-row" data-job-id="${job.id}" title="${t('Click to open Work Direction', '클릭하면 작업지시서(Work Direction)가 열립니다')}" style="cursor:pointer; ${rowBgStyle}">
                                 <td style="padding:12px 14px; white-space:nowrap;">
                                     ${renderJobNoBadgeHtml(job)}
                                 </td>
@@ -2360,35 +2514,31 @@
                                 <td style="padding:12px 14px;">
                                     <div style="font-size:14px; font-weight:700; color:#334155;">${escapeHtml(cleanFabric)}</div>
                                 </td>
+                                ${!isFabricTab ? `
                                 <td style="padding:12px 14px; white-space:nowrap;">
                                     <span style="font-size:13.5px; font-weight:800; color:#0284c7;">${escapeHtml(cleanOperating)}</span>
                                 </td>
+                                ` : ''}
+                                ${fabricStatusCellHtml}
                                 ${isBoardOverview ? `
                                 <td style="padding:12px 14px; white-space:nowrap;">
                                     ${renderStageProgressBoxesHtml(job, linkedOrder)}
                                 </td>
                                 ` : ''}
-                                <td style="padding:12px 14px; white-space:nowrap;">
-                                    ${job.has_issue ? `
-                                        <span style="color:#b91c1c; background:#fee2e2; border:1px solid #fca5a5; padding:4px 10px; border-radius:99px; font-size:13px; font-weight:800; white-space:nowrap;">
-                                            ● ${t('Issue', '이슈 발생')}
-                                        </span>
-                                    ` : `
-                                        <span style="color:#10b981; font-size:14px; font-weight:700; white-space:nowrap;">● ${t('Normal', '정상 진행')}</span>
-                                    `}
+                                <td style="padding:12px 14px; white-space:nowrap; text-align:center;">
+                                    <button type="button" data-ws-action="issue" data-job-id="${job.id}" title="${job.has_issue ? t('Issue active — Click to view reason or resolve', '이슈 발생 — 클릭하여 이슈 사유 확인 및 해결') : t('Normal — Click to register an issue', '정상 진행 — 클릭하여 작업 이슈 등록')}" aria-label="${job.has_issue ? 'Issue active' : 'Normal - Register issue'}" style="display:inline-flex; align-items:center; justify-content:center; width:30px; height:30px; padding:0; border-radius:99px; cursor:pointer; transition:transform 0.15s ease, box-shadow 0.15s ease; ${job.has_issue ? 'background:#fee2e2; border:1.5px solid #dc2626; color:#dc2626; box-shadow:0 0 0 3px rgba(220,38,38,0.14); font-size:14px;' : 'background:#ecfdf5; border:1.5px solid #a7f3d0;'}">
+                                        ${job.has_issue
+                                            ? '⚠️'
+                                            : '<span style="display:inline-block; width:12px; height:12px; border-radius:50%; background:#10b981; box-shadow:0 0 0 2px rgba(16,185,129,0.2);"></span>'}
+                                    </button>
                                 </td>
+                                ${!isBoardOverview ? `
                                 <td class="text-right" style="padding:12px 14px; white-space:nowrap;">
-                                    <div style="display:inline-flex; gap:6px; align-items:center; justify-content:flex-end; flex-wrap:wrap;">
-                                        ${(!isBoardOverview && nextActionLabel) ? `
-                                            <button type="button" class="btn btn-primary" data-ws-action="next" data-job-id="${job.id}" data-from-stage="${fromStageAttr}" style="padding:7px 13px; font-size:13.5px; font-weight:800;">
-                                                ✓ ${nextActionLabel}
-                                            </button>
-                                        ` : ''}
-                                        <button type="button" class="btn-mini" data-ws-action="issue" data-job-id="${job.id}" title="${job.has_issue ? t('Click to view issue reason or resolve', '클릭하여 이슈 사유 확인 및 해결') : t('Click to register an issue', '클릭하여 작업 이슈 등록')}" style="font-size:13px; padding:6px 12px; font-weight:800; ${job.has_issue ? 'background:#dc2626; color:#ffffff; border-color:#991b1b; box-shadow:0 1px 4px rgba(153,27,27,0.3);' : ''}">
-                                            ${job.has_issue ? '⚠️ ' : ''}${t('Issue', 'Issue')}
-                                        </button>
+                                    <div style="display:inline-flex; gap:6px; align-items:center; justify-content:flex-end; flex-wrap:nowrap;">
+                                        ${stageControlButtonsHtml}
                                     </div>
                                 </td>
+                                ` : ''}
                             </tr>
                         `;
                     }).join('')}
@@ -2530,6 +2680,15 @@
             });
         });
 
+        container.querySelectorAll('[data-ws-fabric-step]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const step = btn.getAttribute('data-ws-fabric-step') || 'all';
+                stageSubView = 'active';
+                fabricStepFilter = ['all', 'not_yet', 'ordered'].includes(step) ? step : 'all';
+                render();
+            });
+        });
+
         container.querySelectorAll('[data-ws-assemble-filter]').forEach(btn => {
             btn.addEventListener('click', () => {
                 assemblePendingFilter = btn.getAttribute('data-ws-assemble-filter') || 'all';
@@ -2613,6 +2772,8 @@
                 const fromStage = btn.getAttribute('data-from-stage') || null;
                 const targetStage = btn.getAttribute('data-target-stage') || null;
                 if (action === 'next') moveStage(jobId, null, fromStage);
+                else if (action === 'fabric-order') setFabricOrderedState(jobId, true);
+                else if (action === 'fabric-unorder') setFabricOrderedState(jobId, false);
                 else if (action === 'prev') prevStage(jobId, fromStage);
                 else if (action === 'restore-completed-stage') restoreCompletedJobToStage(jobId, targetStage || activeSubTab);
                 else if (action === 'restore-fabric') restoreJobToFabric(jobId);
@@ -2705,6 +2866,7 @@
     function setSubTab(tabKey) {
         activeSubTab = tabKey || 'board';
         stageSubView = 'active';
+        fabricStepFilter = 'all';
         try {
             window.history.replaceState(null, '', `workstatus.html?tab=${activeSubTab}`);
         } catch (_) {}

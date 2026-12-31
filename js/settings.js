@@ -12,14 +12,16 @@
 
     function getTabs() {
         return [
-            { key: 'products', label: t('1. Product Lines & Pricing', '1. Product Lines & Pricing (품목/기본단가)') },
-            { key: 'colors', label: t('2. Frame / Powder Coat Colors ($)', '2. Frame / Powder Coat Colors (파우더코팅 단가 DB)') },
-            { key: 'motors', label: t('3. Motors & Controls ($)', '3. Motors & Controls (모터/리모컨 단가 DB)') },
-            { key: 'fabrics', label: t('4. Fabrics & Mesh ($/m²)', '4. Fabrics & Mesh (원단 서차지 DB)') },
-            { key: 'upgrades', label: t('5. Upgrade Management', '5. Upgrade Management (업그레이드/기타 품목)') },
-            { key: 'parts', label: t('6. Part Management', '6. Part Management (파트/브라켓 단가 관리)') },
-            { key: 'bom', label: t('7. BOM Auto-Deduction Rules', '7. BOM Auto-Deduction Rules (자동 차감 레시피)') },
-            { key: 'wd_mapping', label: t('8. WD Profile/Part Mapping', '8. WD Profile/Part Mapping (작업지시서 맵핑)') }
+            { key: 'catalog', label: t('1. Product Management', '1. Product Management (대분류/중분류 제품 관리)') },
+            { key: 'products', label: t('2. Product Pricing & Matrix', '2. Product Pricing & Matrix (품목별 치수 단가표)') },
+            { key: 'colors', label: t('3. Frame / Powder Coat Colors ($)', '3. Frame / Powder Coat Colors (파우더코팅 단가 DB)') },
+            { key: 'motors', label: t('4. Motors & Controls ($)', '4. Motors & Controls (모터/리모컨 단가 DB)') },
+            { key: 'fabrics', label: t('5. Fabrics & Mesh ($/m²)', '5. Fabrics & Mesh (원단 서차지 DB)') },
+            { key: 'upgrades', label: t('6. Upgrade Management', '6. Upgrade Management (업그레이드/기타 품목)') },
+            { key: 'parts', label: t('7. Part Management', '7. Part Management (파트/브라켓 단가 관리)') },
+            { key: 'bom', label: t('8. BOM Auto-Deduction Rules', '8. BOM Auto-Deduction Rules (자동 차감 레시피)') },
+            { key: 'wd_mapping', label: t('9. WD Profile/Part Mapping', '9. WD Profile/Part Mapping (작업지시서 맵핑)') },
+            { key: 'hr_location', label: t('10. HR Location (GPS)', '10. HR Location (출퇴근 GPS 위치 설정)') }
         ];
     }
 
@@ -34,7 +36,7 @@
         ];
     }
 
-    let activeSubTab = 'products';
+    let activeSubTab = 'catalog';
     let selectedBomProduct = 'FAA';
     let statusMessage = '';
 
@@ -81,10 +83,128 @@
     let wdCodePickerTarget = 'primary'; // 'primary' | 'paired'
     let wdCodePickerQuery = '';
 
-    // State for Awning Full Set Matrix Editor in 1. Product Lines & Pricing
+    // State for 1. Product Catalog & 2. Product Pricing Matrix Editor
     let selectedMatrixCategory = 'FAA';
     let selectedMatrixModelKey = 'titan_open';
     let selectedMatrixPriceType = 'prices'; // 'prices' | 'kitPrices' | 'springPrices' | 'motorisedPrices' | 'module_single' | 'module_double' | 'module_triple'
+    let productCatalogFilterCat = 'ALL';
+    let productCatalogSearch = '';
+    let productModalState = null; // null | { mode: 'create'|'edit'|'copy', targetKey: string|null, cloneFromKey: string|null, draftCategory?: string }
+    let categoryModalState = null; // null | { mode: 'create'|'edit', targetKey: string|null }
+
+    const CATEGORY_COLOR_PRESETS = [
+        { name: 'Blue',    bg: '#dbeafe', fg: '#1e40af' },
+        { name: 'Indigo',  bg: '#e0e7ff', fg: '#3730a3' },
+        { name: 'Amber',   bg: '#fef3c7', fg: '#92400e' },
+        { name: 'Emerald', bg: '#dcfce7', fg: '#166534' },
+        { name: 'Purple',  bg: '#f3e8ff', fg: '#6b21a8' },
+        { name: 'Cyan',    bg: '#cffafe', fg: '#155e75' },
+        { name: 'Rose',    bg: '#ffe4e6', fg: '#9f1239' },
+        { name: 'Slate',   bg: '#e2e8f0', fg: '#334155' }
+    ];
+
+    const PRODUCT_CATEGORY_META = [
+        { key: 'FAA', label: 'FAA (Folding Arm Awning)', short: 'FAA', bg: '#dbeafe', fg: '#1e40af' },
+        { key: 'OZTECH', label: 'OZTECH (Retractable Pergola)', short: 'OZTECH', bg: '#dcfce7', fg: '#166534' },
+        { key: 'LOUVRE', label: 'LOUVRE (Opening Roof)', short: 'LOUVRE', bg: '#f3e8ff', fg: '#6b21a8' },
+        { key: 'DROP A', label: 'DROP AWNING (Genius / TruScreen)', short: 'DROP AWNING', bg: '#e0e7ff', fg: '#3730a3' },
+        { key: 'WINDOW AWNINGS', label: 'WINDOW AWNINGS (Pivot / Auto / Straight)', short: 'WINDOW AWNINGS', bg: '#fef3c7', fg: '#92400e' },
+        { key: 'SKIN ONLY', label: 'SKIN ONLY (Replacement Awning Skins)', short: 'SKIN ONLY', bg: '#cffafe', fg: '#0e7490' }
+    ];
+
+    function getDynamicCategoryMetaList(dbObj) {
+        const dbRef = dbObj || window.PRICE_CALC_DB || {};
+        if (window.ERPPriceDB && typeof window.ERPPriceDB.getOrderedCategoryEntries === 'function') {
+            const list = window.ERPPriceDB.getOrderedCategoryEntries(dbRef);
+            if (list && list.length > 0) return list;
+        }
+        return PRODUCT_CATEGORY_META;
+    }
+
+    function parseNumericTiersCsv(rawText, fallbackArr = []) {
+        const nums = String(rawText || '')
+            .split(/[,\s;/]+/)
+            .map(s => Math.round(Number(String(s).replace(/[^0-9.]/g, ''))))
+            .filter(n => !isNaN(n) && n > 0);
+        const uniqueSorted = Array.from(new Set(nums)).sort((a, b) => a - b);
+        return uniqueSorted.length > 0 ? uniqueSorted : [...fallbackArr];
+    }
+
+    function syncMatrixToDimensions(existingMatrix, projections, widths) {
+        const src = (existingMatrix && typeof existingMatrix === 'object') ? existingMatrix : {};
+        const next = {};
+        (projections || []).forEach(p => {
+            next[p] = {};
+            const row = src[p] || src[String(p)] || {};
+            (widths || []).forEach(w => {
+                const rawVal = row[w] !== undefined ? row[w] : row[String(w)];
+                next[p][w] = (rawVal !== undefined && !isNaN(Number(rawVal))) ? Math.max(0, Math.round(Number(rawVal))) : 0;
+            });
+        });
+        return next;
+    }
+
+    function slugifyProductKey(rawText, categoryKey = 'FAA') {
+        let slug = String(rawText || '')
+            .toLowerCase()
+            .replace(/\+/g, '_plus_')
+            .replace(/[^a-z0-9]+/g, '_')
+            .replace(/^_+|_+$/g, '');
+        if (!slug) slug = 'custom_product';
+        if (categoryKey === 'OZTECH' && !slug.startsWith('oztech_')) slug = 'oztech_' + slug;
+        else if (categoryKey === 'WINDOW AWNINGS' && !slug.startsWith('window_')) slug = 'window_' + slug;
+        return slug;
+    }
+
+    function getDefaultTiersForCategory(categoryKey) {
+        if (categoryKey === 'FAA') {
+            return {
+                widths: [3000, 3600, 4200, 4800, 5400, 6000, 6500, 7200, 7800, 8400, 9000],
+                projections: [1600, 2100, 2600, 3100, 3600]
+            };
+        }
+        if (categoryKey === 'DROP A' || categoryKey === 'WINDOW AWNINGS') {
+            return {
+                widths: [1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500, 5000],
+                projections: [1200, 1600, 2000, 2400, 2800, 3200]
+            };
+        }
+        if (categoryKey === 'OZTECH') {
+            return {
+                widths: [2000, 2500, 3000, 3500, 4000, 4500, 5000],
+                projections: [2500, 3000, 3500, 4000, 4500, 5000, 5500, 6000]
+            };
+        }
+        if (categoryKey === 'LOUVRE') {
+            return {
+                widths: [2000, 2500, 3000, 3500, 4000],
+                projections: [2000, 2500, 3000, 3500, 4000, 4500, 5000]
+            };
+        }
+        return {
+            widths: [2000, 3000, 4000, 5000],
+            projections: [2000, 2500, 3000, 3500]
+        };
+    }
+
+    function getProductSizeRangeSummary(prod) {
+        if (!prod) return '-';
+        const projs = Array.isArray(prod.projections) ? prod.projections : [];
+        let widths = Array.isArray(prod.widths) ? prod.widths : [];
+        if ((!widths || widths.length === 0) && prod.modulePrices) {
+            const db = window.PRICE_CALC_DB || {};
+            const allW = new Set();
+            Object.keys(prod.modulePrices).forEach(mk => {
+                const cfg = (prod.moduleConfig && prod.moduleConfig[mk]) || (db.oztechModules && db.oztechModules[mk]) || {};
+                (cfg.widths || []).forEach(w => allW.add(Number(w)));
+                (cfg.overhangWidths || []).forEach(w => allW.add(Number(w)));
+            });
+            widths = Array.from(allW).filter(n => !isNaN(n) && n > 0).sort((a, b) => a - b);
+        }
+        const wText = widths.length ? `${widths[0]}–${widths[widths.length - 1]}` : '-';
+        const pText = projs.length ? `${projs[0]}–${projs[projs.length - 1]}` : '-';
+        return `W ${wText} × P ${pText} mm (${widths.length}×${projs.length})`;
+    }
 
     function getMatrixPriceTypesForProduct(product) {
         if (!product) return [{ key: 'prices', label: 'Standard / Complete Prices' }];
@@ -940,12 +1060,9 @@
         const tabs = getTabs();
 
         container.innerHTML = `
-            <div class="module-header" style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:14px;gap:12px;flex-wrap:wrap;">
+            <div class="module-header" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;gap:12px;flex-wrap:wrap;">
                 <div>
-                    <h2 style="font-size:20px;font-weight:800;color:#0f172a;">${t('Admin Settings & Master Configuration', 'Admin Settings & Master Configuration (시스템 마스터 설정)')}</h2>
-                    <p style="font-size:12.5px;color:#64748b;margin-top:2px;">
-                        ${t('Manage Product Line Base Pricing, Powder Coat Colors, Motors, Fabrics, Upgrade Items, Parts & Brackets, Auto-BOM Recipes, and Work Direction Profile/Part Mappings.', '품목별 기본 단가, 파우더코팅 컬러, 모터/리모컨, 원단 서차지, 업그레이드, 파트/브라켓 단가, BOM 자동 차감 및 작업지시서 프로파일/파트 맵핑 관리')}
-                    </p>
+                    <h2>${t('Admin Settings & Master Configuration', 'Admin Settings & Master Configuration (시스템 마스터 설정)')}</h2>
                 </div>
             </div>
 
@@ -976,6 +1093,7 @@
     }
 
     function renderActiveTabContent(settings) {
+        if (activeSubTab === 'catalog') return renderCatalogTab();
         if (activeSubTab === 'products') return renderProductsTab(settings);
         if (activeSubTab === 'colors') return renderColorsTab(settings);
         if (activeSubTab === 'motors') return renderMotorsTab(settings);
@@ -984,24 +1102,717 @@
         if (activeSubTab === 'parts') return renderPartsTab();
         if (activeSubTab === 'bom') return renderBomTab(settings);
         if (activeSubTab === 'wd_mapping') return renderWdMappingTab();
-        return renderProductsTab(settings);
+        if (activeSubTab === 'hr_location') return renderHrLocationTab();
+        return renderCatalogTab();
     }
 
     // ------------------------------------------------------------
-    // 1. Products & Base Pricing + Awning Full Set Matrix Editor + Excel Export/Import + Supabase Sync
+    // 10. HR Location (Factory GPS Geofence Settings — Moved from HR Timesheet)
+    // ------------------------------------------------------------
+    const HR_GEOFENCE_STORAGE_KEY = 'gsworld_erp_hr_geofence_v1';
+    const HR_GEOFENCE_CLOUD_KEY = 'erp_hr_geofence_v1';
+    const HR_DEFAULT_GEOFENCE_RADIUS_M = 1000;
+    let hrGeoCloudSynced = false;
+    let hrGeoCloudLoaded = false;
+
+    function getSettingsSupabaseClient() {
+        if (window.erpSupabaseClient) return window.erpSupabaseClient;
+        try {
+            let cfg = null;
+            const raw = localStorage.getItem('gsworld_erp_supabase_config');
+            if (raw) cfg = JSON.parse(raw);
+            if ((!cfg || !cfg.url || !cfg.key) && typeof DEFAULT_SUPABASE_CONFIG !== 'undefined') {
+                cfg = DEFAULT_SUPABASE_CONFIG;
+            }
+            if (cfg && cfg.url && cfg.key && window.supabase) {
+                const cleanUrl = cfg.url.trim().replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '');
+                window.erpSupabaseClient = window.supabase.createClient(cleanUrl, cfg.key.trim());
+                return window.erpSupabaseClient;
+            }
+        } catch (_) {}
+        return null;
+    }
+
+    function loadHrGeofenceConfig() {
+        const defaults = {
+            enabled: true,
+            name: 'GSWORLD Factory',
+            address: '',
+            lat: null,
+            lng: null,
+            radius_m: HR_DEFAULT_GEOFENCE_RADIUS_M,
+            updated_at: ''
+        };
+        try {
+            const raw = localStorage.getItem(HR_GEOFENCE_STORAGE_KEY);
+            if (!raw) return defaults;
+            const parsed = JSON.parse(raw);
+            if (!parsed || typeof parsed !== 'object') return defaults;
+            const lat = (parsed.lat !== null && parsed.lat !== '' && !isNaN(Number(parsed.lat))) ? Number(parsed.lat) : null;
+            const lng = (parsed.lng !== null && parsed.lng !== '' && !isNaN(Number(parsed.lng))) ? Number(parsed.lng) : null;
+            const rad = Math.max(50, Math.min(50000, parseInt(parsed.radius_m, 10) || HR_DEFAULT_GEOFENCE_RADIUS_M));
+            return {
+                ...defaults,
+                ...parsed,
+                enabled: parsed.enabled !== false,
+                lat,
+                lng,
+                radius_m: rad
+            };
+        } catch (_) {
+            return defaults;
+        }
+    }
+
+    function parseHrGeoCoordinatesInput(rawText) {
+        const s = String(rawText || '').trim();
+        if (!s) return null;
+        const m = s.match(/(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/);
+        if (!m) return null;
+        const lat = parseFloat(m[1]);
+        const lng = parseFloat(m[2]);
+        if (isNaN(lat) || isNaN(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+        return { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) };
+    }
+
+    async function saveHrGeofenceConfigAndSync(cfg) {
+        const clean = {
+            enabled: cfg.enabled !== false,
+            name: String(cfg.name || 'GSWORLD Factory').trim() || 'GSWORLD Factory',
+            address: String(cfg.address || '').trim(),
+            lat: (cfg.lat !== null && cfg.lat !== '' && !isNaN(Number(cfg.lat))) ? Number(Number(cfg.lat).toFixed(6)) : null,
+            lng: (cfg.lng !== null && cfg.lng !== '' && !isNaN(Number(cfg.lng))) ? Number(Number(cfg.lng).toFixed(6)) : null,
+            radius_m: Math.max(50, Math.min(50000, parseInt(cfg.radius_m, 10) || HR_DEFAULT_GEOFENCE_RADIUS_M)),
+            updated_at: new Date().toISOString()
+        };
+        try {
+            localStorage.setItem(HR_GEOFENCE_STORAGE_KEY, JSON.stringify(clean));
+        } catch (_) {}
+        let cloudOk = false;
+        const client = getSettingsSupabaseClient();
+        if (client) {
+            try {
+                const { error } = await client
+                    .from('erp_settings')
+                    .upsert({
+                        setting_key: HR_GEOFENCE_CLOUD_KEY,
+                        setting_value: clean,
+                        updated_at: clean.updated_at
+                    }, { onConflict: 'setting_key' });
+                if (!error) {
+                    cloudOk = true;
+                    hrGeoCloudSynced = true;
+                }
+            } catch (_) {}
+        }
+        window.dispatchEvent(new CustomEvent('erp-hr-geofence-changed', { detail: { config: clean } }));
+        return { config: clean, cloudOk };
+    }
+
+    async function pullHrGeofenceFromCloud(forceRender = false) {
+        const client = getSettingsSupabaseClient();
+        if (!client) return false;
+        try {
+            const { data, error } = await client
+                .from('erp_settings')
+                .select('setting_value, updated_at')
+                .eq('setting_key', HR_GEOFENCE_CLOUD_KEY)
+                .maybeSingle();
+            if (!error && data && data.setting_value && typeof data.setting_value === 'object') {
+                localStorage.setItem(HR_GEOFENCE_STORAGE_KEY, JSON.stringify(data.setting_value));
+                hrGeoCloudSynced = true;
+                hrGeoCloudLoaded = true;
+                if (forceRender && activeSubTab === 'hr_location') render();
+                return true;
+            }
+        } catch (_) {}
+        hrGeoCloudLoaded = true;
+        return false;
+    }
+
+    function renderHrLocationTab() {
+        if (!hrGeoCloudLoaded) {
+            pullHrGeofenceFromCloud(true);
+        }
+        const cfg = loadHrGeofenceConfig();
+        const isConfigured = cfg.lat !== null && cfg.lng !== null;
+        const radiusLabel = cfg.radius_m >= 1000 ? `${(cfg.radius_m / 1000).toFixed(cfg.radius_m % 1000 === 0 ? 0 : 2)}km (${cfg.radius_m}m)` : `${cfg.radius_m}m`;
+        const mapsLink = isConfigured ? `https://www.google.com/maps?q=${cfg.lat},${cfg.lng}` : '';
+        const updatedStr = cfg.updated_at ? new Date(cfg.updated_at).toLocaleString('en-AU') : '';
+
+        return `
+            <div style="display:flex; flex-direction:column; gap:16px; max-width:920px;">
+                <!-- Status Header Banner -->
+                <div class="table-container" style="padding:16px 20px; background:${!cfg.enabled ? '#f8fafc' : (isConfigured ? '#ecfdf5' : '#fffbeb')}; border:1.5px solid ${!cfg.enabled ? '#cbd5e1' : (isConfigured ? '#6ee7b7' : '#fcd34d')}; border-radius:10px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+                    <div>
+                        <div style="font-size:15px; font-weight:800; color:#0f172a; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                            <span>📍 ${t('HR Timesheet — Factory GPS Geofence Settings', 'HR 출/퇴근 위치 기반(GPS) 반경 설정')}</span>
+                            <span class="badge" style="background:${!cfg.enabled ? '#e2e8f0' : (isConfigured ? '#dcfce7' : '#fef3c7')}; color:${!cfg.enabled ? '#475569' : (isConfigured ? '#15803d' : '#b45309')}; font-weight:800;">
+                                ${!cfg.enabled
+                                    ? t('Restriction OFF', '위치 제한 꺼짐')
+                                    : (isConfigured ? t(`Active · ${radiusLabel}`, `적용 중 · 반경 ${radiusLabel}`) : t('Coordinates Not Set', '좌표 미설정'))}
+                            </span>
+                            ${hrGeoCloudSynced ? `<span class="badge" style="background:#dbeafe; color:#1d4ed8; font-weight:800;">☁️ Supabase Synced</span>` : ''}
+                        </div>
+                        <div style="font-size:12.5px; color:#475569; margin-top:4px;">
+                            ${isConfigured
+                                ? `${escapeHtml(cfg.name)} · Lat: <strong>${cfg.lat}</strong>, Lng: <strong>${cfg.lng}</strong>${updatedStr ? ` · Updated: ${escapeHtml(updatedStr)}` : ''}`
+                                : t('Set your factory GPS center coordinates so staff can only Clock In within the allowed radius. Clock Out is always allowed anywhere (for field / site visits).', '공장 중심 GPS 좌표를 등록하면 지정된 반경 이내에서만 출근(Clock In)이 가능합니다. 외근·현장 퇴근(Clock Out)은 위치와 무관하게 허용됩니다.')}
+                        </div>
+                    </div>
+                    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                        ${mapsLink ? `
+                            <a href="${mapsLink}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" style="text-decoration:none; font-weight:700; padding:7px 12px; font-size:12.5px;">
+                                🗺️ ${t('View on Google Maps', '구글 지도에서 확인')}
+                            </a>
+                        ` : ''}
+                        <button type="button" class="btn btn-secondary" id="setBtnSyncHrGeoCloud" style="font-weight:700; padding:7px 12px; font-size:12.5px;">
+                            🔄 ${t('Sync Cloud', '클라우드 동기화')}
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Main Geofence Configuration Form -->
+                <div class="table-container" style="padding:20px 22px; background:#ffffff; border:1px solid #cbd5e1; border-radius:10px;">
+                    <form id="setHrGeofenceForm" style="display:flex; flex-direction:column; gap:16px;">
+                        <label style="display:flex; align-items:center; gap:10px; font-weight:800; font-size:14px; color:#0f172a; cursor:pointer; padding:12px 14px; border-radius:10px; background:#eff6ff; border:1.5px solid #bfdbfe;">
+                            <input type="checkbox" id="setHrGeoEnabled" ${cfg.enabled ? 'checked' : ''} style="width:19px; height:19px; accent-color:#2563eb;">
+                            <span>${t('Enforce Factory Radius for Clock In (Clock Out is always allowed off-site)', '출근(Clock In) 시 공장 반경 위치 제한 적용 (외근/현장 퇴근 Clock Out은 위치 무관 허용)')}</span>
+                        </label>
+
+                        <div style="display:grid; grid-template-columns: 1.5fr 1fr; gap:14px;">
+                            <div>
+                                <label for="setHrGeoName" style="display:block; font-size:12px; font-weight:700; color:#334155; margin-bottom:5px;">${t('Factory Name', '공장 명칭')}</label>
+                                <input type="text" id="setHrGeoName" value="${escapeHtml(cfg.name)}" placeholder="GSWORLD Factory" style="width:100%; padding:9px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:700;">
+                            </div>
+                            <div>
+                                <label for="setHrGeoRadius" style="display:block; font-size:12px; font-weight:700; color:#334155; margin-bottom:5px;">${t('Allowed Radius (meters)', '허용 반경 (미터)')}</label>
+                                <input type="number" id="setHrGeoRadius" min="50" max="50000" step="50" value="${cfg.radius_m}" style="width:100%; padding:9px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:800; font-family:var(--font-mono);">
+                                <div style="display:flex; gap:6px; margin-top:6px; flex-wrap:wrap;">
+                                    ${[200, 500, 1000, 2000].map(r => `
+                                        <button type="button" class="btn-mini set-hr-geo-radius-preset" data-radius="${r}" style="font-size:11px; font-weight:700; padding:3px 9px; background:${cfg.radius_m === r ? '#2563eb' : '#f1f5f9'}; color:${cfg.radius_m === r ? '#fff' : '#334155'}; border-color:${cfg.radius_m === r ? '#2563eb' : '#cbd5e1'};">
+                                            ${r >= 1000 ? `${r / 1000}km` : `${r}m`}
+                                        </button>
+                                    `).join('')}
+                                </div>
+                            </div>
+                        </div>
+
+                        <div>
+                            <label for="setHrGeoAddress" style="display:block; font-size:12px; font-weight:700; color:#334155; margin-bottom:5px;">${t('Factory Address (Reference Memo)', '공장 주소 (참고용 메모)')}</label>
+                            <input type="text" id="setHrGeoAddress" value="${escapeHtml(cfg.address || '')}" placeholder="e.g. 15 Factory Rd, Silverwater NSW 2128" style="width:100%; padding:9px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
+                        </div>
+
+                        <div style="padding:14px; border-radius:8px; background:#f8fafc; border:1px solid #cbd5e1; display:flex; flex-direction:column; gap:12px;">
+                            <div style="font-size:12.5px; font-weight:800; color:#1e293b;">
+                                📌 ${t('Factory Center Coordinates (Latitude & Longitude)', '공장 중심 GPS 좌표 설정 (위도 · 경도)')}
+                            </div>
+                            <div>
+                                <label for="setHrGeoPasteCoords" style="display:block; font-size:11.5px; font-weight:700; color:#475569; margin-bottom:5px;">${t('Quick Paste: Google Maps URL or "Lat, Lng"', '구글 지도 URL 또는 "위도, 경도" 붙여넣기')}</label>
+                                <div style="display:flex; gap:8px;">
+                                    <input type="text" id="setHrGeoPasteCoords" placeholder="e.g. -33.833000, 151.045000 or https://maps.google.com/..." style="flex:1; padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; background:#ffffff;">
+                                    <button type="button" class="btn btn-secondary" id="setBtnParseHrGeoCoords" style="font-weight:700; white-space:nowrap;">${t('Apply', '적용')}</button>
+                                </div>
+                            </div>
+                            <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px;">
+                                <div>
+                                    <label for="setHrGeoLat" style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">${t('Factory Latitude (위도)', '공장 위도 (Latitude)')}</label>
+                                    <input type="number" id="setHrGeoLat" step="0.000001" value="${cfg.lat !== null ? cfg.lat : ''}" placeholder="-33.833000" style="width:100%; padding:9px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:800; font-family:var(--font-mono); background:#ffffff;">
+                                </div>
+                                <div>
+                                    <label for="setHrGeoLng" style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:5px;">${t('Factory Longitude (경도)', '공장 경도 (Longitude)')}</label>
+                                    <input type="number" id="setHrGeoLng" step="0.000001" value="${cfg.lng !== null ? cfg.lng : ''}" placeholder="151.045000" style="width:100%; padding:9px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13.5px; font-weight:800; font-family:var(--font-mono); background:#ffffff;">
+                                </div>
+                            </div>
+                            <div>
+                                <button type="button" class="btn btn-secondary" id="setBtnHrGeoUseCurrent" style="width:100%; justify-content:center; font-weight:800; padding:10px 14px;">
+                                    🎯 ${t('Set My Current GPS Location as Factory Center', '현재 내 GPS 위치를 공장 중심으로 자동 입력')}
+                                </button>
+                            </div>
+                        </div>
+
+                        <div style="font-size:12px; color:#64748b; line-height:1.5;">
+                            ℹ️ ${t(
+                                'Default radius is 1,000m (1km). Applies to Clock In only — Clock Out remains clickable anywhere for field/site visits (distance & Off-site badge are logged automatically when GPS is available). Browser GPS requires HTTPS or localhost.',
+                                '기본 허용 반경은 1,000m(1km)이며 출근(Clock In) 시에만 제한됩니다. 외근·현장 퇴근(Clock Out)은 어느 위치에서나 가능하며 GPS가 확인되면 거리와 Off-site 표시가 자동 기록됩니다.'
+                            )}
+                        </div>
+
+                        <div style="display:flex; justify-content:flex-end; gap:10px; padding-top:8px; border-top:1px solid #e2e8f0;">
+                            <button type="submit" class="btn btn-primary" style="background:#1d4ed8; font-weight:800; padding:10px 22px; font-size:13.5px;">
+                                💾 ${t('Save Factory Location & Sync Cloud', '공장 위치 저장 및 클라우드 동기화')}
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        `;
+    }
+
+    // ------------------------------------------------------------
+    // Shared Modals for 1. Product Catalog & 2. Product Pricing
+    // ------------------------------------------------------------
+    function renderCategoryCrudModalHtml(db) {
+        if (!categoryModalState) return '';
+        const isEdit = categoryModalState.mode === 'edit';
+        const targetKey = categoryModalState.targetKey || '';
+        const catList = getDynamicCategoryMetaList(db);
+        const existing = isEdit ? catList.find(c => c.key === targetKey) : null;
+
+        const initKey = isEdit ? targetKey : '';
+        const initShort = existing ? (existing.short || existing.key) : '';
+        const initLabel = existing ? (existing.label || existing.key) : '';
+        const initBg = existing ? (existing.bg || '#dbeafe') : '#cffafe';
+        const initFg = existing ? (existing.fg || '#1e40af') : '#155e75';
+        const initDisc = existing ? (existing.discountCode || '') : '';
+
+        return `
+            <div class="modal-backdrop" id="setCategoryCrudModal" style="z-index:1650;">
+                <div class="modal" style="max-width:540px; width:94vw;">
+                    <div class="modal-header">
+                        <h3>${isEdit
+                            ? t(`✏️ Edit Major Category — ${targetKey}`, `✏️ 대분류 수정 — ${targetKey}`)
+                            : t('➕ Add New Major Category (대분류 추가)', '➕ 신규 대분류 추가 (예: FAA, OZTECH, SHUTTER 등)')}
+                        </h3>
+                        <button type="button" class="btn-close" id="btnCloseCatCrudModal">&times;</button>
+                    </div>
+                    <form id="setCategoryCrudForm" class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
+                        <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+                            <div class="form-group" style="margin:0;">
+                                <label for="catCrudKey">${t('Major Category Code', '대분류 코드 (고유 키)')} <span class="req">*</span></label>
+                                <input type="text" id="catCrudKey" required ${isEdit ? 'readonly style="font-family:var(--font-mono); font-weight:800; opacity:0.75;"' : 'style="font-family:var(--font-mono); font-weight:800; text-transform:uppercase;"'} value="${escapeHtml(initKey)}" placeholder="${t('e.g. SHUTTER, PERGOLA, CANOPY', '예: SHUTTER, PERGOLA, CANOPY')}">
+                            </div>
+                            <div class="form-group" style="margin:0;">
+                                <label for="catCrudShort">${t('Short Button Label (New Order)', '버튼 표시명 (New Order)')} <span class="req">*</span></label>
+                                <input type="text" id="catCrudShort" required value="${escapeHtml(initShort)}" placeholder="${t('e.g. SHUTTER', '예: SHUTTER')}" style="font-weight:700;">
+                            </div>
+                        </div>
+
+                        <div class="form-group" style="margin:0;">
+                            <label for="catCrudLabel">${t('Full Display Name', '전체 표시명 (Settings / 드롭다운)')} <span class="req">*</span></label>
+                            <input type="text" id="catCrudLabel" required value="${escapeHtml(initLabel)}" placeholder="${t('e.g. SHUTTER (Aluminium Plantation Shutter)', '예: SHUTTER (알루미늄 셔터 시스템)')}" style="font-weight:700;">
+                        </div>
+
+                        <div class="form-group" style="margin:0;">
+                            <label>${t('Category Badge Colour', '대분류 배지 색상')}</label>
+                            <input type="hidden" id="catCrudBg" value="${escapeHtml(initBg)}">
+                            <input type="hidden" id="catCrudFg" value="${escapeHtml(initFg)}">
+                            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;">
+                                ${CATEGORY_COLOR_PRESETS.map(p => {
+                                    const isSel = p.bg.toLowerCase() === initBg.toLowerCase();
+                                    return `
+                                        <button type="button" class="cat-color-swatch-btn" data-bg="${p.bg}" data-fg="${p.fg}" style="padding:5px 12px; border-radius:999px; font-size:11.5px; font-weight:800; cursor:pointer; background:${p.bg}; color:${p.fg}; border:2px solid ${isSel ? '#0f172a' : 'transparent'}; box-shadow:${isSel ? '0 0 0 2px rgba(37,99,235,0.28)' : 'none'};">
+                                            ${isSel ? '✓ ' : ''}${p.name}
+                                        </button>
+                                    `;
+                                }).join('')}
+                            </div>
+                        </div>
+
+                        <div class="form-group" style="margin:0;">
+                            <label for="catCrudDiscountCode">${t('Customer Discount Group (Optional)', '거래처 할인율 연동 그룹 (선택)')}</label>
+                            <select id="catCrudDiscountCode">
+                                <option value="" ${!initDisc ? 'selected' : ''}>${t('Use Own Category Code', '자체 대분류 코드 사용')}</option>
+                                ${['FAA', 'WA', 'OZTECH', 'Genius', 'TruScreen', 'Louvre'].map(dc => `<option value="${dc}" ${initDisc === dc ? 'selected' : ''}>${dc}</option>`).join('')}
+                            </select>
+                        </div>
+
+                        <div class="modal-footer" style="margin-top:4px;">
+                            <button type="button" class="btn btn-secondary" id="btnCancelCatCrudModal">${t('Cancel', '취소')}</button>
+                            <button type="submit" class="btn btn-primary" style="font-weight:800;">
+                                💾 ${isEdit ? t('Save Category & Sync DB', '대분류 수정 및 DB 저장') : t('Create Major Category & Sync DB', '신규 대분류 생성 및 DB 저장')}
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        `;
+    }
+
+    function renderProductCrudModalHtml(db) {
+        if (!productModalState) return '';
+        const allDbProducts = (db && db.products) || {};
+        const catMetaList = getDynamicCategoryMetaList(db);
+        const allProductEntries = Object.entries(allDbProducts).filter(([, p]) => p && typeof p === 'object');
+
+        const mode = productModalState.mode || 'create';
+        const isEdit = mode === 'edit';
+        const isCopy = mode === 'copy';
+        const sourceKey = isEdit ? productModalState.targetKey : productModalState.cloneFromKey;
+        const sourceProd = (sourceKey && allDbProducts[sourceKey]) ? allDbProducts[sourceKey] : null;
+
+        const initCat = productModalState.draftCategory || (sourceProd?.category) || selectedMatrixCategory || (catMetaList[0]?.key || 'FAA');
+        const defTiers = getDefaultTiersForCategory(initCat);
+        const initName = isEdit
+            ? (sourceProd?.name || sourceKey || '')
+            : (isCopy && sourceProd ? `${sourceProd.name} (Copy)` : '');
+        const initKey = isEdit
+            ? (sourceKey || '')
+            : (isCopy && sourceKey ? `${sourceKey}_copy` : '');
+        const initGroup = sourceProd?.group || sourceProd?.series || (initCat === 'DROP A' ? 'GENIUS' : (initCat === 'OZTECH' ? 'TERA' : (initCat === 'FAA' ? 'Custom Series' : '')));
+        const initSubModel = sourceProd?.subModel || sourceProd?.subType || (initCat === 'OZTECH' ? 'STANDARD' : '');
+
+        let initWidthsArr = (sourceProd && Array.isArray(sourceProd.widths) && sourceProd.widths.length)
+            ? sourceProd.widths
+            : defTiers.widths;
+        if (initCat === 'OZTECH' && sourceProd && sourceProd.moduleConfig?.single?.widths?.length) {
+            initWidthsArr = sourceProd.moduleConfig.single.widths;
+        }
+        const initProjsArr = (sourceProd && Array.isArray(sourceProd.projections) && sourceProd.projections.length)
+            ? sourceProd.projections
+            : defTiers.projections;
+
+        const hasKit = isEdit || isCopy ? Boolean(sourceProd?.kitPrices) : (initCat === 'FAA');
+        const hasSpring = isEdit || isCopy ? Boolean(sourceProd?.springPrices) : false;
+        const hasMotorised = isEdit || isCopy ? Boolean(sourceProd?.motorisedPrices) : false;
+        const hasModSingle = isEdit || isCopy ? Boolean(sourceProd?.modulePrices?.single) : (initCat === 'OZTECH');
+        const hasModDouble = isEdit || isCopy ? Boolean(sourceProd?.modulePrices?.double) : (initCat === 'OZTECH');
+        const hasModTriple = isEdit || isCopy ? Boolean(sourceProd?.modulePrices?.triple) : false;
+
+        const templateOptions = allProductEntries
+            .filter(([, p]) => p.category === initCat)
+            .map(([k, p]) => `<option value="${escapeHtml(k)}" ${sourceKey === k ? 'selected' : ''}>${escapeHtml(p.name || k)} (${escapeHtml(k)})</option>`)
+            .join('');
+
+        const existingGroups = Array.from(new Set(
+            allProductEntries
+                .filter(([, p]) => p.category === initCat)
+                .map(([, p]) => p.group || p.series || '')
+                .filter(Boolean)
+        ));
+
+        const modalTitle = isEdit
+            ? t(`✏️ Edit Sub-Category / Model — ${sourceProd?.name || sourceKey}`, `✏️ 중분류 제품 수정 — ${sourceProd?.name || sourceKey}`)
+            : (isCopy
+                ? t(`📋 Duplicate Model from ${sourceProd?.name || sourceKey}`, `📋 중분류 제품 복제 (${sourceProd?.name || sourceKey} 기반)`)
+                : t('➕ Add New Sub-Category / Model (중분류 추가)', '➕ 신규 중분류 제품 추가 (예: TITAN TRENDY, TERA, GRAND LOUVRE 등)'));
+
+        return `
+            <div class="modal-backdrop" id="setProductCrudModal" style="z-index:1600;">
+                <div class="modal" style="max-width:680px; width:95vw; max-height:90vh; overflow-y:auto;">
+                    <div class="modal-header">
+                        <h3>${modalTitle}</h3>
+                        <button type="button" class="btn-close" id="btnCloseProdCrudModal">&times;</button>
+                    </div>
+                    <form id="setProductCrudForm" class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
+                        <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+                            <div class="form-group" style="margin:0;">
+                                <label for="prodCrudCategory">${t('Major Category (대분류)', '대분류 선택')} <span class="req">*</span></label>
+                                <select id="prodCrudCategory" style="font-weight:700;">
+                                    ${catMetaList.map(cm => `<option value="${escapeHtml(cm.key)}" ${initCat === cm.key ? 'selected' : ''}>${escapeHtml(cm.label)}</option>`).join('')}
+                                </select>
+                            </div>
+                            ${!isEdit ? `
+                            <div class="form-group" style="margin:0;">
+                                <label for="prodCrudTemplate">${t('Copy Specs & Prices From Template', '기준 템플릿 복사 (선택)')}</label>
+                                <select id="prodCrudTemplate">
+                                    <option value="">${t('— Blank Price Matrix (Start from $0) —', '— 빈 가격표로 시작 ($0) —')}</option>
+                                    ${templateOptions}
+                                </select>
+                            </div>
+                            ` : `
+                            <div class="form-group" style="margin:0;">
+                                <label>${t('Product Key (System ID)', '제품 고유 키 (System ID)')}</label>
+                                <input type="text" id="prodCrudKey" value="${escapeHtml(initKey)}" readonly style="font-family:var(--font-mono); font-weight:700; opacity:0.75;">
+                            </div>
+                            `}
+                        </div>
+
+                        <div style="display:grid; grid-template-columns:1.3fr 1fr; gap:12px;">
+                            <div class="form-group" style="margin:0;">
+                                <label for="prodCrudName">${t('Sub-Category / Model Name', '중분류 / 제품 표시명 (오더 표시)')} <span class="req">*</span></label>
+                                <input type="text" id="prodCrudName" required value="${escapeHtml(initName)}" placeholder="${t('e.g. TITAN - PRO, TERA - STANDARD, GRAND LOUVRE', '예: TITAN - PRO, TERA - STANDARD, GRAND LOUVRE')}" style="font-weight:700;">
+                            </div>
+                            ${!isEdit ? `
+                            <div class="form-group" style="margin:0;">
+                                <label for="prodCrudKey">${t('Product Key (Auto / Unique ID)', '제품 고유 키 (자동 생성)')} <span class="req">*</span></label>
+                                <input type="text" id="prodCrudKey" required value="${escapeHtml(initKey)}" placeholder="e.g. titan_pro" style="font-family:var(--font-mono); font-weight:700;">
+                            </div>
+                            ` : `
+                            <div class="form-group" style="margin:0;">
+                                <label for="prodCrudGroup">${t('Series / Group', '시리즈 / 그룹명')}</label>
+                                <input type="text" id="prodCrudGroup" list="prodCrudGroupList" value="${escapeHtml(initGroup)}" placeholder="${t('e.g. TITAN Series, GENIUS, TERA', '예: TITAN Series, GENIUS, TERA')}">
+                            </div>
+                            `}
+                        </div>
+
+                        <datalist id="prodCrudGroupList">
+                            ${existingGroups.map(g => `<option value="${escapeHtml(g)}">`).join('')}
+                        </datalist>
+
+                        <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+                            ${!isEdit ? `
+                            <div class="form-group" style="margin:0;">
+                                <label for="prodCrudGroup">${t('Series / Group', '시리즈 / 그룹명')}</label>
+                                <input type="text" id="prodCrudGroup" list="prodCrudGroupList" value="${escapeHtml(initGroup)}" placeholder="${t('e.g. TITAN Series, GENIUS, TERA', '예: TITAN Series, GENIUS, TERA')}">
+                            </div>
+                            ` : ''}
+                            <div class="form-group" style="margin:0; ${isEdit ? 'grid-column:1 / -1;' : ''}">
+                                <label for="prodCrudSubModel">${t('Sub-Type / Variant Label (for OZTECH / DROP A)', '세부 타입명 (OZTECH / DROP A 버튼명)')}</label>
+                                <input type="text" id="prodCrudSubModel" value="${escapeHtml(initSubModel)}" placeholder="${t('e.g. STANDARD, FREESTANDING, ZIP, PIVOT', '예: STANDARD, FREESTANDING, ZIP, PIVOT')}">
+                            </div>
+                        </div>
+
+                        <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:12px; display:flex; flex-direction:column; gap:10px;">
+                            <div style="font-size:12px; font-weight:800; color:#1e3a8a;">
+                                📐 ${t('Price Matrix Dimension Tiers (mm, comma-separated)', '가격표 치수 구간 설정 (mm 단위, 쉼표 구분)')}
+                            </div>
+                            <div class="form-group" style="margin:0;">
+                                <label for="prodCrudWidths">${t('Width Tiers (mm)', '너비 구간 — Width (mm)')} <span class="req">*</span></label>
+                                <input type="text" id="prodCrudWidths" required value="${escapeHtml(initWidthsArr.join(', '))}" style="font-family:var(--font-mono); font-size:12px;">
+                                <small style="font-size:11px; color:#64748b;">
+                                    ${initCat === 'OZTECH'
+                                        ? t('For OZTECH, standard Single/Double/Triple module widths are preserved from template or oztechModules defaults.', 'OZTECH 모델은 기본 모듈별 너비(Single/Double/Triple)가 자동 적용됩니다.')
+                                        : t('Adding a number adds a new column in the price table; removing a number removes that column (existing prices stay intact).', '숫자를 추가하면 가격표 열이 늘어나고, 제거하면 해당 열이 삭제됩니다. (기존 입력 단가는 유지)')}
+                                </small>
+                            </div>
+                            <div class="form-group" style="margin:0;">
+                                <label for="prodCrudProjs">${t('Projection / Drop Tiers (mm)', '돌출 / 드롭 구간 — Projection / Drop (mm)')} <span class="req">*</span></label>
+                                <input type="text" id="prodCrudProjs" required value="${escapeHtml(initProjsArr.join(', '))}" style="font-family:var(--font-mono); font-size:12px;">
+                            </div>
+                        </div>
+
+                        <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:12px;">
+                            <div style="font-size:12px; font-weight:800; color:#1e3a8a; margin-bottom:8px;">
+                                💲 ${t('Enabled Price Tables for This Product', '이 제품에 사용할 가격표 구성')}
+                            </div>
+                            <div style="display:flex; flex-wrap:wrap; gap:14px; font-size:12.5px; font-weight:700;">
+                                ${initCat === 'OZTECH' ? `
+                                    <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="prodCrudModSingle" ${hasModSingle ? 'checked' : ''}> Single Module (1-Bay)</label>
+                                    <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="prodCrudModDouble" ${hasModDouble ? 'checked' : ''}> Double Module (2-Bay)</label>
+                                    <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="prodCrudModTriple" ${hasModTriple ? 'checked' : ''}> Triple Module (3-Bay)</label>
+                                ` : initCat === 'FAA' ? `
+                                    <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" checked disabled> Standard / Complete Prices</label>
+                                    <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="prodCrudHasKit" ${hasKit ? 'checked' : ''}> KIT Only Prices</label>
+                                ` : `
+                                    <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" checked disabled> Standard / Manual Prices</label>
+                                    <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="prodCrudHasSpring" ${hasSpring ? 'checked' : ''}> Spring Operation Prices</label>
+                                    <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="prodCrudHasMotorised" ${hasMotorised ? 'checked' : ''}> Motorised Operation Prices</label>
+                                `}
+                            </div>
+                        </div>
+
+                        <div class="modal-footer" style="margin-top:4px;">
+                            <button type="button" class="btn btn-secondary" id="btnCancelProdCrudModal">${t('Cancel', '취소')}</button>
+                            <button type="submit" class="btn btn-primary" style="font-weight:800;">
+                                💾 ${isEdit ? t('Save Changes & Sync DB', '수정 저장 및 DB 동기화') : t('Create Product & Sync DB', '신규 중분류 등록 및 DB 동기화')}
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        `;
+    }
+
+    // ------------------------------------------------------------
+    // 1. Independent Product Catalog Tab (Major Categories + Sub-Categories / Models CRUD)
+    // ------------------------------------------------------------
+    function renderCatalogTab() {
+        const db = window.PRICE_CALC_DB || { products: {}, categories: {} };
+        const allDbProducts = db.products || {};
+        const catMetaList = getDynamicCategoryMetaList(db);
+        const allProductEntries = Object.entries(allDbProducts).filter(([, p]) => p && typeof p === 'object');
+
+        const catCounts = { ALL: allProductEntries.length };
+        catMetaList.forEach(cm => {
+            catCounts[cm.key] = allProductEntries.filter(([, p]) => p.category === cm.key).length;
+        });
+
+        if (productCatalogFilterCat !== 'ALL' && !catMetaList.some(c => c.key === productCatalogFilterCat)) {
+            productCatalogFilterCat = 'ALL';
+        }
+
+        const searchLow = productCatalogSearch.trim().toLowerCase();
+        const filteredCatalogProducts = allProductEntries.filter(([k, p]) => {
+            if (productCatalogFilterCat !== 'ALL' && p.category !== productCatalogFilterCat) return false;
+            if (searchLow) {
+                const hay = [k, p.name, p.category, p.series, p.group, p.subModel, p.subType].filter(Boolean).join(' ').toLowerCase();
+                if (!hay.includes(searchLow)) return false;
+            }
+            return true;
+        });
+
+        const cloudSynced = Boolean(window.ERPPriceDB && window.ERPPriceDB.isCloudSynced);
+        const lastSyncStr = (window.ERPPriceDB && window.ERPPriceDB.lastSyncedAt)
+            ? new Date(window.ERPPriceDB.lastSyncedAt).toLocaleString('en-AU')
+            : '';
+
+        return `
+            <div style="display:flex; flex-direction:column; gap:18px;">
+                <!-- Section A: Major Categories (대분류) Management -->
+                <div class="table-container" style="padding:16px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px; padding-bottom:10px; border-bottom:1px solid #e2e8f0;">
+                        <div>
+                            <div class="panel-header" style="margin-bottom:2px; border-bottom:none;">
+                                ${t(`1. MAJOR CATEGORIES (${catMetaList.length}) — e.g. FAA, DROP AWNING, WINDOW AWNINGS, OZTECH, LOUVRE`, `1. 대분류 관리 (${catMetaList.length}개) — FAA, OZTECH, LOUVRE 등`)}
+                            </div>
+                            <small style="color:#64748b;">
+                                ${t('Major Categories appear as STEP 1. SYSTEM buttons in New Order. Click any card to filter its Sub-Categories below.', '대분류는 New Order의 [STEP 1. SYSTEM] 버튼으로 표시됩니다. 카드를 클릭하면 아래에서 해당 대분류의 중분류 목록만 필터링됩니다.')}
+                            </small>
+                        </div>
+                        <button type="button" class="btn btn-primary" id="setBtnOpenAddCategoryModal" style="background:#2563eb; border-color:#1d4ed8; font-weight:800; padding:8px 14px;">
+                            + ${t('Add Major Category', '대분류 추가')}
+                        </button>
+                    </div>
+
+                    <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(235px, 1fr)); gap:10px;">
+                        ${catMetaList.map(cm => {
+                            const cnt = catCounts[cm.key] || 0;
+                            const isFiltered = productCatalogFilterCat === cm.key;
+                            return `
+                                <div class="set-major-cat-card" data-cat-card="${escapeHtml(cm.key)}" style="border:1.5px solid ${isFiltered ? '#2563eb' : '#cbd5e1'}; background:${isFiltered ? '#eff6ff' : '#ffffff'}; border-radius:10px; padding:12px 13px; display:flex; flex-direction:column; gap:8px; cursor:pointer; box-shadow:${isFiltered ? '0 0 0 3px rgba(37,99,235,0.14)' : '0 1px 2px rgba(15,23,42,0.04)'}; transition:border-color 0.14s ease;">
+                                    <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+                                        <span class="badge" style="background:${cm.bg}; color:${cm.fg}; font-weight:800; font-size:11.5px; padding:3px 9px;">${escapeHtml(cm.short || cm.key)}</span>
+                                        <span style="font-family:var(--font-mono); font-size:11px; font-weight:800; color:#475569; background:#f1f5f9; padding:2px 8px; border-radius:999px;">${cnt} ${t('models', '모델')}</span>
+                                    </div>
+                                    <div style="min-width:0;">
+                                        <div style="font-size:13px; font-weight:800; color:#0f172a; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(cm.label)}">${escapeHtml(cm.label)}</div>
+                                        <div style="font-family:var(--font-mono); font-size:10.5px; color:#64748b; margin-top:2px;">Code: ${escapeHtml(cm.key)}</div>
+                                    </div>
+                                    <div style="display:flex; align-items:center; justify-content:space-between; gap:5px; padding-top:6px; border-top:1px solid #e2e8f0;">
+                                        <button type="button" class="btn-mini set-cat-add-sub-btn" data-cat-key="${escapeHtml(cm.key)}" style="background:#ecfdf5; color:#047857; border-color:#86efac; font-weight:800; font-size:11px; padding:4px 8px;">
+                                            + ${t('Add Model', '중분류 추가')}
+                                        </button>
+                                        <div style="display:inline-flex; gap:4px;">
+                                            <button type="button" class="btn-mini set-cat-edit-btn" data-cat-key="${escapeHtml(cm.key)}" title="${t('Edit Major Category', '대분류 수정')}" style="font-size:11px; padding:4px 7px; font-weight:700;">✏️</button>
+                                            <button type="button" class="btn-mini set-cat-delete-btn" data-cat-key="${escapeHtml(cm.key)}" title="${t('Delete Major Category', '대분류 삭제')}" style="font-size:11px; padding:4px 7px; color:#dc2626; border-color:#fecaca; background:#fef2f2; font-weight:700;">🗑️</button>
+                                        </div>
+                                    </div>
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                </div>
+
+                <!-- Section B: Sub-Categories / Product Models (중분류) Management -->
+                <div class="table-container" style="padding:16px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px; padding-bottom:10px; border-bottom:1px solid #e2e8f0;">
+                        <div>
+                            <div class="panel-header" style="margin-bottom:2px; border-bottom:none;">
+                                ${t(`2. SUB-CATEGORIES / PRODUCT MODELS (${allProductEntries.length}) — e.g. FAA - TITAN TRENDY, OZTECH - TERA, LOUVRE - GRAND LOUVRE`, `2. 중분류 제품 목록 관리 (${allProductEntries.length}개) — FAA - TITAN TRENDY, OZTECH - TERA 등`)}
+                            </div>
+                            <small style="color:#64748b;">
+                                ${t('Click any product row to edit its info & dimension tiers, click a Price Table pill to view/edit prices, toggle the switch to show/hide in New Order, or delete.', '제품 행을 클릭하면 수정 모달이 열리며, 가격표 버튼을 눌러 단가를 확인·수정하거나 토글 스위치로 New Order 표시 여부를 숨김/보이기 전환할 수 있습니다.')}
+                            </small>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                            <input type="text" id="setProdCatalogSearchInput" value="${escapeHtml(productCatalogSearch)}" placeholder="${t('Search model name, key, series...', '중분류명, 키, 시리즈 검색...')}" style="padding:6px 11px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px; min-width:210px;">
+                            <button type="button" class="btn btn-primary" id="setBtnOpenAddProductModal" style="background:#2563eb; border-color:#1d4ed8; font-weight:800; padding:8px 14px;">
+                                + ${t('Add Sub-Category / Model', '중분류 제품 추가')}
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Dynamic Major Category Filter Pills -->
+                    <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:12px;">
+                        <button type="button" class="btn-mini set-prod-cat-pill" data-cat-filter="ALL" style="font-weight:800; padding:5px 11px; ${productCatalogFilterCat === 'ALL' ? 'background:#0f172a; color:#ffffff; border-color:#0f172a;' : 'background:#f8fafc; color:#334155; border-color:#cbd5e1;'}">
+                            ALL (${catCounts.ALL})
+                        </button>
+                        ${catMetaList.map(cm => {
+                            const isAct = productCatalogFilterCat === cm.key;
+                            return `
+                                <button type="button" class="btn-mini set-prod-cat-pill" data-cat-filter="${escapeHtml(cm.key)}" style="font-weight:800; padding:5px 11px; ${isAct ? 'background:#2563eb; color:#ffffff; border-color:#1d4ed8;' : `background:${cm.bg}; color:${cm.fg}; border-color:transparent;`}">
+                                    ${escapeHtml(cm.short || cm.key)} (${catCounts[cm.key] || 0})
+                                </button>
+                            `;
+                        }).join('')}
+                    </div>
+
+                    <!-- Scrollable Sub-Categories / Product Models Table -->
+                    <div style="max-height:520px; overflow-y:auto; border:1px solid #e2e8f0; border-radius:8px;">
+                        <table class="erp-table" style="font-size:12.5px; margin:0;">
+                            <thead style="position:sticky; top:0; z-index:2; background:#f8fafc;">
+                                <tr>
+                                    <th style="width:140px;">${t('Major Category', '대분류')}</th>
+                                    <th>${t('Sub-Category / Model Name & Key', '중분류 제품명 / 고유 키')}</th>
+                                    <th style="width:175px;">${t('Series / Group', '시리즈 / 타입')}</th>
+                                    <th style="width:220px;">${t('Dimensions (Width × Proj)', '치수 구간 (W × P)')}</th>
+                                    <th style="width:190px;">${t('Price Tables (Click to View)', '가격표 확인 (클릭)')}</th>
+                                    <th class="text-right" style="width:140px;">${t('Show / Delete', '표시 / 삭제')}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${filteredCatalogProducts.length > 0 ? filteredCatalogProducts.map(([k, p]) => {
+                                    const cm = catMetaList.find(x => x.key === p.category) || { short: p.category || '-', bg: '#f1f5f9', fg: '#334155' };
+                                    const isHidden = Boolean(p.hidden);
+                                    const priceBtns = [];
+                                    if (p.prices) priceBtns.push({ type: 'prices', label: 'Std' });
+                                    if (p.kitPrices) priceBtns.push({ type: 'kitPrices', label: 'KIT' });
+                                    if (p.springPrices) priceBtns.push({ type: 'springPrices', label: 'Spring' });
+                                    if (p.motorisedPrices) priceBtns.push({ type: 'motorisedPrices', label: 'Motor' });
+                                    if (p.modulePrices) {
+                                        const modOrder = ['single', 'double', 'triple'];
+                                        const modKeys = [
+                                            ...modOrder.filter(m => p.modulePrices[m]),
+                                            ...Object.keys(p.modulePrices).filter(m => !modOrder.includes(m))
+                                        ];
+                                        modKeys.forEach(m => {
+                                            const shortM = m === 'single' ? '1B' : (m === 'double' ? '2B' : (m === 'triple' ? '3B' : m));
+                                            priceBtns.push({ type: `module_${m}`, label: shortM });
+                                        });
+                                    }
+                                    if (priceBtns.length === 0) priceBtns.push({ type: 'prices', label: 'Prices' });
+                                    const grpDisplay = [p.group || p.series || '', p.subModel || p.subType || ''].filter(Boolean).join(' · ') || '-';
+                                    return `
+                                        <tr class="set-prod-catalog-row" data-prod-key="${escapeHtml(k)}" title="${t('Click row to edit this product', '클릭하여 이 제품 정보 수정')}" style="cursor:pointer; ${isHidden ? 'opacity:0.54; background:rgba(148,163,184,0.08);' : ''}">
+                                            <td>
+                                                <span class="badge" style="background:${cm.bg}; color:${cm.fg}; font-weight:800; font-size:10.5px; white-space:nowrap;">${escapeHtml(cm.short || cm.key)}</span>
+                                            </td>
+                                            <td>
+                                                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                                                    <strong style="color:#0f172a; font-size:13px;">${escapeHtml(p.name || k)}</strong>
+                                                    ${isHidden ? `<span class="badge" style="background:#f1f5f9; color:#64748b; border:1px solid #cbd5e1; font-size:9.5px; padding:1px 6px;">${t('Hidden', '숨김')}</span>` : ''}
+                                                </div>
+                                                <div style="font-family:var(--font-mono); font-size:11px; color:#64748b;">${escapeHtml(k)}</div>
+                                            </td>
+                                            <td style="font-size:12px; color:#334155; font-weight:600;">${escapeHtml(grpDisplay)}</td>
+                                            <td style="font-family:var(--font-mono); font-size:11.5px; color:#334155;">${escapeHtml(getProductSizeRangeSummary(p))}</td>
+                                            <td>
+                                                <div style="display:flex; gap:5px; flex-wrap:wrap; align-items:center;">
+                                                    ${priceBtns.map(pb => `
+                                                        <button type="button" class="btn-mini set-prod-select-matrix-btn" data-prod-key="${escapeHtml(k)}" data-prod-cat="${escapeHtml(p.category || 'FAA')}" data-price-type="${escapeHtml(pb.type)}" title="${t(`View / edit ${pb.label} price table`, `${pb.label} 가격표 확인 및 수정`)}" style="background:#eff6ff; color:#1d4ed8; border-color:#93c5fd; font-weight:800; font-size:11px; padding:3px 8px; white-space:nowrap;">
+                                                            💲 ${escapeHtml(pb.label)}
+                                                        </button>
+                                                    `).join('')}
+                                                </div>
+                                            </td>
+                                            <td class="text-right" style="white-space:nowrap;">
+                                                <div style="display:inline-flex; gap:10px; align-items:center; justify-content:flex-end;">
+                                                    <label class="toggle-switch set-prod-vis-wrap" title="${isHidden ? t('Hidden in New Order — Click to Show', '숨김 상태 (New Order 미표시) — 클릭하여 보이기') : t('Visible in New Order — Click to Hide', '표시 중 (New Order 노출) — 클릭하여 숨기기')}" style="margin:0;">
+                                                        <input type="checkbox" class="set-prod-visibility-toggle" data-prod-key="${escapeHtml(k)}" ${!isHidden ? 'checked' : ''}>
+                                                        <span class="toggle-slider"></span>
+                                                    </label>
+                                                    <button type="button" class="btn-mini set-prod-delete-btn" data-prod-key="${escapeHtml(k)}" title="${t('Delete this product', '제품 삭제')}" style="color:#dc2626; border-color:#fecaca; background:#fef2f2; font-weight:700;">
+                                                        🗑️
+                                                    </button>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    `;
+                                }).join('') : `
+                                    <tr><td colspan="6" class="text-center" style="padding:24px; color:#64748b;">${t('No sub-categories/models match the current filter. Click [+ New Sub-Category / Model] to add one.', '조건에 맞는 중분류 제품이 없습니다. [+ 신규 중분류 추가] 버튼으로 추가하세요.')}</td></tr>
+                                `}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+            ${renderCategoryCrudModalHtml(db)}
+            ${renderProductCrudModalHtml(db)}
+        `;
+    }
+
+    // ------------------------------------------------------------
+    // 2. Product Pricing & Matrix Editor + Brackets + Excel Export/Import + Supabase Sync
     // ------------------------------------------------------------
     function renderProductsTab(settings) {
-        const products = settings.products || [];
         const db = window.PRICE_CALC_DB || { products: {}, bracketsAndExtras: [], geniusBrackets: [] };
         const allDbProducts = db.products || {};
 
-        const categoryList = [
-            { key: 'FAA', label: 'FAA (Folding Arm Awning)' },
-            { key: 'DROP A', label: 'DROP AWNING (Genius / TruScreen)' },
-            { key: 'WINDOW AWNINGS', label: 'WINDOW AWNINGS (Pivot / Auto / Straight)' },
-            { key: 'OZTECH', label: 'OZTECH (Retractable Pergola)' },
-            { key: 'LOUVRE', label: 'LOUVRE (Opening Roof)' }
-        ];
+        const categoryList = getDynamicCategoryMetaList(db);
+        if (categoryList.length > 0 && !categoryList.some(c => c.key === selectedMatrixCategory)) {
+            selectedMatrixCategory = categoryList[0].key;
+        }
 
         const modelsInCategory = Object.entries(allDbProducts)
             .filter(([_, p]) => p && p.category === selectedMatrixCategory)
@@ -1031,22 +1842,25 @@
                 <!-- Top Action Bar: Save & Sync to Supabase -->
                 <div class="table-container" style="padding:14px 18px; background:#eff6ff; border:1.5px solid #93c5fd; border-radius:8px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
                     <div>
-                        <div style="font-size:14px; font-weight:800; color:#1e3a8a; display:flex; align-items:center; gap:8px;">
-                            <span>☁️ ${t('PRODUCT LINES & AWNING FULL SET PRICING CENTER (Supabase DB Sync)', '제품 라인 및 완제품(Awning Full Set) 단가표 관리 (Supabase DB 실시간 연동)')}</span>
+                        <div style="font-size:14px; font-weight:800; color:#1e3a8a; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                            <span>☁️ ${t('PRODUCT PRICING & AWNING FULL SET MATRIX CENTER (Supabase DB Sync)', '완제품(Awning Full Set) 치수별 단가표 관리 (Supabase DB 실시간 연동)')}</span>
                             <span class="badge" style="background:${cloudSynced ? '#dcfce7' : '#fef3c7'}; color:${cloudSynced ? '#15803d' : '#b45309'}; font-weight:800;">
                                 ${cloudSynced ? '✓ Supabase DB Synced' : 'Local + Cloud Ready'}
                             </span>
                         </div>
                         <div style="font-size:12px; color:#334155; margin-top:3px;">
                             ${t(
-                                'Each section below provides its own single-sheet Excel Export & Import so you can edit only the table you are working on.',
-                                '각 작업 영역(현재 선택된 모델 가격표 / 브라켓 단가표)별로 해당 시트 1장만 개별 추출(Export) 및 입력(Import)할 수 있습니다.'
+                                'Edit Width × Projection price matrices or Export/Import single sheets. To add/remove Major Categories or Sub-Categories, use Tab 1 (Product Management).',
+                                '치수별(Width × Projection) 가격표 수정 및 엑셀 시트 추출/입력이 가능합니다. 대분류·중분류 추가/삭제는 [1. Product Management] 탭에서 관리하세요.'
                             )}
                             ${lastSyncStr ? `<span style="margin-left:8px; color:#1d4ed8; font-weight:700;">(Last Synced: ${escapeHtml(lastSyncStr)})</span>` : ''}
                         </div>
                     </div>
 
                     <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                        <button type="button" class="btn btn-secondary" data-set-tab="catalog" style="font-weight:800; padding:8px 14px;">
+                            ← ${t('1. Product Management', '1. 제품 관리 (Product Management)')}
+                        </button>
                         <button type="button" class="btn btn-primary" id="setBtnSaveProducts" style="background:#1d4ed8; font-weight:800; padding:8px 16px;">
                             💾 ${t('Save All & Sync to Supabase DB', '전체 단가 저장 + Supabase DB 적용')}
                         </button>
@@ -1054,7 +1868,7 @@
                 </div>
 
                 <!-- Section A: Awning Full Set (완제품) Width × Projection Price Matrix Editor -->
-                <div class="table-container" style="padding:16px;">
+                <div class="table-container" id="setMatrixEditorSection" style="padding:16px;">
                     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px; padding-bottom:10px; border-bottom:1px solid #e2e8f0;">
                         <div>
                             <div class="panel-header" style="margin-bottom:2px; border-bottom:none;">
@@ -1105,8 +1919,14 @@
                             </select>
                         </div>
                         <div>
-                            <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:4px;">${t('Model Display Name', '모델 표시명 수정')}</label>
-                            <input type="text" id="setMatrixModelNameInput" value="${escapeHtml(currentMatrixProd ? currentMatrixProd.name : '')}" style="width:100%; padding:6px 10px; border:1px solid #94a3b8; border-radius:4px; font-weight:700;">
+                            <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:4px;">${t('Model Display Name & Settings', '모델 표시명 및 구성 편집')}</label>
+                            <div style="display:flex; gap:6px; align-items:center;">
+                                <input type="text" id="setMatrixModelNameInput" value="${escapeHtml(currentMatrixProd ? currentMatrixProd.name : '')}" style="flex:1; min-width:0; padding:6px 10px; border:1px solid #94a3b8; border-radius:4px; font-weight:700;">
+                                ${currentMatrixProd ? `
+                                    <button type="button" class="btn-mini set-prod-edit-btn" data-prod-key="${escapeHtml(selectedMatrixModelKey)}" title="${t('Edit product info & dimension tiers', '제품 정보 및 치수 구간 편집')}" style="padding:6px 9px; font-weight:800; white-space:nowrap;">✏️</button>
+                                    <button type="button" class="btn-mini set-prod-delete-btn" data-prod-key="${escapeHtml(selectedMatrixModelKey)}" title="${t('Delete this product', '현재 모델 삭제')}" style="padding:6px 9px; color:#dc2626; border-color:#fecaca; background:#fef2f2; font-weight:800; white-space:nowrap;">🗑️</button>
+                                ` : ''}
+                            </div>
                         </div>
                     </div>
 
@@ -1214,6 +2034,7 @@
                     </table>
                 </div>
             </div>
+            ${renderProductCrudModalHtml(db)}
         `;
     }
 
@@ -3369,8 +4190,608 @@
             });
         }
 
-        // 1) Product Lines & Full Set Matrix Editor + Excel Export/Import + Supabase Sync
-        const db = window.PRICE_CALC_DB || { products: {}, bracketsAndExtras: [], geniusBrackets: [] };
+        // 1) Major Categories (대분류) & Sub-Categories / Product Models (중분류) CRUD + Price Matrix
+        const db = window.PRICE_CALC_DB || { products: {}, categories: {}, bracketsAndExtras: [], geniusBrackets: [] };
+
+        // 1-0) Major Category (대분류) Cards, Create, Edit, Delete
+        const openCreateCategoryModal = () => {
+            categoryModalState = { mode: 'create', targetKey: null };
+            render();
+        };
+        container.querySelector('#setBtnOpenAddCategoryModal')?.addEventListener('click', openCreateCategoryModal);
+        container.querySelector('#setBtnAddCategoryInline')?.addEventListener('click', openCreateCategoryModal);
+
+        container.querySelectorAll('.set-major-cat-card').forEach(card => {
+            card.addEventListener('click', (e) => {
+                if (e.target.closest('button')) return;
+                const ck = card.getAttribute('data-cat-card');
+                if (!ck) return;
+                productCatalogFilterCat = (productCatalogFilterCat === ck) ? 'ALL' : ck;
+                render();
+            });
+        });
+
+        container.querySelectorAll('.set-cat-add-sub-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const ck = btn.getAttribute('data-cat-key') || 'FAA';
+                const firstInCat = Object.keys(db.products || {}).find(k => db.products[k]?.category === ck) || null;
+                productModalState = {
+                    mode: 'create',
+                    targetKey: null,
+                    cloneFromKey: firstInCat,
+                    draftCategory: ck
+                };
+                render();
+            });
+        });
+
+        container.querySelectorAll('.set-cat-edit-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const ck = btn.getAttribute('data-cat-key');
+                if (!ck) return;
+                categoryModalState = { mode: 'edit', targetKey: ck };
+                render();
+            });
+        });
+
+        container.querySelectorAll('.set-cat-delete-btn').forEach(btn => {
+            btn.addEventListener('click', async (e) => {
+                e.stopPropagation();
+                const ck = btn.getAttribute('data-cat-key');
+                if (!ck) return;
+                const childKeys = Object.keys(db.products || {}).filter(k => db.products[k]?.category === ck);
+                const msg = childKeys.length > 0
+                    ? t(
+                        `Major Category "${ck}" contains ${childKeys.length} sub-category model(s).\nDeleting this category will ALSO delete those ${childKeys.length} model(s). Continue?`,
+                        `대분류 "${ck}" 아래에 ${childKeys.length}개의 중분류 제품이 등록되어 있습니다.\n대분류를 삭제하면 하위 중분류 제품 ${childKeys.length}개도 함께 삭제됩니다. 계속하시겠습니까?`
+                    )
+                    : t(
+                        `Delete Major Category "${ck}"?`,
+                        `대분류 "${ck}"을(를) 삭제하시겠습니까?`
+                    );
+                if (!confirm(msg)) return;
+
+                if (db.categories && typeof db.categories === 'object') {
+                    delete db.categories[ck];
+                }
+                if (!Array.isArray(db.deletedCategoryKeys)) db.deletedCategoryKeys = [];
+                if (!db.deletedCategoryKeys.includes(ck)) db.deletedCategoryKeys.push(ck);
+
+                if (childKeys.length > 0) {
+                    if (!Array.isArray(db.deletedProductKeys)) db.deletedProductKeys = [];
+                    childKeys.forEach(pk => {
+                        delete db.products[pk];
+                        if (!db.deletedProductKeys.includes(pk)) db.deletedProductKeys.push(pk);
+                    });
+                }
+
+                if (window.ERPPriceDB && typeof window.ERPPriceDB.rebuildCategoryModelIndexes === 'function') {
+                    window.ERPPriceDB.rebuildCategoryModelIndexes(db);
+                }
+                let cloudOk = false;
+                if (window.ERPPriceDB && typeof window.ERPPriceDB.saveAndSyncToSupabase === 'function') {
+                    const res = await window.ERPPriceDB.saveAndSyncToSupabase(db);
+                    cloudOk = Boolean(res && res.ok);
+                }
+                if (productCatalogFilterCat === ck) productCatalogFilterCat = 'ALL';
+                if (selectedMatrixCategory === ck) {
+                    const remaining = getDynamicCategoryMetaList(db);
+                    selectedMatrixCategory = remaining[0]?.key || 'FAA';
+                }
+                statusMessage = cloudOk
+                    ? t(`Deleted Major Category "${ck}" & synced to Supabase DB!`, `대분류 "${ck}" 삭제 완료 및 Supabase DB 동기화 완료!`)
+                    : t(`Deleted Major Category "${ck}".`, `대분류 "${ck}" 삭제 완료.`);
+                render();
+            });
+        });
+
+        // Major Category Modal Events
+        const catModalEl = container.querySelector('#setCategoryCrudModal');
+        if (catModalEl && categoryModalState) {
+            const closeCatModal = () => {
+                categoryModalState = null;
+                render();
+            };
+            catModalEl.querySelector('#btnCloseCatCrudModal')?.addEventListener('click', closeCatModal);
+            catModalEl.querySelector('#btnCancelCatCrudModal')?.addEventListener('click', closeCatModal);
+            catModalEl.addEventListener('click', (e) => {
+                if (e.target === catModalEl) closeCatModal();
+            });
+
+            // Auto-fill Short & Label when typing Key in Create mode
+            const catKeyInp = catModalEl.querySelector('#catCrudKey');
+            const catShortInp = catModalEl.querySelector('#catCrudShort');
+            const catLabelInp = catModalEl.querySelector('#catCrudLabel');
+            if (catKeyInp && categoryModalState.mode !== 'edit') {
+                if (catShortInp) catShortInp.addEventListener('input', () => { catShortInp.dataset.manual = '1'; });
+                if (catLabelInp) catLabelInp.addEventListener('input', () => { catLabelInp.dataset.manual = '1'; });
+                catKeyInp.addEventListener('input', () => {
+                    const up = catKeyInp.value.toUpperCase();
+                    if (catShortInp && catShortInp.dataset.manual !== '1') catShortInp.value = up;
+                    if (catLabelInp && catLabelInp.dataset.manual !== '1') catLabelInp.value = up;
+                });
+            }
+
+            catModalEl.querySelectorAll('.cat-color-swatch-btn').forEach(sw => {
+                sw.addEventListener('click', () => {
+                    const bg = sw.getAttribute('data-bg');
+                    const fg = sw.getAttribute('data-fg');
+                    const bgInp = catModalEl.querySelector('#catCrudBg');
+                    const fgInp = catModalEl.querySelector('#catCrudFg');
+                    if (bgInp) bgInp.value = bg;
+                    if (fgInp) fgInp.value = fg;
+                    catModalEl.querySelectorAll('.cat-color-swatch-btn').forEach(other => {
+                        const isSel = other === sw;
+                        other.style.borderColor = isSel ? '#0f172a' : 'transparent';
+                        other.style.boxShadow = isSel ? '0 0 0 2px rgba(37,99,235,0.28)' : 'none';
+                        const rawTxt = other.textContent.replace(/^✓\s*/, '');
+                        other.textContent = (isSel ? '✓ ' : '') + rawTxt;
+                    });
+                });
+            });
+
+            catModalEl.querySelector('#setCategoryCrudForm')?.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const isEdit = categoryModalState.mode === 'edit';
+                const rawKey = isEdit
+                    ? categoryModalState.targetKey
+                    : String((catModalEl.querySelector('#catCrudKey') || {}).value || '').trim().toUpperCase().replace(/\s+/g, ' ');
+                const shortVal = String((catModalEl.querySelector('#catCrudShort') || {}).value || rawKey).trim();
+                const labelVal = String((catModalEl.querySelector('#catCrudLabel') || {}).value || rawKey).trim();
+                const bgVal = String((catModalEl.querySelector('#catCrudBg') || {}).value || '#cffafe').trim();
+                const fgVal = String((catModalEl.querySelector('#catCrudFg') || {}).value || '#155e75').trim();
+                const discVal = String((catModalEl.querySelector('#catCrudDiscountCode') || {}).value || '').trim();
+
+                if (!rawKey) {
+                    alert(t('Please enter a Major Category Code.', '대분류 코드를 입력해 주세요.'));
+                    return;
+                }
+                if (!db.categories || typeof db.categories !== 'object' || Array.isArray(db.categories)) {
+                    db.categories = {};
+                }
+                if (!isEdit && db.categories[rawKey]) {
+                    alert(t(`Major Category "${rawKey}" already exists.`, `대분류 "${rawKey}"이(가) 이미 존재합니다.`));
+                    return;
+                }
+
+                db.categories[rawKey] = {
+                    ...(db.categories[rawKey] || {}),
+                    label: labelVal || rawKey,
+                    short: shortVal || rawKey,
+                    bg: bgVal,
+                    fg: fgVal,
+                    discountCode: discVal,
+                    ready: true
+                };
+                if (Array.isArray(db.deletedCategoryKeys)) {
+                    db.deletedCategoryKeys = db.deletedCategoryKeys.filter(k => k !== rawKey);
+                }
+
+                let cloudOk = false;
+                if (window.ERPPriceDB && typeof window.ERPPriceDB.saveAndSyncToSupabase === 'function') {
+                    const res = await window.ERPPriceDB.saveAndSyncToSupabase(db);
+                    cloudOk = Boolean(res && res.ok);
+                }
+
+                categoryModalState = null;
+                productCatalogFilterCat = rawKey;
+                statusMessage = isEdit
+                    ? (cloudOk
+                        ? t(`Updated Major Category "${rawKey}" & synced to Supabase DB!`, `대분류 "${rawKey}" 수정 완료 및 Supabase DB 동기화 완료!`)
+                        : t(`Updated Major Category "${rawKey}"!`, `대분류 "${rawKey}" 수정 완료!`))
+                    : (cloudOk
+                        ? t(`Created Major Category "${rawKey}" & synced to New Order / Supabase DB!`, `신규 대분류 "${rawKey}" 생성 완료! 이제 [+ 중분류 추가]로 하위 제품을 등록할 수 있습니다.`)
+                        : t(`Created Major Category "${rawKey}"!`, `신규 대분류 "${rawKey}" 생성 완료!`));
+                render();
+            });
+        }
+
+        // 1-A) Product Catalog Filter / Search / Add / Edit / Copy / Delete
+        container.querySelectorAll('.set-prod-cat-pill').forEach(btn => {
+            btn.addEventListener('click', () => {
+                productCatalogFilterCat = btn.getAttribute('data-cat-filter') || 'ALL';
+                render();
+            });
+        });
+
+        const prodSearchInp = container.querySelector('#setProdCatalogSearchInput');
+        if (prodSearchInp) {
+            prodSearchInp.addEventListener('input', (e) => {
+                productCatalogSearch = e.target.value;
+                render();
+                const restored = container.querySelector('#setProdCatalogSearchInput');
+                if (restored) {
+                    restored.focus();
+                    restored.setSelectionRange(productCatalogSearch.length, productCatalogSearch.length);
+                }
+            });
+        }
+
+        const openCreateProductModal = () => {
+            flushDomEditsToMemory();
+            const defaultCat = (productCatalogFilterCat !== 'ALL') ? productCatalogFilterCat : (selectedMatrixCategory || 'FAA');
+            const firstInCat = Object.keys(db.products || {}).find(k => db.products[k]?.category === defaultCat) || null;
+            productModalState = {
+                mode: 'create',
+                targetKey: null,
+                cloneFromKey: firstInCat,
+                draftCategory: defaultCat
+            };
+            render();
+        };
+        container.querySelector('#setBtnOpenAddProductModal')?.addEventListener('click', openCreateProductModal);
+        container.querySelector('#setBtnAddProductInline')?.addEventListener('click', openCreateProductModal);
+
+        container.querySelectorAll('.set-prod-catalog-row').forEach(row => {
+            row.addEventListener('click', (e) => {
+                if (e.target.closest('button, input, label, a, .toggle-switch, .set-prod-select-matrix-btn, .set-prod-delete-btn')) return;
+                flushDomEditsToMemory();
+                const pk = row.getAttribute('data-prod-key');
+                if (!pk || !db.products?.[pk]) return;
+                productModalState = {
+                    mode: 'edit',
+                    targetKey: pk,
+                    cloneFromKey: null,
+                    draftCategory: db.products[pk].category || 'FAA'
+                };
+                render();
+            });
+        });
+
+        container.querySelectorAll('.set-prod-visibility-toggle').forEach(chk => {
+            chk.addEventListener('click', (e) => e.stopPropagation());
+            chk.addEventListener('change', async (e) => {
+                e.stopPropagation();
+                const pk = chk.getAttribute('data-prod-key');
+                if (!pk || !db.products?.[pk]) return;
+                const willShow = Boolean(chk.checked);
+                db.products[pk].hidden = !willShow;
+                if (window.ERPPriceDB && typeof window.ERPPriceDB.rebuildCategoryModelIndexes === 'function') {
+                    window.ERPPriceDB.rebuildCategoryModelIndexes(db);
+                }
+                let cloudOk = false;
+                if (window.ERPPriceDB && typeof window.ERPPriceDB.saveAndSyncToSupabase === 'function') {
+                    const res = await window.ERPPriceDB.saveAndSyncToSupabase(db);
+                    cloudOk = Boolean(res && res.ok);
+                }
+                const prodLabel = db.products[pk].name || pk;
+                statusMessage = willShow
+                    ? (cloudOk
+                        ? t(`"${prodLabel}" is now VISIBLE in New Order (synced to Supabase).`, `"${prodLabel}" 항목이 New Order에 표시되도록 변경되었습니다. (DB 동기화 완료)`)
+                        : t(`"${prodLabel}" is now VISIBLE in New Order.`, `"${prodLabel}" 항목이 New Order에 표시되도록 변경되었습니다.`))
+                    : (cloudOk
+                        ? t(`"${prodLabel}" is now HIDDEN from New Order (synced to Supabase).`, `"${prodLabel}" 항목이 New Order에서 숨김 처리되었습니다. (DB 동기화 완료)`)
+                        : t(`"${prodLabel}" is now HIDDEN from New Order.`, `"${prodLabel}" 항목이 New Order에서 숨김 처리되었습니다.`));
+                render();
+            });
+        });
+
+        container.querySelectorAll('.set-prod-select-matrix-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                flushDomEditsToMemory();
+                const pk = btn.getAttribute('data-prod-key');
+                const pc = btn.getAttribute('data-prod-cat');
+                const pt = btn.getAttribute('data-price-type');
+                if (pc) selectedMatrixCategory = pc;
+                if (pk) selectedMatrixModelKey = pk;
+                if (pt) selectedMatrixPriceType = pt;
+                activeSubTab = 'products';
+                render();
+                const matEl = document.getElementById('setMatrixEditorSection');
+                if (matEl) matEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            });
+        });
+
+        container.querySelectorAll('.set-prod-edit-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                flushDomEditsToMemory();
+                const pk = btn.getAttribute('data-prod-key');
+                if (!pk || !db.products?.[pk]) return;
+                productModalState = {
+                    mode: 'edit',
+                    targetKey: pk,
+                    cloneFromKey: null,
+                    draftCategory: db.products[pk].category || 'FAA'
+                };
+                render();
+            });
+        });
+
+        container.querySelectorAll('.set-prod-copy-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                flushDomEditsToMemory();
+                const pk = btn.getAttribute('data-prod-key');
+                if (!pk || !db.products?.[pk]) return;
+                productModalState = {
+                    mode: 'copy',
+                    targetKey: null,
+                    cloneFromKey: pk,
+                    draftCategory: db.products[pk].category || 'FAA'
+                };
+                render();
+            });
+        });
+
+        container.querySelectorAll('.set-prod-delete-btn').forEach(btn => {
+            btn.addEventListener('click', async (e) => {
+                e.stopPropagation();
+                flushDomEditsToMemory();
+                const pk = btn.getAttribute('data-prod-key');
+                if (!pk || !db.products?.[pk]) return;
+                const targetProd = db.products[pk];
+                const sameCatCount = Object.values(db.products).filter(p => p && p.category === targetProd.category).length;
+                if (sameCatCount <= 1) {
+                    if (!confirm(t(
+                        `"${targetProd.name || pk}" is the LAST product in [${targetProd.category}]. Delete anyway?`,
+                        `"${targetProd.name || pk}"은(는) [${targetProd.category}] 카테고리의 마지막 제품입니다. 정말 삭제하시겠습니까?`
+                    ))) return;
+                } else {
+                    if (!confirm(t(
+                        `Delete product "${targetProd.name || pk}" (${pk})?\nIt will be removed from Settings & New Order immediately.`,
+                        `제품 "${targetProd.name || pk}" (${pk})을(를) 삭제하시겠습니까?\nSettings와 New Order 메뉴에서 즉시 제거됩니다.`
+                    ))) return;
+                }
+
+                delete db.products[pk];
+                if (!Array.isArray(db.deletedProductKeys)) db.deletedProductKeys = [];
+                if (!db.deletedProductKeys.includes(pk)) db.deletedProductKeys.push(pk);
+
+                if (window.ERPPriceDB && typeof window.ERPPriceDB.rebuildCategoryModelIndexes === 'function') {
+                    window.ERPPriceDB.rebuildCategoryModelIndexes(db);
+                }
+
+                let cloudOk = false;
+                if (window.ERPPriceDB && typeof window.ERPPriceDB.saveAndSyncToSupabase === 'function') {
+                    const res = await window.ERPPriceDB.saveAndSyncToSupabase(db);
+                    cloudOk = Boolean(res && res.ok);
+                }
+
+                if (selectedMatrixModelKey === pk) {
+                    const fallbackKey = Object.keys(db.products).find(k => db.products[k]?.category === selectedMatrixCategory)
+                        || Object.keys(db.products)[0]
+                        || '';
+                    selectedMatrixModelKey = fallbackKey;
+                }
+
+                statusMessage = cloudOk
+                    ? t(`Deleted product "${targetProd.name || pk}" & synced to Supabase DB!`, `제품 "${targetProd.name || pk}" 삭제 완료 및 Supabase DB 동기화 완료!`)
+                    : t(`Deleted product "${targetProd.name || pk}" (saved locally).`, `제품 "${targetProd.name || pk}" 삭제 완료.`);
+                render();
+            });
+        });
+
+        // Product Add / Edit / Copy Modal Events
+        const prodModalEl = container.querySelector('#setProductCrudModal');
+        if (prodModalEl && productModalState) {
+            const closeProdModal = () => {
+                productModalState = null;
+                render();
+            };
+            prodModalEl.querySelector('#btnCloseProdCrudModal')?.addEventListener('click', closeProdModal);
+            prodModalEl.querySelector('#btnCancelProdCrudModal')?.addEventListener('click', closeProdModal);
+            prodModalEl.addEventListener('click', (e) => {
+                if (e.target === prodModalEl) closeProdModal();
+            });
+
+            const catSelEl = prodModalEl.querySelector('#prodCrudCategory');
+            if (catSelEl) {
+                catSelEl.addEventListener('change', () => {
+                    const nextCat = catSelEl.value;
+                    if (productModalState.mode === 'edit') {
+                        productModalState = {
+                            ...productModalState,
+                            draftCategory: nextCat
+                        };
+                    } else {
+                        const firstInCat = Object.keys(db.products || {}).find(k => db.products[k]?.category === nextCat) || null;
+                        productModalState = {
+                            ...productModalState,
+                            draftCategory: nextCat,
+                            cloneFromKey: firstInCat
+                        };
+                    }
+                    render();
+                });
+            }
+
+            const tplSelEl = prodModalEl.querySelector('#prodCrudTemplate');
+            if (tplSelEl && productModalState.mode !== 'edit') {
+                tplSelEl.addEventListener('change', () => {
+                    productModalState = {
+                        ...productModalState,
+                        cloneFromKey: tplSelEl.value || null
+                    };
+                    render();
+                });
+            }
+
+            const nameInpEl = prodModalEl.querySelector('#prodCrudName');
+            const keyInpEl = prodModalEl.querySelector('#prodCrudKey');
+            if (nameInpEl && keyInpEl && productModalState.mode !== 'edit') {
+                keyInpEl.addEventListener('input', () => { keyInpEl.dataset.manualEdit = '1'; });
+                nameInpEl.addEventListener('input', () => {
+                    if (keyInpEl.dataset.manualEdit === '1') return;
+                    const curCat = (catSelEl ? catSelEl.value : productModalState.draftCategory) || 'FAA';
+                    keyInpEl.value = slugifyProductKey(nameInpEl.value, curCat);
+                });
+            }
+
+            const crudForm = prodModalEl.querySelector('#setProductCrudForm');
+            if (crudForm) {
+                crudForm.addEventListener('submit', async (e) => {
+                    e.preventDefault();
+                    const isEdit = productModalState.mode === 'edit';
+                    const cat = (catSelEl && catSelEl.value)
+                        || productModalState.draftCategory
+                        || (isEdit ? db.products[productModalState.targetKey]?.category : '')
+                        || 'FAA';
+                    const displayName = ((prodModalEl.querySelector('#prodCrudName') || {}).value || '').trim();
+                    const rawKey = isEdit
+                        ? productModalState.targetKey
+                        : (((prodModalEl.querySelector('#prodCrudKey') || {}).value || '').trim() || slugifyProductKey(displayName, cat));
+                    const cleanKey = isEdit
+                        ? rawKey
+                        : rawKey.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
+                    const groupVal = ((prodModalEl.querySelector('#prodCrudGroup') || {}).value || '').trim();
+                    const subModelVal = ((prodModalEl.querySelector('#prodCrudSubModel') || {}).value || '').trim();
+
+                    if (!displayName) {
+                        alert(t('Please enter a Product Display Name.', '제품 표시명을 입력해 주세요.'));
+                        return;
+                    }
+                    if (!cleanKey) {
+                        alert(t('Please enter a valid Product Key (letters/numbers/underscore).', '유효한 제품 키(영문/숫자/밑줄)를 입력해 주세요.'));
+                        return;
+                    }
+                    if (!isEdit && db.products && db.products[cleanKey]) {
+                        alert(t(
+                            `Product Key "${cleanKey}" already exists. Please choose a different key.`,
+                            `제품 키 "${cleanKey}"이(가) 이미 존재합니다. 다른 키를 입력해 주세요.`
+                        ));
+                        return;
+                    }
+
+                    const defTiers = getDefaultTiersForCategory(cat);
+                    const widthsArr = parseNumericTiersCsv((prodModalEl.querySelector('#prodCrudWidths') || {}).value, defTiers.widths);
+                    const projsArr = parseNumericTiersCsv((prodModalEl.querySelector('#prodCrudProjs') || {}).value, defTiers.projections);
+
+                    const tplKey = !isEdit ? ((tplSelEl && tplSelEl.value) || productModalState.cloneFromKey || '') : '';
+                    const baseObj = isEdit
+                        ? JSON.parse(JSON.stringify(db.products[cleanKey]))
+                        : (tplKey && db.products[tplKey]
+                            ? JSON.parse(JSON.stringify(db.products[tplKey]))
+                            : { category: cat });
+
+                    baseObj.category = cat;
+                    baseObj.name = displayName;
+                    if (cat === 'FAA') {
+                        baseObj.series = groupVal || baseObj.series || 'Custom Series';
+                    } else if (cat === 'DROP A' || cat === 'OZTECH') {
+                        baseObj.group = (groupVal || baseObj.group || (cat === 'OZTECH' ? 'CUSTOM' : 'GENIUS')).toUpperCase();
+                        if (subModelVal) {
+                            baseObj.subModel = subModelVal.toUpperCase();
+                            if (cat === 'OZTECH') baseObj.subType = subModelVal.toUpperCase();
+                        } else if (!baseObj.subModel) {
+                            baseObj.subModel = displayName.toUpperCase();
+                        }
+                    } else if (groupVal) {
+                        baseObj.series = groupVal;
+                    }
+
+                    baseObj.projections = projsArr;
+
+                    if (cat === 'OZTECH') {
+                        const wantSingle = Boolean(prodModalEl.querySelector('#prodCrudModSingle')?.checked);
+                        const wantDouble = Boolean(prodModalEl.querySelector('#prodCrudModDouble')?.checked);
+                        const wantTriple = Boolean(prodModalEl.querySelector('#prodCrudModTriple')?.checked);
+                        const enabledMods = [];
+                        if (wantSingle) enabledMods.push('single');
+                        if (wantDouble) enabledMods.push('double');
+                        if (wantTriple) enabledMods.push('triple');
+                        if (enabledMods.length === 0) enabledMods.push('single');
+
+                        if (!baseObj.modulePrices || typeof baseObj.modulePrices !== 'object') baseObj.modulePrices = {};
+                        const defaultOzMods = db.oztechModules || {};
+                        ['single', 'double', 'triple'].forEach(mk => {
+                            if (enabledMods.includes(mk)) {
+                                const modCfg = (baseObj.moduleConfig && baseObj.moduleConfig[mk]) || defaultOzMods[mk] || {};
+                                const modWidths = modCfg.overhangWidths && modCfg.overhangWidths.length
+                                    ? [...(modCfg.widths || widthsArr), ...modCfg.overhangWidths]
+                                    : (modCfg.widths || widthsArr);
+                                baseObj.modulePrices[mk] = syncMatrixToDimensions(baseObj.modulePrices[mk], projsArr, modWidths);
+                            } else {
+                                delete baseObj.modulePrices[mk];
+                            }
+                        });
+                        baseObj.widths = widthsArr;
+                    } else {
+                        baseObj.widths = widthsArr;
+                        baseObj.prices = syncMatrixToDimensions(baseObj.prices, projsArr, widthsArr);
+
+                        if (cat === 'FAA') {
+                            const wantKit = Boolean(prodModalEl.querySelector('#prodCrudHasKit')?.checked);
+                            if (wantKit) {
+                                baseObj.kitWidths = [...widthsArr];
+                                baseObj.kitPrices = syncMatrixToDimensions(baseObj.kitPrices || baseObj.prices, projsArr, widthsArr);
+                            } else {
+                                delete baseObj.kitPrices;
+                                delete baseObj.kitWidths;
+                            }
+                            if (!baseObj.powderCoat) {
+                                baseObj.powderCoat = {
+                                    standard: { name: 'Black, Charcoal, Paperbark, APO Grey, Woodland Grey', prices: widthsArr.map(() => 70) },
+                                    non_standard: { name: 'NON STANDARD FRAME COLOUR (OTHERS)', prices: widthsArr.map(() => 250) }
+                                };
+                            }
+                        } else {
+                            const wantSpring = Boolean(prodModalEl.querySelector('#prodCrudHasSpring')?.checked);
+                            const wantMotorised = Boolean(prodModalEl.querySelector('#prodCrudHasMotorised')?.checked);
+                            if (wantSpring) {
+                                baseObj.springPrices = syncMatrixToDimensions(baseObj.springPrices, projsArr, widthsArr);
+                            } else {
+                                delete baseObj.springPrices;
+                            }
+                            if (wantMotorised) {
+                                baseObj.motorisedPrices = syncMatrixToDimensions(baseObj.motorisedPrices, projsArr, widthsArr);
+                            } else {
+                                delete baseObj.motorisedPrices;
+                            }
+                            if ((cat === 'DROP A' || cat === 'WINDOW AWNINGS') && !baseObj.powderCoat) {
+                                baseObj.powderCoat = {
+                                    standard: { name: 'Standard Colours', prices: widthsArr.map(() => 50) },
+                                    non_standard: { name: 'NON STANDARD FRAME COLOUR (OTHERS)', prices: widthsArr.map(() => 180) }
+                                };
+                            }
+                        }
+                    }
+
+                    // Sync Powder Coat price array length to match updated widths length if present
+                    if (baseObj.powderCoat && Array.isArray(baseObj.widths)) {
+                        ['standard', 'non_standard'].forEach(tierKey => {
+                            const arr = baseObj.powderCoat[tierKey]?.prices;
+                            if (Array.isArray(arr) && arr.length !== baseObj.widths.length) {
+                                const lastVal = arr.length > 0 ? arr[arr.length - 1] : 0;
+                                baseObj.powderCoat[tierKey].prices = baseObj.widths.map((_, idx) => arr[idx] !== undefined ? arr[idx] : lastVal);
+                            }
+                        });
+                    }
+
+                    if (!db.products) db.products = {};
+                    db.products[cleanKey] = baseObj;
+                    if (Array.isArray(db.deletedProductKeys)) {
+                        db.deletedProductKeys = db.deletedProductKeys.filter(k => k !== cleanKey);
+                    }
+                    if (window.ERPPriceDB && typeof window.ERPPriceDB.rebuildCategoryModelIndexes === 'function') {
+                        window.ERPPriceDB.rebuildCategoryModelIndexes(db);
+                    }
+
+                    let cloudOk = false;
+                    if (window.ERPPriceDB && typeof window.ERPPriceDB.saveAndSyncToSupabase === 'function') {
+                        const res = await window.ERPPriceDB.saveAndSyncToSupabase(db);
+                        cloudOk = Boolean(res && res.ok);
+                    }
+
+                    selectedMatrixCategory = cat;
+                    selectedMatrixModelKey = cleanKey;
+                    const availTypes = getMatrixPriceTypesForProduct(baseObj);
+                    if (!availTypes.some(pt => pt.key === selectedMatrixPriceType)) {
+                        selectedMatrixPriceType = availTypes[0].key;
+                    }
+                    productModalState = null;
+                    statusMessage = isEdit
+                        ? (cloudOk
+                            ? t(`Updated product "${displayName}" & synced to Supabase DB!`, `제품 "${displayName}" 수정 완료 및 Supabase DB 동기화 완료!`)
+                            : t(`Updated product "${displayName}"!`, `제품 "${displayName}" 수정 완료!`))
+                        : (cloudOk
+                            ? t(`Created new product "${displayName}" & synced to New Order / Supabase DB!`, `신규 제품 "${displayName}" 등록 완료! (New Order 및 Supabase DB 즉시 반영)`)
+                            : t(`Created new product "${displayName}"!`, `신규 제품 "${displayName}" 등록 완료!`));
+                    render();
+                });
+            }
+        }
 
         const flushDomEditsToMemory = () => {
             const currentProd = db.products && db.products[selectedMatrixModelKey];
@@ -4904,6 +6325,118 @@
         }
         bindWdMappingRowButtons(container);
         bindWdCodePickerButtons(container);
+
+        // 10. HR Location (Factory GPS Geofence) Events
+        const hrGeoForm = container.querySelector('#setHrGeofenceForm');
+        if (hrGeoForm) {
+            container.querySelectorAll('.set-hr-geo-radius-preset').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const r = parseInt(btn.dataset.radius, 10) || HR_DEFAULT_GEOFENCE_RADIUS_M;
+                    const inp = container.querySelector('#setHrGeoRadius');
+                    if (inp) inp.value = String(r);
+                    container.querySelectorAll('.set-hr-geo-radius-preset').forEach(b => {
+                        const isSel = parseInt(b.dataset.radius, 10) === r;
+                        b.style.background = isSel ? '#2563eb' : '#f1f5f9';
+                        b.style.color = isSel ? '#fff' : '#334155';
+                        b.style.borderColor = isSel ? '#2563eb' : '#cbd5e1';
+                    });
+                });
+            });
+
+            container.querySelector('#setBtnParseHrGeoCoords')?.addEventListener('click', () => {
+                const raw = container.querySelector('#setHrGeoPasteCoords')?.value || '';
+                const parsed = parseHrGeoCoordinatesInput(raw);
+                if (!parsed) {
+                    alert(t(
+                        'Could not find coordinates. Paste a Google Maps link or "Latitude, Longitude" (e.g. -33.833000, 151.045000).',
+                        '좌표를 인식할 수 없습니다. 구글 지도 URL 또는 "위도, 경도" 형식으로 입력해 주세요. (예: -33.833000, 151.045000)'
+                    ));
+                    return;
+                }
+                const latEl = container.querySelector('#setHrGeoLat');
+                const lngEl = container.querySelector('#setHrGeoLng');
+                if (latEl) latEl.value = String(parsed.lat);
+                if (lngEl) lngEl.value = String(parsed.lng);
+            });
+
+            container.querySelector('#setBtnHrGeoUseCurrent')?.addEventListener('click', () => {
+                if (!navigator.geolocation) {
+                    alert(t('This browser does not support GPS geolocation.', '이 브라우저는 GPS 위치 기능을 지원하지 않습니다.'));
+                    return;
+                }
+                const btn = container.querySelector('#setBtnHrGeoUseCurrent');
+                const origHtml = btn ? btn.innerHTML : '';
+                if (btn) {
+                    btn.disabled = true;
+                    btn.textContent = t('⏳ Detecting current GPS...', '⏳ 현재 GPS 위치 확인 중...');
+                }
+                navigator.geolocation.getCurrentPosition(
+                    (pos) => {
+                        const lat = Number(pos.coords.latitude.toFixed(6));
+                        const lng = Number(pos.coords.longitude.toFixed(6));
+                        const latEl = container.querySelector('#setHrGeoLat');
+                        const lngEl = container.querySelector('#setHrGeoLng');
+                        if (latEl) latEl.value = String(lat);
+                        if (lngEl) lngEl.value = String(lng);
+                        if (btn) {
+                            btn.disabled = false;
+                            btn.innerHTML = origHtml;
+                        }
+                        statusMessage = t(`Detected current GPS (${lat}, ${lng}). Click [Save Factory Location] to apply.`, `현재 GPS 좌표(${lat}, ${lng})를 입력했습니다. [공장 위치 저장] 버튼을 눌러 적용하세요.`);
+                        render();
+                        const latAfter = document.getElementById('setHrGeoLat');
+                        const lngAfter = document.getElementById('setHrGeoLng');
+                        if (latAfter) latAfter.value = String(lat);
+                        if (lngAfter) lngAfter.value = String(lng);
+                    },
+                    (err) => {
+                        if (btn) {
+                            btn.disabled = false;
+                            btn.innerHTML = origHtml;
+                        }
+                        alert(t(
+                            `Failed to get GPS location (${err?.message || 'Permission denied'}). You can paste coordinates from Google Maps instead.`,
+                            `현재 위치를 가져오지 못했습니다 (${err?.message || '권한 거부'}). 구글 지도에서 좌표를 복사해 붙여넣어 주세요.`
+                        ));
+                    },
+                    { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+                );
+            });
+
+            container.querySelector('#setBtnSyncHrGeoCloud')?.addEventListener('click', async () => {
+                const ok = await pullHrGeofenceFromCloud(false);
+                statusMessage = ok
+                    ? t('Synced Factory GPS Location from Supabase cloud.', 'Supabase 클라우드에서 공장 위치 설정을 동기화했습니다.')
+                    : t('No saved cloud Factory GPS record yet — save below to upload.', '클라우드에 저장된 공장 위치가 없습니다. 아래에서 저장하면 업로드됩니다.');
+                render();
+            });
+
+            hrGeoForm.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const enabled = Boolean(container.querySelector('#setHrGeoEnabled')?.checked);
+                const name = String(container.querySelector('#setHrGeoName')?.value || 'GSWORLD Factory').trim() || 'GSWORLD Factory';
+                const address = String(container.querySelector('#setHrGeoAddress')?.value || '').trim();
+                const radius_m = Math.max(50, Math.min(50000, parseInt(container.querySelector('#setHrGeoRadius')?.value, 10) || HR_DEFAULT_GEOFENCE_RADIUS_M));
+                const latRaw = String(container.querySelector('#setHrGeoLat')?.value || '').trim();
+                const lngRaw = String(container.querySelector('#setHrGeoLng')?.value || '').trim();
+                const lat = latRaw !== '' && !isNaN(Number(latRaw)) ? Number(latRaw) : null;
+                const lng = lngRaw !== '' && !isNaN(Number(lngRaw)) ? Number(lngRaw) : null;
+
+                if (enabled && (lat === null || lng === null)) {
+                    alert(t(
+                        'Please enter valid Factory Latitude and Longitude (or uncheck Enforce Factory Radius).',
+                        '공장 위도/경도를 입력하거나, 위치 제한 체크박스를 해제해 주세요.'
+                    ));
+                    return;
+                }
+
+                const res = await saveHrGeofenceConfigAndSync({ enabled, name, address, lat, lng, radius_m });
+                statusMessage = res.cloudOk
+                    ? t(`Saved Factory GPS Location (${res.config.name} · ${res.config.radius_m}m) & synced to Supabase!`, `공장 위치 설정(${res.config.name} · 반경 ${res.config.radius_m}m)이 저장 및 Supabase에 동기화되었습니다!`)
+                    : t(`Saved Factory GPS Location (${res.config.name} · ${res.config.radius_m}m) locally.`, `공장 위치 설정(${res.config.name} · 반경 ${res.config.radius_m}m)이 저장되었습니다.`);
+                render();
+            });
+        }
     }
 
     function escapeHtml(str) {
@@ -4915,8 +6448,8 @@
     }
 
     function setSubTab(tabKey) {
-        const validKeys = ['products', 'colors', 'motors', 'fabrics', 'upgrades', 'parts', 'bom', 'wd_mapping'];
-        activeSubTab = validKeys.includes(tabKey) ? tabKey : 'products';
+        const validKeys = ['catalog', 'products', 'colors', 'motors', 'fabrics', 'upgrades', 'parts', 'bom', 'wd_mapping', 'hr_location'];
+        activeSubTab = validKeys.includes(tabKey) ? tabKey : 'catalog';
         render();
     }
 

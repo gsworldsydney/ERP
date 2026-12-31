@@ -95,7 +95,7 @@
             }).length;
         });
         const pendingPortalOrders = orders.filter(o => o.source === 'Portal' && o.portal_status === 'Pending Approval');
-        const ordersWithoutJobs = orders.filter(o => o.portal_status === 'Approved' && !o.job_no);
+        const ordersWithoutJobs = orders.filter(o => String(o.doc_type || 'QUOTE').trim().toUpperCase() === 'ORDER' && !o.job_no);
         const activeIssues = jobs.filter(j => j.has_issue);
         const totalRevenue = orders.reduce((s, o) => s + (Number(o.total_amount) || 0), 0);
         const activeNonDispatchedJobs = jobs.filter(j => !isDashboardJobDispatched(j));
@@ -108,6 +108,9 @@
             pendingPortalOrders,
             pendingPortalCount: pendingPortalOrders.length,
             ordersWithoutJobs,
+            overdueUnissuedWdOrders: [],
+            overdueUnissuedWdCount: 0,
+            overdueUnissuedWdItemCount: 0,
             activeIssues,
             issueCount: activeIssues.length,
             totalRevenue,
@@ -150,8 +153,9 @@
             ? activeEmp.allowed_views
             : ((typeof ERP_EMPLOYEE_LEVELS !== 'undefined' && ERP_EMPLOYEE_LEVELS[activeEmp?.level || activeEmp?.role]?.allowed_views) || ['dashboard', 'workstatus', 'inventory', 'schedule']);
         const canOrders = Boolean(activeEmp?.is_admin) || allowedViews.includes('orders');
-        const canAccounting = Boolean(activeEmp?.is_admin) || allowedViews.includes('accounting');
-        const visibleKpiCols = 3 + (canOrders ? 1 : 0) + (canAccounting ? 1 : 0);
+        const visibleKpiCols = 3 + (canOrders ? 2 : 0);
+        const overdueWdCount = Number(metrics.overdueUnissuedWdCount) || 0;
+        const overdueWdItemCount = Number(metrics.overdueUnissuedWdItemCount) || 0;
 
         const setBadge = (id, val) => {
             const el = document.getElementById(id);
@@ -255,12 +259,20 @@
         const pendingHtml = pendingCombined.slice(0, 6).map(entry => {
             const o = entry.order;
             const isPortal = entry.type === 'PORTAL';
+            const ovInfo = (!isPortal && window.ERPState && typeof window.ERPState.evaluateOrderOverdueWd === 'function')
+                ? window.ERPState.evaluateOrderOverdueWd(o, metrics.allJobs)
+                : null;
+            const isOverdueWd = Boolean(ovInfo && ovInfo.isOverdue);
             return `
-                <div class="dash-alert-row ${isPortal ? 'is-info' : 'is-warning'}">
+                <div class="dash-alert-row ${isPortal ? 'is-info' : 'is-warning'}" style="${isOverdueWd ? 'background:rgba(249,115,22,0.14); border-left:3.5px solid #f97316;' : ''}">
                     <div>
                         <div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
-                            <span class="badge ${isPortal ? 'badge-info' : 'badge-warning'}">
-                                ${isPortal ? tDash('Portal Order (Pending)', '포탈 신규접수 (승인대기)') : tDash('Job Sheet Pending', '작업지시서 미발행')}
+                            <span class="badge ${isPortal ? 'badge-info' : 'badge-warning'}" style="${isOverdueWd ? 'background:#ffedd5; color:#c2410c; border:1px solid #fb923c;' : ''}">
+                                ${isPortal
+                                    ? tDash('Portal Order (Pending)', '포탈 신규접수 (승인대기)')
+                                    : (isOverdueWd
+                                        ? tDash(`W/D Unissued (+${ovInfo.daysElapsed}d)`, `작업지시서 미생성 (+${ovInfo.daysElapsed}일)`)
+                                        : tDash('Job Sheet Pending', '작업지시서 미발행'))}
                             </span>
                             <strong class="mono" style="color:var(--text);">${escapeDashHtml(o.order_no)}</strong>
                             <span style="font-size:12.5px; font-weight:700; color:var(--primary-light);">${escapeDashHtml(o.product_code)} (${o.width_mm}×${o.drop_mm}mm)</span>
@@ -293,7 +305,6 @@
             <header class="top-header">
                 <div class="header-left">
                     <h2>${tDash('GSWORLD Real-Time Factory & Office Dashboard', 'GSWORLD 실시간 공장 및 오피스 통합 상황판')}</h2>
-                    <p>${tDash('Active Session:', '현재 접속 계정:')} <strong>${escapeDashHtml(empDisplayName)} (${escapeDashHtml(activeEmp.role_label || activeEmp.level || activeEmp.role)})</strong> — ${tDash("This Week's Schedule · 6-Stage Factory Pipeline · Alerts", '금주 공장 일정 · 6단계 공장 공정 현황 · 실시간 알림')}</p>
                 </div>
                 <div class="header-actions">
                     <button type="button" class="btn btn-secondary" id="btnDashGoSchedule">
@@ -367,16 +378,23 @@
                     <div class="cat-desc">${tDash('Urgent factory floor attention required', '공장 라인 긴급 확인 및 조치 대상')}</div>
                 </div>
 
-                ${canAccounting ? `
-                <div class="cat-card kpi-card" data-goto="accounting" style="border-top:2px solid var(--emerald);">
+                ${canOrders ? `
+                <div class="cat-card kpi-card" data-goto="orders-overdue-wd" style="border-top:2px solid #f97316; ${overdueWdCount > 0 ? 'background:linear-gradient(135deg, rgba(249,115,22,0.12) 0%, var(--bg-card) 100%);' : ''}">
                     <div class="cat-card-top">
-                        <span class="cat-label">${tDash('Sales & A/R Balance', '누적 매출 및 미수금')}</span>
-                        <div class="cat-icon customer"><i data-lucide="dollar-sign"></i></div>
+                        <span class="cat-label">${tDash('W/D Unissued (+2 Days)', '작업지시서 미생성 (+2일)')}</span>
+                        <div class="cat-icon" style="background:rgba(249,115,22,0.16); color:#ea580c;"><i data-lucide="file-warning"></i></div>
                     </div>
-                    <div class="cat-count" style="font-size:21px; color:var(--emerald);">
-                        <span data-count-target="${Math.round(Number(metrics.totalRevenue || 0))}" data-count-prefix="$" data-count-locale="1">$${Number(metrics.totalRevenue || 0).toLocaleString('en-AU', { maximumFractionDigits: 0 })}</span>
+                    <div class="cat-count" style="color:${overdueWdCount > 0 ? '#ea580c' : 'var(--emerald)'};">
+                        <span data-count-target="${overdueWdCount}">${overdueWdCount}</span> <span style="font-size:12.5px; color:var(--text-muted); font-weight:600;">${tDash('Orders', '건')}</span>
                     </div>
-                    <div class="cat-desc">${tDash('Total A/R:', '총 미수금(A/R):')} $${Number(metrics.totalArBalance || 0).toLocaleString('en-AU', { maximumFractionDigits: 0 })}</div>
+                    <div class="cat-desc">
+                        ${overdueWdCount > 0
+                            ? tDash(
+                                `${overdueWdItemCount > overdueWdCount ? `${overdueWdItemCount} items · ` : ''}Ordered 2+ days ago without W/D`,
+                                `${overdueWdItemCount > overdueWdCount ? `총 ${overdueWdItemCount}개 품목 · ` : ''}오더 전환 +2일 경과 미생성`
+                            )
+                            : tDash('All 2+ day orders have W/D issued', '2일 이상 경과된 미생성 오더 없음')}
+                    </div>
                 </div>
                 ` : ''}
             </section>
@@ -480,6 +498,8 @@
                 const target = card.dataset.goto;
                 if (target === 'orders-portal') {
                     goModule('orders', { tab: 'portal-orders' });
+                } else if (target === 'orders-overdue-wd') {
+                    goModule('orders', { tab: 'order-list' });
                 } else if (target) {
                     goModule(target);
                 }

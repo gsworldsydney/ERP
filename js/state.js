@@ -2870,7 +2870,16 @@
         updateOrder(idOrOrderNo, patch = {}) {
             const idx = this.orders.findIndex(o => o.id === idOrOrderNo || o.order_no === idOrOrderNo);
             if (idx === -1) return null;
-            this.orders[idx] = { ...this.orders[idx], ...patch };
+            const prevOrd = this.orders[idx] || {};
+            const prevDoc = String(prevOrd.doc_type || 'QUOTE').trim().toUpperCase();
+            const nextDoc = String((patch.doc_type !== undefined ? patch.doc_type : prevOrd.doc_type) || 'QUOTE').trim().toUpperCase();
+            let resolvedOrderedAt = patch.ordered_at !== undefined ? patch.ordered_at : (prevOrd.ordered_at || '');
+            if (nextDoc === 'ORDER' && prevDoc !== 'ORDER' && !patch.ordered_at) {
+                resolvedOrderedAt = new Date().toISOString();
+            } else if (nextDoc === 'QUOTE' || nextDoc === 'PENDING') {
+                resolvedOrderedAt = '';
+            }
+            this.orders[idx] = { ...prevOrd, ...patch, ordered_at: resolvedOrderedAt };
             const syncedJobs = this.syncIssuedJobsForOrder(this.orders[idx]);
             this.saveAll({ source: 'order-updated', order: this.orders[idx], updatedJobs: syncedJobs });
             return this.orders[idx];
@@ -2936,7 +2945,14 @@
             if (idx === -1) return null;
             const ord = this.orders[idx];
             const wasPending = ord.portal_status !== 'Approved';
+            const prevDoc = String(ord.doc_type || '').trim().toUpperCase();
             ord.portal_status = 'Approved';
+            if (!ord.doc_type || prevDoc === 'PENDING') {
+                ord.doc_type = 'ORDER';
+            }
+            if (String(ord.doc_type || '').trim().toUpperCase() === 'ORDER' && !ord.ordered_at) {
+                ord.ordered_at = new Date().toISOString();
+            }
             if (ord.production_stage === 'Pending') {
                 ord.production_stage = 'Confirmed';
             }
@@ -4195,6 +4211,116 @@
         // ============================================================
         // 9. Dashboard & Analytics Summary Helpers
         // ============================================================
+        parseOrderLocalDayStart(rawVal) {
+            if (!rawVal) return null;
+            const s = String(rawVal).trim();
+            if (!s) return null;
+            // DD/MM/YYYY or DD-MM-YYYY (Australian order_date format)
+            const dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+            if (dmy) {
+                const dt = new Date(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1]));
+                return isNaN(dt.getTime()) ? null : dt;
+            }
+            // YYYY-MM-DD (pure date or ISO string)
+            const ymd = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:$|T|\s)/);
+            if (ymd && s.length === 10) {
+                const dt = new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]));
+                return isNaN(dt.getTime()) ? null : dt;
+            }
+            const parsed = new Date(s);
+            if (isNaN(parsed.getTime())) return null;
+            return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+        },
+
+        evaluateOrderOverdueWd(order, jobsList = null, nowRef = null) {
+            const empty = { isOverdue: false, daysElapsed: 0, unissuedItemCount: 0, totalWdItems: 0, refDateYmd: '' };
+            if (!order || typeof order !== 'object') return empty;
+            const docUpper = String(order.doc_type || 'QUOTE').trim().toUpperCase();
+            const isPortalPending = order.source === 'Portal' && order.portal_status === 'Pending Approval';
+            if (docUpper !== 'ORDER' || isPortalPending) return empty;
+
+            const jobs = Array.isArray(jobsList) ? jobsList : (this.jobs || []);
+            const orderItems = (Array.isArray(order.items) && order.items.length > 0) ? order.items : [order];
+            const isMultiItem = orderItems.length > 1;
+            const orderNoUpper = String(order.order_no || order.sales_no || '').trim().toUpperCase();
+            const orderIdStr = (order.id !== undefined && order.id !== null) ? String(order.id) : '';
+
+            let totalWdItems = 0;
+            let unissuedItemCount = 0;
+
+            orderItems.forEach((it, idx) => {
+                if (!it) return;
+                const pCodeUp = String(it.product_code || '').trim().toUpperCase();
+                if (pCodeUp === 'OTHERS' || pCodeUp === 'PARTS') return;
+                totalWdItems += 1;
+
+                const explicitJobNo = it.job_no || (!isMultiItem ? order.job_no : '');
+                let hasJob = Boolean(String(explicitJobNo || '').trim());
+                if (!hasJob && jobs.length > 0) {
+                    const slotOrdNo = isMultiItem ? `${orderNoUpper}-#${idx + 1}` : orderNoUpper;
+                    hasJob = jobs.some(j => {
+                        if (!j) return false;
+                        const jOrdNo = String(j.order_no || '').trim().toUpperCase();
+                        const jSalesNo = String(j.sales_no || '').trim().toUpperCase();
+                        const jBaseNo = jOrdNo.replace(/-#\d+$/i, '').trim();
+                        if (isMultiItem) {
+                            if (jOrdNo === slotOrdNo) return true;
+                            if (orderIdStr && j.order_id !== undefined && String(j.order_id) === orderIdStr && Number(j.item_index) === idx) return true;
+                            if (orderNoUpper && (jBaseNo === orderNoUpper || jSalesNo === orderNoUpper) && Number(j.item_index) === idx) return true;
+                            return false;
+                        }
+                        if (orderIdStr && j.order_id !== undefined && String(j.order_id) === orderIdStr) return true;
+                        if (orderNoUpper && (jOrdNo === orderNoUpper || jBaseNo === orderNoUpper || jSalesNo === orderNoUpper)) return true;
+                        return false;
+                    });
+                }
+                if (!hasJob) unissuedItemCount += 1;
+            });
+
+            if (unissuedItemCount <= 0) {
+                return { isOverdue: false, daysElapsed: 0, unissuedItemCount: 0, totalWdItems, refDateYmd: '' };
+            }
+
+            const refDay = this.parseOrderLocalDayStart(order.ordered_at)
+                || this.parseOrderLocalDayStart(order.order_date)
+                || this.parseOrderLocalDayStart(order.created_at);
+            if (!refDay) {
+                return { isOverdue: false, daysElapsed: 0, unissuedItemCount, totalWdItems, refDateYmd: '' };
+            }
+
+            const now = nowRef instanceof Date ? nowRef : new Date();
+            const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+            const daysElapsed = Math.floor((todayStart.getTime() - refDay.getTime()) / 86400000);
+            const refDateYmd = `${refDay.getFullYear()}-${String(refDay.getMonth() + 1).padStart(2, '0')}-${String(refDay.getDate()).padStart(2, '0')}`;
+
+            return {
+                isOverdue: daysElapsed >= 2,
+                daysElapsed,
+                unissuedItemCount,
+                totalWdItems,
+                refDateYmd
+            };
+        },
+
+        getOverdueUnissuedWdSummary(ordersList = null, jobsList = null) {
+            const ords = Array.isArray(ordersList) ? ordersList : (this.orders || []);
+            const jobs = Array.isArray(jobsList) ? jobsList : (this.jobs || []);
+            const overdueOrders = [];
+            let overdueItemCount = 0;
+            ords.forEach(o => {
+                const info = this.evaluateOrderOverdueWd(o, jobs);
+                if (info.isOverdue) {
+                    overdueOrders.push({ order: o, ...info });
+                    overdueItemCount += info.unissuedItemCount;
+                }
+            });
+            return {
+                overdueOrders,
+                overdueOrderCount: overdueOrders.length,
+                overdueItemCount
+            };
+        },
+
         getDashboardMetrics() {
             this.reloadFromStorage();
             const lowStockItems = this.getLowStockItems();
@@ -4207,7 +4333,14 @@
             });
 
             const pendingPortalOrders = this.orders.filter(o => o.source === 'Portal' && o.portal_status === 'Pending Approval');
-            const ordersWithoutJobs = this.orders.filter(o => o.portal_status === 'Approved' && !o.job_no);
+            const ordersWithoutJobs = this.orders.filter(o => {
+                const docUp = String(o.doc_type || 'QUOTE').trim().toUpperCase();
+                if (docUp !== 'ORDER') return false;
+                if (o.source === 'Portal' && o.portal_status === 'Pending Approval') return false;
+                const info = this.evaluateOrderOverdueWd(o, this.jobs);
+                return info.unissuedItemCount > 0;
+            });
+            const overdueWdSummary = this.getOverdueUnissuedWdSummary(this.orders, this.jobs);
             const activeIssues = this.jobs.filter(j => j.has_issue);
 
             const totalRevenue = this.orders
@@ -4237,6 +4370,9 @@
                 pendingPortalOrders,
                 pendingPortalCount: pendingPortalOrders.length,
                 ordersWithoutJobs,
+                overdueUnissuedWdOrders: overdueWdSummary.overdueOrders,
+                overdueUnissuedWdCount: overdueWdSummary.overdueOrderCount,
+                overdueUnissuedWdItemCount: overdueWdSummary.overdueItemCount,
                 activeIssues,
                 issueCount: activeIssues.length,
                 totalRevenue: Number(totalRevenue.toFixed(2)),

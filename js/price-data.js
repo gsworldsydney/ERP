@@ -7,17 +7,28 @@
     const DB = {
       iziSlopePriceVersion: 202601,
       oztechSchemaVersion: 202602,
+      windowAwningsSchemaVersion: 202603,
+      skinOnlySchemaVersion: 202604,
       categories: {
         "FAA": { label: "FAA (Folding Arm Awning)", ready: true },
+        "OZTECH": { label: "OZTECH (Retractable Roof System)", ready: true },
+        "LOUVRE": { label: "LOUVRE (Louvre Roof System)", ready: true },
         "DROP A": { label: "DROP AWNING", ready: true },
         "WINDOW AWNINGS": { label: "WINDOW AWNINGS", ready: true },
-        "OZTECH": { label: "OZTECH (Retractable Roof System)", ready: true },
-        "LOUVRE": { label: "LOUVRE (Louvre Roof System)", ready: true }
+        "SKIN ONLY": { label: "SKIN ONLY (Replacement Awning Skins)", short: "SKIN ONLY", bg: "#cffafe", fg: "#0e7490", ready: true }
       },
+      skinOnlyModels: [
+        { key: "skin_oztech", name: "OZTECH SKIN" },
+        { key: "skin_faa", name: "FAA SKIN" },
+        { key: "skin_genius", name: "GENIUS SKIN" },
+        { key: "skin_wa", name: "WA SKIN" }
+      ],
       windowAwningModels: [
-        { key: "window_pivot_arm", name: "Window - Pivot Arm" },
-        { key: "window_auto_guide", name: "Window - Auto Guide (Traditional)" },
-        { key: "window_straight_drop", name: "Window - Straight Drop" }
+        { key: "window_sys2000_lockarm", name: "SYSTEM 2000 LOCKARM" },
+        { key: "window_sys2000_pivotarm", name: "SYSTEM 2000 PIVOTARM" },
+        { key: "window_auto_lockarm", name: "AUTOMATIC LOCKARM" },
+        { key: "window_robusta_pivotarm", name: "ROBUSTA PIVOTARM" },
+        { key: "window_verandah_straight_drop", name: "VERANDAH STRAIGHT DROP" }
       ],
       oztechModels: {
         "IZI": [
@@ -2497,35 +2508,120 @@
       });
     });
 
-    // Deep-clone Window Awnings price matrices so edits are independent per model
+    // Deep-clone 5 Official Window Awnings price matrices so edits are independent per model
     if (DB.products.genius_pivot) {
-      DB.products.window_pivot_arm = JSON.parse(JSON.stringify({
+      DB.products.window_sys2000_lockarm = JSON.parse(JSON.stringify({
         ...DB.products.genius_pivot,
         category: "WINDOW AWNINGS",
         group: "WINDOW AWNINGS",
-        subModel: "PIVOT ARM",
-        name: "Window - Pivot Arm",
+        subModel: "SYSTEM 2000 LOCKARM",
+        windowType: "lockarm",
+        name: "SYSTEM 2000 LOCKARM",
+        series: "Window Awning Series"
+      }));
+      DB.products.window_sys2000_pivotarm = JSON.parse(JSON.stringify({
+        ...DB.products.genius_pivot,
+        category: "WINDOW AWNINGS",
+        group: "WINDOW AWNINGS",
+        subModel: "SYSTEM 2000 PIVOTARM",
+        windowType: "pivotarm",
+        name: "SYSTEM 2000 PIVOTARM",
+        series: "Window Awning Series"
+      }));
+      DB.products.window_auto_lockarm = JSON.parse(JSON.stringify({
+        ...DB.products.genius_pivot,
+        category: "WINDOW AWNINGS",
+        group: "WINDOW AWNINGS",
+        subModel: "AUTOMATIC LOCKARM",
+        windowType: "lockarm",
+        name: "AUTOMATIC LOCKARM",
+        series: "Window Awning Series"
+      }));
+      DB.products.window_robusta_pivotarm = JSON.parse(JSON.stringify({
+        ...DB.products.genius_pivot,
+        category: "WINDOW AWNINGS",
+        group: "WINDOW AWNINGS",
+        subModel: "ROBUSTA PIVOTARM",
+        windowType: "pivotarm",
+        name: "ROBUSTA PIVOTARM",
         series: "Window Awning Series"
       }));
     }
     if (DB.products.genius_drop) {
-      DB.products.window_auto_guide = JSON.parse(JSON.stringify({
+      DB.products.window_verandah_straight_drop = JSON.parse(JSON.stringify({
         ...DB.products.genius_drop,
         category: "WINDOW AWNINGS",
         group: "WINDOW AWNINGS",
-        subModel: "AUTO GUIDE",
-        name: "Window - Auto Guide (Traditional)",
-        series: "Window Awning Series"
-      }));
-      DB.products.window_straight_drop = JSON.parse(JSON.stringify({
-        ...DB.products.genius_drop,
-        category: "WINDOW AWNINGS",
-        group: "WINDOW AWNINGS",
-        subModel: "STRAIGHT DROP",
-        name: "Window - Straight Drop",
+        subModel: "VERANDAH STRAIGHT DROP",
+        windowType: "verandah",
+        name: "VERANDAH STRAIGHT DROP",
         series: "Window Awning Series"
       }));
     }
+
+    // Initialize 4 Official SKIN ONLY Models (Editable per-model matrices in Settings > Tab 2)
+    function buildStarterSkinMatrix(widths, projections, ratePerSqm, minPrice) {
+      const mat = {};
+      projections.forEach(p => {
+        mat[p] = {};
+        widths.forEach(w => {
+          const sqm = (w / 1000) * (p / 1000);
+          mat[p][w] = Math.max(minPrice, Math.round(sqm * ratePerSqm));
+        });
+      });
+      return mat;
+    }
+    const SKIN_OZTECH_WIDTHS = [2000, 2500, 3000, 3500, 4000, 4500, 5000, 5500, 6000, 6500, 7000, 8000, 9000, 10000, 11000, 12000, 13000];
+    const SKIN_OZTECH_PROJS  = [2000, 2500, 3000, 3500, 4000, 4500, 5000, 5500, 6000, 6500, 7000, 7500, 8000, 8500, 9000, 9500, 10000];
+    const SKIN_FAA_WIDTHS    = [3000, 3600, 4200, 4800, 5400, 6000, 6500, 7200, 7800, 8400, 9000];
+    const SKIN_FAA_PROJS     = [1600, 2100, 2600, 3100, 3600, 4100];
+    const SKIN_DROP_WIDTHS   = [900, 1200, 1500, 1800, 2100, 2400, 2700, 3000, 3300, 3600, 3900, 4200, 4800, 5400];
+    const SKIN_DROP_PROJS    = [1000, 1500, 2000, 2500, 3000];
+
+    DB.products.skin_oztech = {
+      category: "SKIN ONLY",
+      group: "SKIN ONLY",
+      subModel: "OZTECH SKIN",
+      skinType: "oztech",
+      name: "OZTECH SKIN",
+      series: "Skin Only Series",
+      widths: SKIN_OZTECH_WIDTHS,
+      projections: SKIN_OZTECH_PROJS,
+      prices: buildStarterSkinMatrix(SKIN_OZTECH_WIDTHS, SKIN_OZTECH_PROJS, 65, 350)
+    };
+    DB.products.skin_faa = {
+      category: "SKIN ONLY",
+      group: "SKIN ONLY",
+      subModel: "FAA SKIN",
+      skinType: "faa",
+      name: "FAA SKIN",
+      series: "Skin Only Series",
+      widths: SKIN_FAA_WIDTHS,
+      projections: SKIN_FAA_PROJS,
+      prices: buildStarterSkinMatrix(SKIN_FAA_WIDTHS, SKIN_FAA_PROJS, 55, 220)
+    };
+    DB.products.skin_genius = {
+      category: "SKIN ONLY",
+      group: "SKIN ONLY",
+      subModel: "GENIUS SKIN",
+      skinType: "genius",
+      name: "GENIUS SKIN",
+      series: "Skin Only Series",
+      widths: SKIN_DROP_WIDTHS,
+      projections: SKIN_DROP_PROJS,
+      prices: buildStarterSkinMatrix(SKIN_DROP_WIDTHS, SKIN_DROP_PROJS, 50, 150)
+    };
+    DB.products.skin_wa = {
+      category: "SKIN ONLY",
+      group: "SKIN ONLY",
+      subModel: "WA SKIN",
+      skinType: "wa",
+      name: "WA SKIN",
+      series: "Skin Only Series",
+      widths: SKIN_DROP_WIDTHS,
+      projections: SKIN_DROP_PROJS,
+      prices: buildStarterSkinMatrix(SKIN_DROP_WIDTHS, SKIN_DROP_PROJS, 50, 150)
+    };
 
 window.DEFAULT_PRICE_CALC_DB = JSON.parse(JSON.stringify(DB));
 window.PRICE_CALC_DB = DB;
@@ -2560,37 +2656,278 @@ window.PRICE_CALC_DB = DB;
         return null;
     }
 
+    const PREFERRED_CATEGORY_ORDER = [
+        'FAA',
+        'OZTECH',
+        'LOUVRE',
+        'DROP A',
+        'WINDOW AWNINGS',
+        'SKIN ONLY'
+    ];
+
+    const DEFAULT_CATEGORY_COLORS = {
+        'FAA':            { short: 'FAA',            bg: '#dbeafe', fg: '#1e40af' },
+        'OZTECH':         { short: 'OZTECH',         bg: '#dcfce7', fg: '#166534' },
+        'LOUVRE':         { short: 'LOUVRE',         bg: '#f3e8ff', fg: '#6b21a8' },
+        'DROP A':         { short: 'DROP AWNING',    bg: '#e0e7ff', fg: '#3730a3' },
+        'WINDOW AWNINGS': { short: 'WINDOW AWNINGS', bg: '#fef3c7', fg: '#92400e' },
+        'SKIN ONLY':      { short: 'SKIN ONLY',      bg: '#cffafe', fg: '#0e7490' }
+    };
+
+    function getOrderedCategoryEntries(dbObj = window.PRICE_CALC_DB) {
+        const dbRef = dbObj || window.PRICE_CALC_DB || {};
+        const rawCats = dbRef.categories;
+        const deletedCats = new Set(Array.isArray(dbRef.deletedCategoryKeys) ? dbRef.deletedCategoryKeys : []);
+        const map = new Map();
+
+        const addCat = (key, meta) => {
+            const cleanKey = String(key || '').trim();
+            if (!cleanKey || deletedCats.has(cleanKey)) return;
+            const defStyle = DEFAULT_CATEGORY_COLORS[cleanKey] || { short: cleanKey, bg: '#e0f2fe', fg: '#0369a1' };
+            const src = (meta && typeof meta === 'object') ? meta : {};
+            map.set(cleanKey, {
+                key: cleanKey,
+                label: String(src.label || cleanKey).trim(),
+                short: String(src.short || defStyle.short || cleanKey).trim(),
+                bg: src.bg || defStyle.bg,
+                fg: src.fg || defStyle.fg,
+                discountCode: src.discountCode || '',
+                ready: src.ready !== false
+            });
+        };
+
+        if (rawCats && typeof rawCats === 'object' && !Array.isArray(rawCats)) {
+            Object.entries(rawCats).forEach(([k, v]) => addCat(k, v));
+        } else if (Array.isArray(rawCats)) {
+            rawCats.forEach(k => addCat(k, {}));
+        }
+
+        // Also ensure any category referenced by existing products is present
+        Object.values(dbRef.products || {}).forEach(p => {
+            if (p && p.category && !map.has(p.category) && !deletedCats.has(p.category)) {
+                addCat(p.category, { label: p.category });
+            }
+        });
+
+        const entries = Array.from(map.values());
+        const ordered = [];
+        PREFERRED_CATEGORY_ORDER.forEach(prefKey => {
+            if (map.has(prefKey)) ordered.push(map.get(prefKey));
+        });
+        entries.forEach(item => {
+            if (!PREFERRED_CATEGORY_ORDER.includes(item.key)) ordered.push(item);
+        });
+        return ordered;
+    }
+
+    function rebuildCategoryModelIndexes(dbObj) {
+        if (!dbObj || typeof dbObj !== 'object') return dbObj;
+        const products = dbObj.products || {};
+
+        // 1) Window Awnings
+        const prevWa = Array.isArray(dbObj.windowAwningModels) ? dbObj.windowAwningModels : [];
+        const waMap = new Map();
+        prevWa.forEach(item => {
+            if (item && item.key && products[item.key] && products[item.key].category === 'WINDOW AWNINGS' && !products[item.key].hidden) {
+                waMap.set(item.key, { key: item.key, name: products[item.key].name || item.name || item.key });
+            }
+        });
+        Object.entries(products).forEach(([k, p]) => {
+            if (p && p.category === 'WINDOW AWNINGS' && !p.hidden && !waMap.has(k)) {
+                waMap.set(k, { key: k, name: p.name || k });
+            }
+        });
+        dbObj.windowAwningModels = Array.from(waMap.values());
+
+        // 2) Louvre
+        const prevLv = Array.isArray(dbObj.louvreModels) ? dbObj.louvreModels : [];
+        const lvMap = new Map();
+        prevLv.forEach(item => {
+            if (item && item.key && products[item.key] && products[item.key].category === 'LOUVRE' && !products[item.key].hidden) {
+                lvMap.set(item.key, { key: item.key, name: products[item.key].name || item.name || item.key });
+            }
+        });
+        Object.entries(products).forEach(([k, p]) => {
+            if (p && p.category === 'LOUVRE' && !p.hidden && !lvMap.has(k)) {
+                lvMap.set(k, { key: k, name: p.name || k });
+            }
+        });
+        dbObj.louvreModels = Array.from(lvMap.values());
+
+        // 2b) SKIN ONLY
+        const prevSk = Array.isArray(dbObj.skinOnlyModels) ? dbObj.skinOnlyModels : [];
+        const skMap = new Map();
+        prevSk.forEach(item => {
+            if (item && item.key && products[item.key] && products[item.key].category === 'SKIN ONLY' && !products[item.key].hidden) {
+                skMap.set(item.key, { key: item.key, name: products[item.key].name || item.name || item.key });
+            }
+        });
+        Object.entries(products).forEach(([k, p]) => {
+            if (p && p.category === 'SKIN ONLY' && !p.hidden && !skMap.has(k)) {
+                skMap.set(k, { key: k, name: p.name || k });
+            }
+        });
+        dbObj.skinOnlyModels = Array.from(skMap.values());
+
+        // 3) DROP A (grouped by product.group e.g. GENIUS, TRUSCREEN, FIXED, or custom)
+        const prevDrop = (dbObj.dropAModels && typeof dbObj.dropAModels === 'object') ? dbObj.dropAModels : {};
+        const nextDrop = {};
+        const seenDropKeys = new Set();
+        const resolveDropLabel = (p, fallback) => {
+            if (p.subModel && String(p.subModel).trim()) return String(p.subModel).trim();
+            const g = String(p.group || '').trim();
+            const nm = String(p.name || fallback || '').trim();
+            if (g && nm.toUpperCase().startsWith(g.toUpperCase() + ' - ')) {
+                return nm.slice(g.length + 3).trim() || nm;
+            }
+            return nm || fallback;
+        };
+        Object.entries(prevDrop).forEach(([grp, arr]) => {
+            if (!Array.isArray(arr)) return;
+            arr.forEach(item => {
+                if (!item || !item.key) return;
+                const p = products[item.key];
+                if (!p || p.category !== 'DROP A' || p.hidden) return;
+                const targetGrp = String(p.group || grp || 'GENIUS').trim().toUpperCase();
+                if (!nextDrop[targetGrp]) nextDrop[targetGrp] = [];
+                if (!seenDropKeys.has(item.key)) {
+                    nextDrop[targetGrp].push({ key: item.key, name: resolveDropLabel(p, item.name || item.key) });
+                    seenDropKeys.add(item.key);
+                }
+            });
+        });
+        Object.entries(products).forEach(([k, p]) => {
+            if (!p || p.category !== 'DROP A' || p.hidden || seenDropKeys.has(k)) return;
+            const targetGrp = String(p.group || 'GENIUS').trim().toUpperCase();
+            if (!nextDrop[targetGrp]) nextDrop[targetGrp] = [];
+            nextDrop[targetGrp].push({ key: k, name: resolveDropLabel(p, k) });
+            seenDropKeys.add(k);
+        });
+        dbObj.dropAModels = nextDrop;
+
+        // 4) OZTECH (grouped by product.group e.g. IZI, TERA, HALO, or custom)
+        const prevOz = (dbObj.oztechModels && typeof dbObj.oztechModels === 'object') ? dbObj.oztechModels : {};
+        const nextOz = {};
+        const seenOzKeys = new Set();
+        const resolveOzLabel = (p, fallback) => {
+            if (p.subModel && String(p.subModel).trim()) return String(p.subModel).trim();
+            if (p.subType && String(p.subType).trim()) return String(p.subType).trim();
+            const g = String(p.group || '').trim();
+            const nm = String(p.name || fallback || '').trim();
+            if (g && nm.toUpperCase().startsWith(g.toUpperCase() + ' - ')) {
+                return nm.slice(g.length + 3).trim() || nm;
+            }
+            return nm || fallback;
+        };
+        Object.entries(prevOz).forEach(([grp, arr]) => {
+            if (!Array.isArray(arr)) return;
+            arr.forEach(item => {
+                if (!item || !item.key) return;
+                const p = products[item.key];
+                if (!p || p.category !== 'OZTECH' || p.hidden) return;
+                const targetGrp = String(p.group || grp || 'OZTECH').trim().toUpperCase();
+                if (!nextOz[targetGrp]) nextOz[targetGrp] = [];
+                if (!seenOzKeys.has(item.key)) {
+                    nextOz[targetGrp].push({ key: item.key, name: resolveOzLabel(p, item.name || item.key) });
+                    seenOzKeys.add(item.key);
+                }
+            });
+        });
+        Object.entries(products).forEach(([k, p]) => {
+            if (!p || p.category !== 'OZTECH' || p.hidden || seenOzKeys.has(k)) return;
+            const targetGrp = String(p.group || 'OZTECH').trim().toUpperCase();
+            if (!nextOz[targetGrp]) nextOz[targetGrp] = [];
+            nextOz[targetGrp].push({ key: k, name: resolveOzLabel(p, k) });
+            seenOzKeys.add(k);
+        });
+        dbObj.oztechModels = nextOz;
+
+        return dbObj;
+    }
+
     function applyDbObjectInPlace(sourceObj) {
         if (!sourceObj || typeof sourceObj !== 'object') return;
         Object.keys(sourceObj).forEach(k => {
             window.PRICE_CALC_DB[k] = sourceObj[k];
         });
-        // Ensure WINDOW AWNINGS category & models always exist even if older snapshot loaded
-        if (Array.isArray(window.PRICE_CALC_DB.categories) && !window.PRICE_CALC_DB.categories.includes('WINDOW AWNINGS')) {
-            const dropIdx = window.PRICE_CALC_DB.categories.indexOf('DROP A');
-            if (dropIdx !== -1) {
-                window.PRICE_CALC_DB.categories.splice(dropIdx + 1, 0, 'WINDOW AWNINGS');
-            } else {
-                window.PRICE_CALC_DB.categories.push('WINDOW AWNINGS');
-            }
+        const deletedSet = new Set(Array.isArray(window.PRICE_CALC_DB.deletedProductKeys) ? window.PRICE_CALC_DB.deletedProductKeys : []);
+        const deletedCatsSet = new Set(Array.isArray(window.PRICE_CALC_DB.deletedCategoryKeys) ? window.PRICE_CALC_DB.deletedCategoryKeys : []);
+        // Normalize categories object & ensure built-in WINDOW AWNINGS exists unless explicitly deleted
+        if (Array.isArray(window.PRICE_CALC_DB.categories)) {
+            const objCats = {};
+            window.PRICE_CALC_DB.categories.forEach(ck => {
+                const defM = window.DEFAULT_PRICE_CALC_DB?.categories?.[ck];
+                objCats[ck] = defM ? JSON.parse(JSON.stringify(defM)) : { label: ck, ready: true };
+            });
+            window.PRICE_CALC_DB.categories = objCats;
+        }
+        if (!window.PRICE_CALC_DB.categories || typeof window.PRICE_CALC_DB.categories !== 'object') {
+            window.PRICE_CALC_DB.categories = JSON.parse(JSON.stringify(window.DEFAULT_PRICE_CALC_DB.categories || {}));
+        }
+        if (!deletedCatsSet.has('WINDOW AWNINGS') && !window.PRICE_CALC_DB.categories['WINDOW AWNINGS']) {
+            window.PRICE_CALC_DB.categories['WINDOW AWNINGS'] = { label: 'WINDOW AWNINGS', ready: true };
+        }
+        if (!deletedCatsSet.has('SKIN ONLY') && !window.PRICE_CALC_DB.categories['SKIN ONLY']) {
+            window.PRICE_CALC_DB.categories['SKIN ONLY'] = { label: 'SKIN ONLY (Replacement Awning Skins)', short: 'SKIN ONLY', bg: '#cffafe', fg: '#0e7490', ready: true };
+        }
+        const officialSkinKeys = ['skin_oztech', 'skin_faa', 'skin_genius', 'skin_wa'];
+        if (Number(sourceObj.skinOnlySchemaVersion || 0) < 202604 && window.DEFAULT_PRICE_CALC_DB) {
+            if (!window.PRICE_CALC_DB.products) window.PRICE_CALC_DB.products = {};
+            officialSkinKeys.forEach(sk => {
+                if (!deletedSet.has(sk) && !window.PRICE_CALC_DB.products[sk] && window.DEFAULT_PRICE_CALC_DB.products[sk]) {
+                    window.PRICE_CALC_DB.products[sk] = JSON.parse(JSON.stringify(window.DEFAULT_PRICE_CALC_DB.products[sk]));
+                }
+            });
+            window.PRICE_CALC_DB.skinOnlyModels = JSON.parse(JSON.stringify(window.DEFAULT_PRICE_CALC_DB.skinOnlyModels));
+            window.PRICE_CALC_DB.skinOnlySchemaVersion = 202604;
+        } else {
+            officialSkinKeys.forEach(sk => {
+                if (!deletedSet.has(sk) && window.PRICE_CALC_DB.products && !window.PRICE_CALC_DB.products[sk] && window.DEFAULT_PRICE_CALC_DB.products[sk]) {
+                    window.PRICE_CALC_DB.products[sk] = JSON.parse(JSON.stringify(window.DEFAULT_PRICE_CALC_DB.products[sk]));
+                }
+            });
         }
         if (!window.PRICE_CALC_DB.windowAwningModels) {
-            window.PRICE_CALC_DB.windowAwningModels = window.DEFAULT_PRICE_CALC_DB.windowAwningModels;
+            window.PRICE_CALC_DB.windowAwningModels = JSON.parse(JSON.stringify(window.DEFAULT_PRICE_CALC_DB.windowAwningModels));
         }
-        ['window_pivot_arm', 'window_auto_guide', 'window_straight_drop'].forEach(wk => {
-            if (window.PRICE_CALC_DB.products && !window.PRICE_CALC_DB.products[wk] && window.DEFAULT_PRICE_CALC_DB.products[wk]) {
-                window.PRICE_CALC_DB.products[wk] = JSON.parse(JSON.stringify(window.DEFAULT_PRICE_CALC_DB.products[wk]));
-            }
-        });
+        // Migrate Window Awnings to the 5 official models (202603)
+        const officialWaKeys = [
+            'window_sys2000_lockarm',
+            'window_sys2000_pivotarm',
+            'window_auto_lockarm',
+            'window_robusta_pivotarm',
+            'window_verandah_straight_drop'
+        ];
+        if (Number(sourceObj.windowAwningsSchemaVersion || 0) < 202603 && window.DEFAULT_PRICE_CALC_DB) {
+            if (!window.PRICE_CALC_DB.products) window.PRICE_CALC_DB.products = {};
+            ['window_pivot_arm', 'window_auto_guide', 'window_straight_drop'].forEach(oldWk => {
+                delete window.PRICE_CALC_DB.products[oldWk];
+            });
+            officialWaKeys.forEach(wk => {
+                if (!deletedSet.has(wk) && !window.PRICE_CALC_DB.products[wk] && window.DEFAULT_PRICE_CALC_DB.products[wk]) {
+                    window.PRICE_CALC_DB.products[wk] = JSON.parse(JSON.stringify(window.DEFAULT_PRICE_CALC_DB.products[wk]));
+                }
+            });
+            window.PRICE_CALC_DB.windowAwningModels = JSON.parse(JSON.stringify(window.DEFAULT_PRICE_CALC_DB.windowAwningModels));
+            window.PRICE_CALC_DB.windowAwningsSchemaVersion = 202603;
+        } else {
+            officialWaKeys.forEach(wk => {
+                if (!deletedSet.has(wk) && window.PRICE_CALC_DB.products && !window.PRICE_CALC_DB.products[wk] && window.DEFAULT_PRICE_CALC_DB.products[wk]) {
+                    window.PRICE_CALC_DB.products[wk] = JSON.parse(JSON.stringify(window.DEFAULT_PRICE_CALC_DB.products[wk]));
+                }
+            });
+        }
         if (window.PRICE_CALC_DB.powderCoatOptions && window.PRICE_CALC_DB.powderCoatOptions.other_durolly) {
             window.PRICE_CALC_DB.powderCoatOptions.other_durolly.label = 'OTHERS';
         }
         // Migrate OZTECH IZI SLOPE to 2026 Price List if cached snapshot is older
         if (Number(sourceObj.iziSlopePriceVersion || 0) < 202601 && window.DEFAULT_PRICE_CALC_DB?.products?.oztech_izi_slope_standard) {
             if (!window.PRICE_CALC_DB.products) window.PRICE_CALC_DB.products = {};
-            window.PRICE_CALC_DB.products.oztech_izi_slope_standard = JSON.parse(
-                JSON.stringify(window.DEFAULT_PRICE_CALC_DB.products.oztech_izi_slope_standard)
-            );
+            if (!deletedSet.has('oztech_izi_slope_standard')) {
+                window.PRICE_CALC_DB.products.oztech_izi_slope_standard = JSON.parse(
+                    JSON.stringify(window.DEFAULT_PRICE_CALC_DB.products.oztech_izi_slope_standard)
+                );
+            }
             window.PRICE_CALC_DB.iziSlopePriceVersion = 202601;
         }
         // Migrate OZTECH IZI (WALL BRACKET / GENERAL) & HALO Triple Module (202602)
@@ -2601,7 +2938,7 @@ window.PRICE_CALC_DB = DB;
             );
             if (!window.PRICE_CALC_DB.products) window.PRICE_CALC_DB.products = {};
             const legacyIzi = window.PRICE_CALC_DB.products.oztech_izi_standard;
-            if (!window.PRICE_CALC_DB.products.oztech_izi_wall_bracket) {
+            if (!deletedSet.has('oztech_izi_wall_bracket') && !window.PRICE_CALC_DB.products.oztech_izi_wall_bracket) {
                 const baseWb = legacyIzi || window.DEFAULT_PRICE_CALC_DB.products.oztech_izi_wall_bracket;
                 window.PRICE_CALC_DB.products.oztech_izi_wall_bracket = JSON.parse(JSON.stringify({
                     ...baseWb,
@@ -2612,7 +2949,7 @@ window.PRICE_CALC_DB = DB;
                     name: 'IZI - WALL BRACKET'
                 }));
             }
-            if (!window.PRICE_CALC_DB.products.oztech_izi_general) {
+            if (!deletedSet.has('oztech_izi_general') && !window.PRICE_CALC_DB.products.oztech_izi_general) {
                 const baseGen = legacyIzi || window.DEFAULT_PRICE_CALC_DB.products.oztech_izi_general;
                 window.PRICE_CALC_DB.products.oztech_izi_general = JSON.parse(JSON.stringify({
                     ...baseGen,
@@ -2626,6 +2963,7 @@ window.PRICE_CALC_DB = DB;
             delete window.PRICE_CALC_DB.products.oztech_izi_standard;
 
             ['oztech_halo_standard', 'oztech_halo_freestanding', 'oztech_halo_cantilever'].forEach(hk => {
+                if (deletedSet.has(hk)) return;
                 const defHalo = window.DEFAULT_PRICE_CALC_DB.products[hk];
                 const curHalo = window.PRICE_CALC_DB.products[hk];
                 if (defHalo && curHalo) {
@@ -2640,6 +2978,7 @@ window.PRICE_CALC_DB = DB;
             });
             window.PRICE_CALC_DB.oztechSchemaVersion = 202602;
         }
+        rebuildCategoryModelIndexes(window.PRICE_CALC_DB);
     }
 
     // 1. Load from localStorage immediately if previously customized
@@ -2667,7 +3006,8 @@ window.PRICE_CALC_DB = DB;
                 DROP_A: {},
                 WINDOW_AWNINGS: {},
                 OZTECH: {},
-                LOUVRE: {}
+                LOUVRE: {},
+                SKIN_ONLY: {}
             };
             Object.entries(prods).forEach(([k, v]) => {
                 if (!v) return;
@@ -2676,6 +3016,7 @@ window.PRICE_CALC_DB = DB;
                 else if (v.category === 'WINDOW AWNINGS') byCategory.WINDOW_AWNINGS[k] = v;
                 else if (v.category === 'OZTECH') byCategory.OZTECH[k] = v;
                 else if (v.category === 'LOUVRE') byCategory.LOUVRE[k] = v;
+                else if (v.category === 'SKIN ONLY') byCategory.SKIN_ONLY[k] = v;
             });
 
             const rowsToUpsert = [
@@ -2707,6 +3048,11 @@ window.PRICE_CALC_DB = DB;
                 {
                     setting_key: 'full_set_prices_LOUVRE',
                     setting_value: byCategory.LOUVRE,
+                    updated_at: nowIso
+                },
+                {
+                    setting_key: 'full_set_prices_SKIN_ONLY',
+                    setting_value: byCategory.SKIN_ONLY,
                     updated_at: nowIso
                 },
                 {
@@ -2759,7 +3105,9 @@ window.PRICE_CALC_DB = DB;
             if (!error && data && data.setting_value && data.setting_value.products) {
                 const needsMigrationSync =
                     Number(data.setting_value.iziSlopePriceVersion || 0) < 202601 ||
-                    Number(data.setting_value.oztechSchemaVersion || 0) < 202602;
+                    Number(data.setting_value.oztechSchemaVersion || 0) < 202602 ||
+                    Number(data.setting_value.windowAwningsSchemaVersion || 0) < 202603 ||
+                    Number(data.setting_value.skinOnlySchemaVersion || 0) < 202604;
                 applyDbObjectInPlace(data.setting_value);
                 localStorage.setItem(STORAGE_KEY_PRICE_DB, JSON.stringify(window.PRICE_CALC_DB));
                 if (needsMigrationSync) {
@@ -2801,6 +3149,8 @@ window.PRICE_CALC_DB = DB;
         isCloudSynced: false,
         lastSyncedAt: null,
         getDb: () => window.PRICE_CALC_DB,
+        getOrderedCategoryEntries,
+        rebuildCategoryModelIndexes,
         saveAndSyncToSupabase,
         pushPriceDbToSupabase,
         pullOrSeedPriceDbFromSupabase,

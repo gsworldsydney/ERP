@@ -191,6 +191,29 @@
             display: block;
         }
 
+        @media (max-width: 600px) {
+            .login-topbar {
+                top: 12px;
+                right: 12px;
+                padding: 5px 10px;
+                font-size: 11px;
+            }
+            .login-viewport {
+                padding: 20px 14px;
+            }
+            .login-grid-frame {
+                padding: 28px 20px 26px;
+                border-radius: 20px;
+            }
+            .login-brand {
+                margin-bottom: 22px;
+            }
+            .login-input {
+                height: 46px;
+                font-size: 16px;
+            }
+        }
+
         .login-submit-btn {
             margin-top: 6px;
             width: 100%;
@@ -296,7 +319,7 @@
         </div>
     </main>
 
-    <script src="js/config.js?v=97"></script>
+    <script src="js/config.js?v=100"></script>
     <script src="js/i18n.js?v=114"></script>
     <script src="js/theme-motion.js?v=114"></script>
     <script>
@@ -414,6 +437,18 @@
                 return 'Level C';
             }
 
+            function isMobileViewport() {
+                try {
+                    if (window.innerWidth <= 860) return true;
+                    if (window.matchMedia && window.matchMedia('(max-width: 860px)').matches) return true;
+                    const ua = navigator.userAgent || '';
+                    if (/Android|iPhone|iPad|iPod|Mobile|webOS|BlackBerry|IEMobile|Opera Mini/i.test(ua) && window.innerWidth <= 1024) {
+                        return true;
+                    }
+                } catch (_) {}
+                return false;
+            }
+
             function resolveSafeTargetForEmployee(empCard, requestedNext) {
                 const level = resolveEmployeeLevelFromCard(empCard);
                 const levelMeta = (typeof ERP_EMPLOYEE_LEVELS !== 'undefined' && ERP_EMPLOYEE_LEVELS[level])
@@ -423,6 +458,26 @@
                     ? levelMeta.allowed_views
                     : ['dashboard', 'workstatus', 'inventory'];
                 const defMod = (levelMeta && levelMeta.default_view) || 'dashboard';
+
+                // Level F on mobile: always land on Clock In / Out (HR -> Timesheet) first
+                if (level === 'Level F' && isMobileViewport() && allowedViews.includes('schedule')) {
+                    const mobileClockUrl = 'index.html?page=schedule&tab=hr&subtab=attendance';
+                    if (!requestedNext) return mobileClockUrl;
+                    try {
+                        const u = new URL(requestedNext, window.location.href);
+                        const pageParam = String(u.searchParams.get('page') || u.searchParams.get('module') || '').trim().toLowerCase();
+                        const tabParam = String(u.searchParams.get('tab') || '').trim().toLowerCase();
+                        const file = (u.pathname.split('/').pop() || 'index.html').toLowerCase();
+                        // Only honor an explicit deep link (e.g., specific Work Direction tab); root / index / default -> Clock In/Out
+                        const isGenericRoot = !pageParam && (file === '' || file === 'index.html' || file === 'login.html');
+                        if (isGenericRoot || (!tabParam && (pageParam === 'dashboard' || pageParam === 'workstatus' || file === 'workstatus.html'))) {
+                            return mobileClockUrl;
+                        }
+                    } catch (_) {
+                        return mobileClockUrl;
+                    }
+                }
+
                 const fallbackPage = MODULE_PAGES[defMod] || 'index.html';
 
                 if (!requestedNext) return fallbackPage;

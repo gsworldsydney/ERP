@@ -201,6 +201,9 @@
 
     function canCurrentUserEditWorkDirection() {
         const lvl = getCurrentWorkDirectionEmployeeLevel();
+        if (window.ERPLevelConfig && typeof window.ERPLevelConfig.hasFeature === 'function' && lvl) {
+            return window.ERPLevelConfig.hasFeature(lvl, 'can_edit_work_direction');
+        }
         return lvl === 'Level A' || lvl === 'Level B';
     }
 
@@ -3709,6 +3712,10 @@
             ledCol2Val = (hasValidLed && ledRaw.includes('MAXI')) ? 'YES' : ((isFamilyBasic || isFamilyFlex || isFamilyComplete) ? 'No' : 'NO');
         }
         const isMaxiLed = prodCode === 'OZTECH' ? ledCol1Val === 'MAXI' : (prodCode !== 'Louvre' && ledCol2Val === 'YES');
+        const isFaaDualLed = prodCode === 'FAA' && ledCol1Val === 'YES' && ledCol2Val === 'YES';
+        const isFaaExtraLightBox = isFaaDualLed && (
+            /BECKER|SOMFY/i.test(motorBrand) || /LIGHT\s*BOX/i.test(ledRaw)
+        );
 
         // Powder Coat fields (Never include price/surcharge % on Work Direction)
         // Note: Millennium profiles (FA-PKO-A10~A13-5.8MF) & LED BAR (FA-PKO-A17-8MF) are Mill Finish only and always require Powder Coating
@@ -3831,6 +3838,9 @@
         }
         if (ledRaw && ledRaw !== 'NO LED' && ledRaw !== 'NONE') {
             autoOptions.push(`LED: ${stripPriceInfo(spec.led_summary || job?.led_summary || ord.led_summary)}`);
+            if (isFaaExtraLightBox && !/LIGHT\s*BOX/i.test(ledRaw)) {
+                autoOptions.push('EXTRA LIGHT BOX REQUIRED (ARM + MAXI LED)');
+            }
         }
         if (hasValance) {
             autoOptions.push(`Valance: ${valanceType} (${valanceSize})`);
@@ -4314,6 +4324,8 @@
             isFamilyComplete,
             isManual,
             isMaxiLed,
+            isFaaDualLed,
+            isFaaExtraLightBox,
             crankHandleLen,
             crankHandleQty,
             hoodOption,
@@ -4617,6 +4629,11 @@
                                 <td class="gswd-yellow">${esc(d.ledCol1Val)}</td>
                                 <td class="gswd-yellow">${esc(d.ledCol2Val)}</td>
                             </tr>
+                            ${d.isFaaExtraLightBox ? `
+                            <tr>
+                                <td colspan="2" style="background:#fef2f2 !important; color:#b91c1c; font-size:9.5px; font-weight:900; padding:2px 3px; letter-spacing:0.2px;">+ EXTRA LIGHT BOX</td>
+                            </tr>
+                            ` : ''}
                         </table>
                     </div>
                 </div>
@@ -4737,6 +4754,7 @@
                             <table class="gswd-tbl">
                                 <tr><td class="gswd-hdr" style="font-size:10px; padding:2px 4px;">ARM LED</td></tr>
                                 <tr><td class="gswd-yellow" style="font-size:11.5px; padding:2px 4px;">${esc(d.ledCol1Val)}</td></tr>
+                                ${d.isFaaExtraLightBox ? `<tr><td style="background:#fef2f2 !important; color:#b91c1c; font-size:9px; font-weight:900; padding:1.5px 3px;">+ EXTRA LIGHT BOX</td></tr>` : ''}
                             </table>
                             ` : ''}
                         </div>
@@ -5831,7 +5849,8 @@
                 { name: '22 DEGREE RAFTER BRACKET', code: hw.rafter22, qty: `${bMap.fascia_rafter_22 || 0}PCS`, highlight: (bMap.fascia_rafter_22 || 0) > 0, pc: (bMap.fascia_rafter_22 || 0) > 0, forceMfPc: true },
                 { name: '10 DEGREE RAFTER BRACKET', code: hw.rafter10, qty: `${bMap.fascia_rafter_10 || 0}PCS`, highlight: (bMap.fascia_rafter_10 || 0) > 0, pc: (bMap.fascia_rafter_10 || 0) > 0, forceMfPc: true },
                 { name: 'UNDER EAVE MOUNTING RAFTER BRACKET', code: hw.underEave, qty: `${bMap.under_eave_rafter || 0}PCS`, highlight: (bMap.under_eave_rafter || 0) > 0, pc: (bMap.under_eave_rafter || 0) > 0, forceMfPc: true },
-                { name: 'ROOF TILE TOP MOUNTING RAFTER BRACKET', code: hw.roofTile, qty: `${bMap.roof_tile_rafter || 0}PCS`, highlight: (bMap.roof_tile_rafter || 0) > 0, pc: (bMap.roof_tile_rafter || 0) > 0, forceMfPc: true }
+                { name: 'ROOF TILE TOP MOUNTING RAFTER BRACKET', code: hw.roofTile, qty: `${bMap.roof_tile_rafter || 0}PCS`, highlight: (bMap.roof_tile_rafter || 0) > 0, pc: (bMap.roof_tile_rafter || 0) > 0, forceMfPc: true },
+                ...(d.isFaaExtraLightBox ? [{ name: 'EXTRA LIGHT BOX (ARM + MAXI LED)', qty: '1PCS', highlight: true, pc: false }] : [])
             ];
 
             return `
@@ -5901,7 +5920,8 @@
                 { name: '10 DEGREE RAFTER BRACKET', code: hw.rafter10, qty: `${bMap.fascia_rafter_10 || 0}PCS`, highlight: (bMap.fascia_rafter_10 || 0) > 0, pc: (bMap.fascia_rafter_10 || 0) > 0, forceMfPc: true },
                 { name: 'UNDER EAVE MOUNTING RAFTER BRACKET', code: hw.underEave, qty: `${bMap.under_eave_rafter || 0}PCS`, highlight: (bMap.under_eave_rafter || 0) > 0, pc: (bMap.under_eave_rafter || 0) > 0, forceMfPc: true },
                 { name: 'ROOF TILE TOP MOUNTING RAFTER BRACKET', code: hw.roofTile, qty: `${bMap.roof_tile_rafter || 0}PCS`, highlight: (bMap.roof_tile_rafter || 0) > 0, pc: (bMap.roof_tile_rafter || 0) > 0, forceMfPc: true },
-                { name: 'LED END COVER', qty: d.isMaxiLed ? '2PCS' : '0PCS', pc: false }
+                { name: 'LED END COVER', qty: d.isMaxiLed ? '2PCS' : '0PCS', pc: false },
+                ...(d.isFaaExtraLightBox ? [{ name: 'EXTRA LIGHT BOX (ARM + MAXI LED)', qty: '1PCS', highlight: true, pc: false }] : [])
             ];
 
             return `
@@ -5972,7 +5992,8 @@
                 { name: '10 DEGREE RAFTER BRACKET', code: hw.rafter10, qty: `${bMap.fascia_rafter_10 || 0}PCS`, highlight: (bMap.fascia_rafter_10 || 0) > 0, pc: (bMap.fascia_rafter_10 || 0) > 0, forceMfPc: true },
                 { name: 'UNDER EAVE MOUNTING RAFTER BRACKET', code: hw.underEave, qty: `${bMap.under_eave_rafter || 0}PCS`, highlight: (bMap.under_eave_rafter || 0) > 0, pc: (bMap.under_eave_rafter || 0) > 0, forceMfPc: true },
                 { name: 'ROOF TILE TOP MOUNTING RAFTER BRACKET', code: hw.roofTile, qty: `${bMap.roof_tile_rafter || 0}PCS`, highlight: (bMap.roof_tile_rafter || 0) > 0, pc: (bMap.roof_tile_rafter || 0) > 0, forceMfPc: true },
-                { name: 'LED END COVER', qty: d.isMaxiLed ? '2PCS' : '0PCS', pc: false }
+                { name: 'LED END COVER', qty: d.isMaxiLed ? '2PCS' : '0PCS', pc: false },
+                ...(d.isFaaExtraLightBox ? [{ name: 'EXTRA LIGHT BOX (ARM + MAXI LED)', qty: '1PCS', highlight: true, pc: false }] : [])
             ];
 
             return `
@@ -6049,7 +6070,8 @@
                 { name: 'UNDER EAVE MOUNTING RAFTER BRACKET', code: hw.underEave, qty: `${bMap.under_eave_rafter || 0}PCS`, pc: (bMap.under_eave_rafter || 0) > 0, forceMfPc: true },
                 { name: 'ROOF MOUNTING RAFTER BRACKET', code: hw.roofTile, qty: `${bMap.roof_tile_rafter || 0}PCS`, pc: (bMap.roof_tile_rafter || 0) > 0, forceMfPc: true },
                 { name: 'GUIDE', qty: `${d.armCount}PCS`, pc: true },
-                { name: 'LED END COVER', qty: d.isMaxiLed ? '2PCS' : '0PCS', pc: false }
+                { name: 'LED END COVER', qty: d.isMaxiLed ? '2PCS' : '0PCS', pc: false },
+                ...(d.isFaaExtraLightBox ? [{ name: 'EXTRA LIGHT BOX (ARM + MAXI LED)', qty: '1PCS', highlight: true, pc: false }] : [])
             ];
 
             return `
@@ -6118,7 +6140,8 @@
                 { name: '10 DEGREE RAFTER BRACKET', code: hw.rafter10, qty: `${bMap.fascia_rafter_10 || 0}PCS`, pc: (bMap.fascia_rafter_10 || 0) > 0, forceMfPc: true },
                 { name: 'UNDER EAVE MOUNTING RAFTER BRACKET', code: hw.underEave, qty: `${bMap.under_eave_rafter || 0}PCS`, pc: (bMap.under_eave_rafter || 0) > 0, forceMfPc: true },
                 { name: 'ROOF TILE TOP MOUNTING RAFTER BRACKET', code: hw.roofTile, qty: `${bMap.roof_tile_rafter || 0}PCS`, pc: (bMap.roof_tile_rafter || 0) > 0, forceMfPc: true },
-                { name: 'LED END COVER', qty: d.isMaxiLed ? '2PCS' : '0PCS', pc: false }
+                { name: 'LED END COVER', qty: d.isMaxiLed ? '2PCS' : '0PCS', pc: false },
+                ...(d.isFaaExtraLightBox ? [{ name: 'EXTRA LIGHT BOX (ARM + MAXI LED)', qty: '1PCS', highlight: true, pc: false }] : [])
             ];
 
             return `
@@ -6189,7 +6212,8 @@
             { name: 'UNDER EAVE MOUNTING RAFTER BRACKET', code: hw.underEave, qty: `${bMap.under_eave_rafter || 0}PCS`, highlight: (bMap.under_eave_rafter || 0) > 0, pc: (bMap.under_eave_rafter || 0) > 0, forceMfPc: true },
             { name: 'ROOF TILE TOP MOUNTING RAFTER BRACKET', code: hw.roofTile, qty: `${bMap.roof_tile_rafter || 0}PCS`, highlight: (bMap.roof_tile_rafter || 0) > 0, pc: (bMap.roof_tile_rafter || 0) > 0, forceMfPc: true },
             { name: 'ARM PLASTIC CAP', qty: `${d.armCount}PCS`, pc: false },
-            { name: 'LED END COVER', qty: hasLed ? '2PCS' : '0PCS', pc: false }
+            { name: 'LED END COVER', qty: hasLed ? '2PCS' : '0PCS', pc: false },
+            ...(d.isFaaExtraLightBox ? [{ name: 'EXTRA LIGHT BOX (ARM + MAXI LED)', qty: '1PCS', highlight: true, pc: false }] : [])
         ];
 
         return `
