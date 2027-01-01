@@ -15,8 +15,8 @@
     <!-- Supabase JS CDN -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <!-- Shared ERP Base Styles & Dark Glass Theme -->
-    <link rel="stylesheet" href="css/style.css?v=89">
-    <link rel="stylesheet" href="css/dark-glass-theme.css?v=100">
+    <link rel="stylesheet" href="css/style.css?v=90">
+    <link rel="stylesheet" href="css/dark-glass-theme.css?v=119">
     <style>
         :root {
             --portal-bg: #f1f5f9;
@@ -333,11 +333,10 @@
             align-items: center;
             justify-content: space-between;
             margin-bottom: 6px;
-            font-size: 11px;
+            font-size: 11.5px;
             font-weight: 700;
             color: #475569;
-            text-transform: uppercase;
-            letter-spacing: 0.4px;
+            letter-spacing: 0.2px;
         }
 
         .portal-discount-grid {
@@ -350,10 +349,20 @@
             background: #ffffff;
             border: 1px solid #cbd5e1;
             border-radius: 6px;
-            padding: 5px 6px;
+            padding: 6px 8px;
             text-align: center;
             cursor: pointer;
             transition: all 0.15s ease;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            white-space: nowrap;
+        }
+
+        .portal-disc-box .p-name,
+        .portal-disc-box .p-rate {
+            white-space: nowrap;
         }
 
         .portal-disc-box:hover {
@@ -395,64 +404,188 @@
             color: #2563eb;
         }
 
-        /* Workspace Mode Switcher Bar */
+        /* Customer Production Status Dashboard (5-Column Reference Style) */
+        .portal-status-dashboard {
+            background: #ffffff;
+            border: 1px solid var(--portal-border-light);
+            border-radius: 12px;
+            padding: 18px 16px 20px;
+            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+            display: grid;
+            grid-template-columns: repeat(5, minmax(0, 1fr));
+            gap: 8px;
+        }
+
+        .portal-kpi-tile {
+            border: 1px solid transparent;
+            background: transparent;
+            border-radius: 10px;
+            padding: 10px 12px 12px;
+            cursor: pointer;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            text-align: left;
+            transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+            position: relative;
+        }
+
+        .portal-kpi-tile:hover {
+            background: #f8fafc;
+            border-color: #e2e8f0;
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+        }
+
+        .portal-kpi-tile.is-active {
+            background: #f0fdf4;
+            border-color: #86efac;
+            box-shadow: 0 4px 14px rgba(34, 197, 94, 0.14);
+        }
+
+        .portal-kpi-head {
+            display: flex;
+            align-items: flex-start;
+            gap: 9px;
+            justify-content: center;
+        }
+
+        .portal-kpi-icon {
+            width: 22px;
+            height: 22px;
+            flex-shrink: 0;
+            color: #22c55e;
+            margin-top: 1px;
+        }
+
+        .portal-kpi-labels {
+            display: flex;
+            flex-direction: column;
+            line-height: 1.25;
+        }
+
+        .portal-kpi-title {
+            font-size: 13px;
+            font-weight: 600;
+            letter-spacing: 0.35px;
+            color: #334155;
+            text-transform: uppercase;
+            white-space: nowrap;
+        }
+
+        .portal-kpi-sub {
+            font-size: 11.5px;
+            font-weight: 400;
+            color: #94a3b8;
+            margin-top: 3px;
+        }
+
+        .portal-kpi-value {
+            margin-top: 12px;
+            font-size: 38px;
+            font-weight: 300;
+            line-height: 1.05;
+            color: #1e293b;
+            font-variant-numeric: tabular-nums;
+            text-align: center;
+        }
+
+        html[data-theme="dark-glass"] .portal-status-dashboard {
+            background: rgba(15, 23, 42, 0.72);
+            border-color: rgba(148, 163, 184, 0.22);
+        }
+        html[data-theme="dark-glass"] .portal-kpi-tile:hover {
+            background: rgba(30, 41, 59, 0.7);
+            border-color: rgba(148, 163, 184, 0.28);
+        }
+        html[data-theme="dark-glass"] .portal-kpi-tile.is-active {
+            background: rgba(22, 163, 74, 0.16);
+            border-color: rgba(74, 222, 128, 0.45);
+        }
+        html[data-theme="dark-glass"] .portal-kpi-title {
+            color: #e2e8f0;
+        }
+        html[data-theme="dark-glass"] .portal-kpi-value {
+            color: #f8fafc;
+        }
+
+        /* Workspace Mode Switcher Bar (Enlarged 1~4 Menu) */
         .portal-mode-bar {
             display: flex;
             align-items: center;
-            justify-content: space-between;
-            gap: 12px;
-            flex-wrap: wrap;
+            width: 100%;
         }
 
         .portal-view-tabs {
-            display: inline-flex;
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            width: 100%;
             background: #e2e8f0;
-            padding: 3px;
-            border-radius: 8px;
-            gap: 3px;
+            padding: 5px;
+            border-radius: 12px;
+            gap: 6px;
         }
 
         .portal-tab-btn {
             border: none;
             background: transparent;
             color: #475569;
-            font-size: 12.5px;
-            font-weight: 700;
-            padding: 6px 13px;
-            border-radius: 6px;
+            font-size: 14.5px;
+            font-weight: 800;
+            padding: 11px 18px;
+            min-height: 46px;
+            border-radius: 9px !important;
             cursor: pointer;
             display: inline-flex;
             align-items: center;
-            gap: 6px;
-            transition: all 0.15s;
+            justify-content: center;
+            gap: 8px;
+            transition: all 0.16s ease;
+            white-space: nowrap;
         }
 
         .portal-tab-btn svg {
-            width: 14px;
-            height: 14px;
+            width: 17px;
+            height: 17px;
+            flex-shrink: 0;
+        }
+
+        .portal-tab-btn .tab-cnt {
+            padding: 2px 9px;
+            border-radius: 99px;
+            font-size: 12px;
+            font-weight: 800;
+            background: rgba(15, 23, 42, 0.1);
+            color: inherit;
         }
 
         .portal-tab-btn.active {
-            background: #ffffff;
-            color: #0f172a;
-            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+            background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%) !important;
+            color: #ffffff !important;
+            box-shadow: 0 4px 12px rgba(37, 99, 235, 0.28) !important;
         }
 
-        .portal-sync-status {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            font-size: 12px;
-            color: var(--portal-text-muted);
+        .portal-tab-btn.active .tab-cnt {
+            background: rgba(255, 255, 255, 0.24) !important;
+            color: #ffffff !important;
         }
 
-        .live-pulse-dot {
-            width: 8px;
-            height: 8px;
-            border-radius: 50%;
-            background: #10b981;
-            display: inline-block;
-            box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22);
+        @media (max-width: 1080px) {
+            .portal-status-dashboard {
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+            }
+        }
+        @media (max-width: 760px) {
+            .portal-status-dashboard {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+            .portal-view-tabs {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+            .portal-kpi-title {
+                white-space: normal;
+                font-size: 12px;
+            }
         }
 
         /* Main Two-Column Grid (1280x720 Optimized) */
@@ -864,7 +997,7 @@
             color: #0f172a;
         }
 
-        /* 8-Stage Visual Progress Pipeline */
+        /* 4-Stage Customer Progress Pipeline */
         .stage-stepper-wrap {
             margin-top: 6px;
         }
@@ -876,6 +1009,8 @@
             font-size: 11px;
             color: #64748b;
             margin-bottom: 7px;
+            flex-wrap: wrap;
+            gap: 6px;
         }
 
         .stage-stepper-header strong {
@@ -885,8 +1020,8 @@
 
         .stage-stepper-grid {
             display: grid;
-            grid-template-columns: repeat(8, 1fr);
-            gap: 4px;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 7px;
             position: relative;
         }
 
@@ -896,8 +1031,8 @@
             align-items: center;
             text-align: center;
             position: relative;
-            padding: 6px 2px;
-            border-radius: 6px;
+            padding: 8px 6px;
+            border-radius: 8px;
             background: #f8fafc;
             border: 1px solid #e2e8f0;
             transition: all 0.2s;
@@ -994,12 +1129,240 @@
             transform: translateY(10px);
         }
 
+        /* Portal Drafts, Section Tabs & Archive */
+        .portal-form-actions {
+            display: grid;
+            grid-template-columns: 1fr 1.35fr;
+            gap: 10px;
+            margin-top: 12px;
+        }
+
+        .btn-save-draft {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 7px;
+            padding: 12px 14px;
+            border-radius: 8px;
+            font-size: 13px;
+            font-weight: 800;
+            cursor: pointer;
+            border: 1.5px solid #cbd5e1;
+            background: #f8fafc;
+            color: #1e293b;
+            transition: all 0.15s ease;
+        }
+
+        .btn-save-draft:hover {
+            background: #eff6ff;
+            border-color: #60a5fa;
+            color: #1d4ed8;
+        }
+
+        .portal-form-actions .btn-submit-order {
+            margin-top: 0;
+        }
+
+        .portal-draft-edit-banner {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 9px 12px;
+            border-radius: 8px;
+            background: #eff6ff;
+            border: 1.5px solid #60a5fa;
+            color: #1e40af;
+            font-size: 12px;
+            font-weight: 700;
+            margin-bottom: 12px;
+        }
+
+        .portal-right-tabs {
+            display: flex;
+            gap: 6px;
+            flex-wrap: wrap;
+        }
+
+        .portal-right-tab-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 7px 13px;
+            border-radius: 8px;
+            border: 1.5px solid #cbd5e1;
+            background: #ffffff;
+            color: #334155;
+            font-size: 12px;
+            font-weight: 800;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+
+        .portal-right-tab-btn:hover {
+            border-color: #60a5fa;
+            color: #1d4ed8;
+        }
+
+        .portal-right-tab-btn.active {
+            background: #1d4ed8;
+            border-color: #1d4ed8;
+            color: #ffffff;
+            box-shadow: 0 3px 10px rgba(29, 78, 216, 0.22);
+        }
+
+        .portal-right-tab-btn .tab-cnt {
+            padding: 1px 7px;
+            border-radius: 99px;
+            font-size: 11px;
+            font-weight: 800;
+            background: rgba(15, 23, 42, 0.08);
+            color: inherit;
+        }
+
+        .portal-right-tab-btn.active .tab-cnt {
+            background: rgba(255, 255, 255, 0.24);
+            color: #ffffff;
+        }
+
+        .portal-status-tag.awaiting {
+            background: #fef3c7;
+            color: #b45309;
+            border: 1px solid #fcd34d;
+        }
+
+        .portal-status-tag.confirmed {
+            background: #e0e7ff;
+            color: #3730a3;
+            border: 1px solid #a5b4fc;
+        }
+
+        .portal-status-tag.processing {
+            background: #dbeafe;
+            color: #1d4ed8;
+            border: 1px solid #93c5fd;
+        }
+
+        .portal-status-tag.ready {
+            background: #dcfce7;
+            color: #15803d;
+            border: 1px solid #86efac;
+        }
+
+        .portal-status-tag.archived {
+            background: #f1f5f9;
+            color: #334155;
+            border: 1px solid #cbd5e1;
+        }
+
+        .portal-status-tag.draft {
+            background: #f3e8ff;
+            color: #6d28d9;
+            border: 1px solid #d8b4fe;
+        }
+
+        .draft-privacy-note {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 9px 12px;
+            border-radius: 8px;
+            background: #faf5ff;
+            border: 1px solid #d8b4fe;
+            color: #5b21b6;
+            font-size: 12px;
+            font-weight: 700;
+            margin-bottom: 12px;
+        }
+
+        .draft-card-actions {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 7px;
+            flex-wrap: wrap;
+            margin-top: 10px;
+            padding-top: 10px;
+            border-top: 1px dashed #e2e8f0;
+        }
+
+        .btn-draft-act {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 6px 12px;
+            border-radius: 7px;
+            font-size: 12px;
+            font-weight: 800;
+            cursor: pointer;
+            border: 1px solid #cbd5e1;
+            background: #ffffff;
+            color: #334155;
+            transition: all 0.14s ease;
+        }
+
+        .btn-draft-act:hover {
+            border-color: #60a5fa;
+            color: #1d4ed8;
+            background: #eff6ff;
+        }
+
+        .btn-draft-act.primary {
+            background: #059669;
+            border-color: #059669;
+            color: #ffffff;
+        }
+
+        .btn-draft-act.primary:hover {
+            background: #047857;
+            border-color: #047857;
+            color: #ffffff;
+        }
+
+        .btn-draft-act.danger {
+            color: #dc2626;
+            border-color: #fecaca;
+            background: #fff1f2;
+        }
+
+        .btn-draft-act.danger:hover {
+            background: #fee2e2;
+        }
+
+        .archive-toolbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            flex-wrap: wrap;
+            margin-bottom: 12px;
+        }
+
+        .archive-search-input {
+            height: 35px;
+            min-width: 240px;
+            flex: 1;
+            max-width: 380px;
+            padding: 0 12px;
+            border-radius: 8px;
+            border: 1px solid #cbd5e1;
+            font-size: 12.5px;
+        }
+
         @media (max-width: 1180px) {
             .customer-profile-banner {
                 grid-template-columns: 1fr;
             }
             .portal-workspace-grid {
                 grid-template-columns: 1fr;
+            }
+        }
+        @media (max-width: 640px) {
+            .portal-form-actions {
+                grid-template-columns: 1fr;
+            }
+            .stage-stepper-grid {
+                grid-template-columns: repeat(2, 1fr);
             }
         }
     </style>
@@ -1012,15 +1375,11 @@
                 <div class="portal-logo">GS</div>
                 <div class="portal-brand-text">
                     <h1>
-                        <span data-en="GSWORLD CUSTOMER PORTAL" data-ko="GSWORLD 고객 온라인 주문 포탈">GSWORLD CUSTOMER PORTAL</span>
-                        <span class="portal-badge-pill" data-en="LIVE FACTORY SYNC" data-ko="실시간 공장 연동">LIVE FACTORY SYNC</span>
+                        <span>GSWORLD CUSTOMER PORTAL</span>
+                        <span class="portal-badge-pill">LIVE FACTORY SYNC</span>
                     </h1>
-                    <span class="portal-subtitle" data-en="Australian Motorized Awning · Pergola · ZipScreen · Louvre Online Ordering" data-ko="호주 전동 어닝 · 파고라 · 집스크린 · 루버 온라인 발주 및 실시간 생산 조회">Australian Motorized Awning · Pergola · ZipScreen · Louvre Online Ordering</span>
+                    <span class="portal-subtitle">Australian Motorized Awning · Pergola · ZipScreen · Louvre Online Ordering</span>
                 </div>
-            </a>
-            <a href="index.html" class="portal-erp-link" id="linkBackToErp" title="Return to Internal GSWORLD ERP System">
-                <i data-lucide="arrow-left"></i>
-                <span data-en="Internal ERP System (index.html)" data-ko="내부 통합 ERP 시스템으로 이동">Internal ERP System (index.html)</span>
             </a>
         </div>
 
@@ -1032,18 +1391,15 @@
             </div>
             <button type="button" class="btn-portal-top secondary" id="btnOpenPortalLoginModal" title="Login with Contact Card ID & Password">
                 <i data-lucide="key-round"></i>
-                <span id="btnOpenPortalLoginText" data-en="Switch ID" data-ko="계정 전환">Switch ID</span>
+                <span id="btnOpenPortalLoginText">Switch ID</span>
             </button>
             <button type="button" class="btn-portal-top secondary" id="btnPortalLogout" style="display:none;border-color:rgba(248,113,113,0.45);color:#fca5a5;" title="Sign Out of Portal">
                 <i data-lucide="log-out"></i>
-                <span data-en="Logout" data-ko="로그아웃">Logout</span>
+                <span>Logout</span>
             </button>
-            <button type="button" class="btn-portal-top secondary" id="btnPortalToggleLang" title="Toggle Language (EN / KR)">
-                EN / KR
-            </button>
-            <button type="button" class="btn-portal-top" id="btnRefreshPortalTracker" title="Sync latest factory stage from ERP">
+            <button type="button" class="btn-portal-top" id="btnRefreshPortalTracker" title="Sync latest order status from GSWORLD">
                 <i data-lucide="refresh-cw"></i>
-                <span data-en="Live Sync" data-ko="실시간 동기화">Live Sync</span>
+                <span>Live Sync</span>
             </button>
         </div>
     </header>
@@ -1076,8 +1432,7 @@
 
             <div class="cust-discounts-right">
                 <div class="cust-discounts-header">
-                    <span data-en="Your Personalized Trade Discounts (Auto-Applied to Orders)" data-ko="고객사별 품목 자동 적용 할인율 (Product Discounts)">Your Personalized Trade Discounts (Auto-Applied to Orders)</span>
-                    <span id="portalDiscountNote" style="color:#2563eb;font-weight:700;" data-en="Click a product to configure" data-ko="품목 클릭 시 자동 선택">Click a product to configure</span>
+                    <span>Discount rate(%)</span>
                 </div>
                 <div class="portal-discount-grid" id="portalDiscountStrip">
                     <!-- Rendered dynamically for FAA, WA, OZTECH, Genius, TruScreen, Louvre -->
@@ -1085,248 +1440,170 @@
             </div>
         </section>
 
-        <!-- Mode & Sync Status Bar -->
+        <!-- 1.5 Customer Order Status Overview Dashboard (5 Columns · Last 12 Months) -->
+        <section class="portal-status-dashboard" id="portalStatusDashboard" aria-label="Order Status Summary">
+            <button type="button" class="portal-kpi-tile" data-kpi-target="drafts" id="kpiTileQuotation">
+                <div class="portal-kpi-head">
+                    <svg class="portal-kpi-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                        <rect x="2" y="5" width="20" height="14" rx="2.5"></rect>
+                        <text x="5.5" y="15.2" fill="#ffffff" font-size="9.5" font-weight="800" font-family="Arial, sans-serif">$</text>
+                        <rect x="12.5" y="9.5" width="6.5" height="1.8" rx="0.9" fill="#ffffff"></rect>
+                        <rect x="12.5" y="13" width="6.5" height="1.8" rx="0.9" fill="#ffffff"></rect>
+                    </svg>
+                    <div class="portal-kpi-labels">
+                        <span class="portal-kpi-title">QUOTATION</span>
+                        <span class="portal-kpi-sub">Last 12 months</span>
+                    </div>
+                </div>
+                <div class="portal-kpi-value" id="kpiCountQuotation">0</div>
+            </button>
+
+            <button type="button" class="portal-kpi-tile" data-kpi-target="Awaiting" id="kpiTileAwaiting">
+                <div class="portal-kpi-head">
+                    <svg class="portal-kpi-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                        <path d="M12 3C6.8 3 2.5 6.6 2.5 11.1c0 2.1.9 4 2.5 5.4L4 21l4.8-1.9c1 .3 2.1.5 3.2.5 5.2 0 9.5-3.6 9.5-8.5S17.2 3 12 3z"></path>
+                        <circle cx="8.5" cy="11.2" r="1.25" fill="#ffffff"></circle>
+                        <circle cx="12" cy="11.2" r="1.25" fill="#ffffff"></circle>
+                        <circle cx="15.5" cy="11.2" r="1.25" fill="#ffffff"></circle>
+                    </svg>
+                    <div class="portal-kpi-labels">
+                        <span class="portal-kpi-title">AWAITING CONFIRMATION</span>
+                        <span class="portal-kpi-sub">Last 12 months</span>
+                    </div>
+                </div>
+                <div class="portal-kpi-value" id="kpiCountAwaiting">0</div>
+            </button>
+
+            <button type="button" class="portal-kpi-tile" data-kpi-target="Order Confirmation" id="kpiTileConfirmed">
+                <div class="portal-kpi-head">
+                    <svg class="portal-kpi-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                        <circle cx="12" cy="12" r="9.5"></circle>
+                        <path d="M8.2 12.3l2.5 2.5 5.2-5.4" fill="none" stroke="#ffffff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"></path>
+                    </svg>
+                    <div class="portal-kpi-labels">
+                        <span class="portal-kpi-title">ORDER CONFIRMED</span>
+                        <span class="portal-kpi-sub">Last 12 months</span>
+                    </div>
+                </div>
+                <div class="portal-kpi-value" id="kpiCountConfirmed">0</div>
+            </button>
+
+            <button type="button" class="portal-kpi-tile" data-kpi-target="Processing" id="kpiTileProcessing">
+                <div class="portal-kpi-head">
+                    <svg class="portal-kpi-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                        <circle cx="12" cy="4.2" r="2.1"></circle>
+                        <circle cx="17.5" cy="6.5" r="1.8" opacity="0.88"></circle>
+                        <circle cx="19.8" cy="12" r="1.65" opacity="0.76"></circle>
+                        <circle cx="17.5" cy="17.5" r="1.5" opacity="0.64"></circle>
+                        <circle cx="12" cy="19.8" r="1.4" opacity="0.52"></circle>
+                        <circle cx="6.5" cy="17.5" r="1.3" opacity="0.4"></circle>
+                        <circle cx="4.2" cy="12" r="1.2" opacity="0.28"></circle>
+                        <circle cx="6.5" cy="6.5" r="1.15" opacity="0.18"></circle>
+                    </svg>
+                    <div class="portal-kpi-labels">
+                        <span class="portal-kpi-title">PROCESSING</span>
+                        <span class="portal-kpi-sub">Last 12 months</span>
+                    </div>
+                </div>
+                <div class="portal-kpi-value" id="kpiCountProcessing">0</div>
+            </button>
+
+            <button type="button" class="portal-kpi-tile" data-kpi-target="Ready to Dispatch" id="kpiTileReady">
+                <div class="portal-kpi-head">
+                    <svg class="portal-kpi-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                        <path d="M2 6.5C2 5.7 2.7 5 3.5 5h10c.8 0 1.5.7 1.5 1.5V15H2V6.5z"></path>
+                        <path d="M16 9h3.4c.5 0 1 .3 1.3.8l1.2 2.2c.1.2.1.4.1.6V15h-6V9z"></path>
+                        <circle cx="6.5" cy="17" r="2.2"></circle>
+                        <circle cx="17.5" cy="17" r="2.2"></circle>
+                        <rect x="8.8" y="15" width="6.5" height="2" fill="currentColor"></rect>
+                    </svg>
+                    <div class="portal-kpi-labels">
+                        <span class="portal-kpi-title">READY TO DISPATCH</span>
+                        <span class="portal-kpi-sub">Last 12 months</span>
+                    </div>
+                </div>
+                <div class="portal-kpi-value" id="kpiCountReady">0</div>
+            </button>
+        </section>
+
+        <!-- Primary Navigation Bar (1~4 Enlarged Tabs) -->
         <div class="portal-mode-bar">
-            <div class="portal-view-tabs" role="tablist">
-                <button type="button" class="portal-tab-btn active" data-portal-view="split" id="tabPortalSplit">
-                    <i data-lucide="layout-grid"></i>
-                    <span data-en="Split View (Configurator + Live Tracker)" data-ko="통합 분할 화면 (주문 설정 + 실시간 추적)">Split View (Configurator + Live Tracker)</span>
+            <div class="portal-view-tabs" role="tablist" id="portalMainNavTabs">
+                <button type="button" class="portal-tab-btn active" data-portal-tab="new-order" id="tabPortalNewOrder">
+                    <i data-lucide="file-plus-2"></i>
+                    <span>1. New Order</span>
                 </button>
-                <button type="button" class="portal-tab-btn" data-portal-view="configurator" id="tabPortalConfig">
-                    <i data-lucide="sliders"></i>
-                    <span data-en="1. Online Product Configurator" data-ko="1. 온라인 제품 주문 설정기">1. Online Product Configurator</span>
+                <button type="button" class="portal-tab-btn" data-portal-tab="drafts" id="tabRightDrafts">
+                    <i data-lucide="file-edit"></i>
+                    <span>2. My Drafts</span>
+                    <span class="tab-cnt" id="portalDraftCountBadge">0</span>
                 </button>
-                <button type="button" class="portal-tab-btn" data-portal-view="tracker" id="tabPortalTracker">
+                <button type="button" class="portal-tab-btn" data-portal-tab="active" id="tabRightActive">
                     <i data-lucide="activity"></i>
-                    <span><span data-en="2. Live Factory Production Tracker" data-ko="2. 실시간 공장 생산 단계 추적">2. Live Factory Production Tracker</span> (<span id="portalOrderCountBadge">0</span>)</span>
+                    <span>3. Active Orders</span>
+                    <span class="tab-cnt" id="portalActiveCountBadge">0</span>
+                </button>
+                <button type="button" class="portal-tab-btn" data-portal-tab="archive" id="tabRightArchive">
+                    <i data-lucide="archive"></i>
+                    <span>4. Archive</span>
+                    <span class="tab-cnt" id="portalArchiveCountBadge">0</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- 2. Main Full-Width Workspace: Either 1. New Order (Exact ERP Sales Configurator) OR 2~4. Drafts / Active Orders / Archive -->
+        <div id="portalNewOrderPane">
+            <section id="view-orders" data-portal-mode="1">
+                <!-- Dynamically mounted by js/orders.js in Portal Mode -->
+            </section>
+        </div>
+
+        <section class="portal-card hidden" id="portalTrackerSection">
+            <div class="portal-card-header" style="flex-wrap:wrap; gap:10px;">
+                <h3 id="portalTrackerSectionTitle">
+                    <i data-lucide="clipboard-check"></i>
+                    <span id="portalTrackerSectionTitleText">Active Orders · Live Progress Tracker</span>
+                </h3>
+                <button type="button" class="btn-draft-act primary" id="btnPortalJumpToNewOrder" style="background:#2563eb; border-color:#2563eb;">
+                    + New Order
                 </button>
             </div>
 
-            <div class="portal-sync-status">
-                <span class="live-pulse-dot"></span>
-                <span id="portalSyncStatusText" data-en="Connected to GSWORLD ERP Store · Real-time Factory Stage Sync Active" data-ko="GSWORLD ERP 데이터 스토어 연동 중 · 실시간 공장 6단계 공정 동기화">Connected to GSWORLD ERP Store · Real-time Factory Stage Sync Active</span>
+            <div class="portal-card-body">
+                <!-- Sub-toolbar for Active Orders (4 Customer Stages) -->
+                <div class="tracker-toolbar" id="portalActiveToolbar">
+                    <div class="tracker-filter-pills" id="portalTrackerFilters">
+                        <button type="button" class="tracker-pill active" data-track-filter="ALL">All Active (<span id="cntTrackAll">0</span>)</button>
+                        <button type="button" class="tracker-pill" data-track-filter="Awaiting">⏳ Awaiting (<span id="cntTrackAwaiting">0</span>)</button>
+                        <button type="button" class="tracker-pill" data-track-filter="Order Confirmation">📋 Order Confirmation (<span id="cntTrackConfirmed">0</span>)</button>
+                        <button type="button" class="tracker-pill" data-track-filter="Processing">⚙️ Processing (<span id="cntTrackProcessing">0</span>)</button>
+                        <button type="button" class="tracker-pill" data-track-filter="Ready to Dispatch">🚚 Ready to Dispatch (<span id="cntTrackReady">0</span>)</button>
+                    </div>
+
+                    <div style="font-size:11.5px;color:#64748b;" id="portalTrackerSummaryText">
+                        Live synced with GSWORLD Production · Dispatched orders move automatically to Archive
+                    </div>
+                </div>
+
+                <!-- Sub-toolbar for Private Drafts -->
+                <div id="portalDraftsToolbar" class="hidden">
+                    <div class="draft-privacy-note">
+                        <span>🔒</span>
+                        <span>Private Workspace: Drafts saved here are visible ONLY to your company (Head Office cannot see drafts until you click [Submit Order (Quote)]).</span>
+                    </div>
+                </div>
+
+                <!-- Sub-toolbar for Archive -->
+                <div id="portalArchiveToolbar" class="archive-toolbar hidden">
+                    <input type="text" id="portalArchiveSearch" class="archive-search-input" placeholder="Search completed orders by Order#, Job#, PO Ref, Product...">
+                    <span style="font-size:11.5px; color:#64748b; font-weight:600;" id="portalArchiveSummaryText">Completed &amp; Dispatched Order History</span>
+                </div>
+
+                <div class="tracker-orders-list" id="portalOrdersTrackerList">
+                    <!-- Dynamically populated by js/portal.js -->
+                </div>
             </div>
-        </div>
-
-        <!-- 2. Main Workspace: Left = Product Configurator, Right = Live Order & Factory Stage Tracker -->
-        <div class="portal-workspace-grid" id="portalWorkspaceGrid">
-            <!-- LEFT PANEL: Online Product Configurator & Order Submission -->
-            <section class="portal-card" id="portalConfiguratorSection">
-                <div class="portal-card-header">
-                    <h3>
-                        <i data-lucide="package-plus"></i>
-                        <span data-en="New Online Product Order Configurator" data-ko="신규 온라인 제품 맞춤 주문서 작성">New Online Product Order Configurator</span>
-                    </h3>
-                    <span style="font-size:11px;color:#64748b;font-weight:600;" data-en="Custom Made-to-Measure (mm)" data-ko="맞춤 치수 주문 제작 (mm)">Custom Made-to-Measure (mm)</span>
-                </div>
-
-                <div class="portal-card-body">
-                    <!-- Visual Product Cards -->
-                    <div class="product-selector-grid" id="portalProductCards">
-                        <!-- Dynamically rendered for FAA, WA, OZTECH, Genius, TruScreen, Louvre -->
-                    </div>
-
-                    <form id="portalOrderForm" autocomplete="off">
-                        <div class="config-form-grid">
-                            <div class="config-field">
-                                <label for="portalProduct">
-                                    <span data-en="1. Product Line *" data-ko="1. 제품군 선택 *">1. Product Line *</span>
-                                    <span class="unit-hint" data-en="6 Core Series" data-ko="6대 주력 품목">6 Core Series</span>
-                                </label>
-                                <select id="portalProduct" name="product_code" required>
-                                    <option value="FAA">FAA - Folding Arm Awning</option>
-                                    <option value="WA">WA - Window Drop Awning</option>
-                                    <option value="OZTECH">OZTECH - Retractable Pergola</option>
-                                    <option value="Genius">Genius - Architectural Pergola</option>
-                                    <option value="TruScreen">TruScreen - Zip Outdoor Blind</option>
-                                    <option value="Louvre" selected>Louvre - Opening Roof & Louvre</option>
-                                </select>
-                            </div>
-
-                            <div class="config-field">
-                                <label for="portalQty">
-                                    <span data-en="2. Quantity *" data-ko="2. 주문 수량 *">2. Quantity *</span>
-                                    <span class="unit-hint" data-en="Units / Bays" data-ko="수량 (EA)">Units / Bays</span>
-                                </label>
-                                <input type="number" id="portalQty" name="qty" min="1" max="100" value="1" required>
-                            </div>
-
-                            <div class="config-field">
-                                <label for="portalWidth">
-                                    <span data-en="3. Exact Width *" data-ko="3. 가로 폭 (Width) *">3. Exact Width *</span>
-                                    <span class="unit-hint">mm (500 - 12000)</span>
-                                </label>
-                                <input type="number" id="portalWidth" name="width_mm" min="500" max="12000" step="10" value="3600" required>
-                            </div>
-
-                            <div class="config-field">
-                                <label for="portalDrop">
-                                    <span data-en="4. Projection / Drop *" data-ko="4. 돌출 / 세로 길이 (Drop) *">4. Projection / Drop *</span>
-                                    <span class="unit-hint">mm (500 - 8000)</span>
-                                </label>
-                                <input type="number" id="portalDrop" name="drop_mm" min="500" max="8000" step="10" value="2500" required>
-                            </div>
-
-                            <div class="config-field">
-                                <label for="portalFrameColor">
-                                    <span data-en="5. Frame / Powder Coat Color" data-ko="5. 프레임 / 파우더 코팅 색상">5. Frame / Powder Coat Color</span>
-                                </label>
-                                <select id="portalFrameColor" name="frame_color">
-                                    <option value="Dulux Monument Matt">Dulux Monument Matt</option>
-                                    <option value="Dulux Satin Black">Dulux Satin Black</option>
-                                    <option value="Colorbond Surfmist">Colorbond Surfmist</option>
-                                    <option value="Colorbond Woodland Grey">Colorbond Woodland Grey</option>
-                                    <option value="Colorbond Paperbark">Colorbond Paperbark</option>
-                                    <option value="Clear Anodised Silver">Clear Anodised Silver</option>
-                                    <option value="Custom Dulux / RAL Powder Coat">Custom Dulux / RAL Powder Coat</option>
-                                </select>
-                            </div>
-
-                            <div class="config-field">
-                                <label for="portalFabricSpec">
-                                    <span data-en="6. Fabric / Blade Specification" data-ko="6. 원단 / 루버 블레이드 사양">6. Fabric / Blade Specification</span>
-                                </label>
-                                <select id="portalFabricSpec" name="fabric_spec">
-                                    <option value="200mm Heavy Extruded Aluminium Louvre Blade">200mm Heavy Extruded Aluminium Louvre Blade</option>
-                                    <option value="Ferrari Precontraint 502 Waterproof PVC">Ferrari Precontraint 502 Waterproof PVC</option>
-                                    <option value="Dickson Orchestra Acrylic Canvas (France)">Dickson Orchestra Acrylic Canvas (France)</option>
-                                    <option value="Visiontex Plus 94% UV Outdoor Mesh">Visiontex Plus 94% UV Outdoor Mesh</option>
-                                    <option value="Outlook Mode 95% Charcoal Mesh">Outlook Mode 95% Charcoal Mesh</option>
-                                    <option value="Ferrari Soltis 86 Micro-Perforated">Ferrari Soltis 86 Micro-Perforated</option>
-                                </select>
-                            </div>
-
-                            <div class="config-field">
-                                <label for="portalMotorType">
-                                    <span data-en="7. Motor & Automation Type" data-ko="7. 모터 및 구동 방식">7. Motor & Automation Type</span>
-                                </label>
-                                <select id="portalMotorType" name="motor_type">
-                                    <option value="Somfy RTS 50Nm + Situo 1 Remote">Somfy RTS 50Nm + Situo 1 Remote</option>
-                                    <option value="Somfy IO 85Nm Heavy Duty + Wind Sensor">Somfy IO 85Nm Heavy Duty + Wind Sensor</option>
-                                    <option value="Alpha Tubular 35Nm RTS + 1ch Remote">Alpha Tubular 35Nm RTS + 1ch Remote</option>
-                                    <option value="Linak 24V Waterproof Louvre Actuator">Linak 24V Waterproof Louvre Actuator</option>
-                                    <option value="Manual Heavy-Duty Gearbox + Crank Handle">Manual Heavy-Duty Gearbox + Crank Handle</option>
-                                </select>
-                            </div>
-
-                            <div class="config-field">
-                                <label for="portalControlSide">
-                                    <span data-en="8. Control Side (L/R)" data-ko="8. 모터/컨트롤 위치 (좌/우)">8. Control Side (L/R)</span>
-                                    <span class="unit-hint" data-en="Viewed Outside" data-ko="외부 정면 기준">Viewed Outside</span>
-                                </label>
-                                <select id="portalControlSide" name="control_side">
-                                    <option value="Right">Right Hand Side (RHS)</option>
-                                    <option value="Left">Left Hand Side (LHS)</option>
-                                </select>
-                            </div>
-
-                            <div class="config-field">
-                                <label for="portalBracket">
-                                    <span data-en="9. Installation Bracket" data-ko="9. 시공 브라켓 타입">9. Installation Bracket</span>
-                                </label>
-                                <select id="portalBracket" name="bracket_type">
-                                    <option value="Wall Face Mount (Standard)">Wall Face Mount (Standard)</option>
-                                    <option value="Ceiling / Eave Top Fix">Ceiling / Eave Top Fix</option>
-                                    <option value="Custom Fascia Roof Bracket">Custom Fascia Roof Bracket</option>
-                                    <option value="Freestanding Post Kit (150x150)">Freestanding Post Kit (150x150)</option>
-                                    <option value="Recess Channel Reveal Fit">Recess Channel Reveal Fit</option>
-                                </select>
-                            </div>
-
-                            <div class="config-field">
-                                <label for="portalPoRef">
-                                    <span data-en="10. Customer PO Reference *" data-ko="10. 고객사 발주번호 (PO Ref) *">10. Customer PO Reference *</span>
-                                </label>
-                                <input type="text" id="portalPoRef" name="po_reference" placeholder="e.g. PO-2026-101" value="PO-2026-101" required>
-                            </div>
-
-                            <div class="config-field full-width">
-                                <label for="portalNotes">
-                                    <span data-en="11. Delivery / Factory Pickup & Special Fabrication Notes" data-ko="11. 배송 / 픽업 요청사항 및 제작 특이사항">11. Delivery / Factory Pickup & Special Fabrication Notes</span>
-                                </label>
-                                <input type="text" id="portalNotes" name="notes" placeholder="e.g. Factory Pickup or Site Delivery instructions..." value="">
-                            </div>
-                        </div>
-
-                        <!-- Live Price Estimator -->
-                        <div class="price-estimator-box" id="portalPriceEstimator">
-                            <div class="estimator-title-row">
-                                <strong>
-                                    <i data-lucide="calculator" style="width:14px;height:14px;"></i>
-                                    <span data-en="Real-Time Trade Price Estimator (AUD)" data-ko="실시간 자동 견적 계산기 (AUD 호주 달러)">Real-Time Trade Price Estimator (AUD)</span>
-                                </strong>
-                                <span class="estimator-disc-pill" id="estDiscountBadge">Louvre: 0% OFF Applied</span>
-                            </div>
-
-                            <div class="estimator-line">
-                                <span id="estBaseFormulaText">Unit Base Price (3600 × 2500mm):</span>
-                                <strong id="estUnitPrice">$0.00</strong>
-                            </div>
-                            <div class="estimator-line">
-                                <span id="estGrossText">Gross Retail Subtotal (× 1 unit):</span>
-                                <span id="estGrossSubtotal">$0.00</span>
-                            </div>
-                            <div class="estimator-line discount-row">
-                                <span id="estDiscountLabel">Customer Trade Discount:</span>
-                                <span id="estDiscountAmount">-$0.00</span>
-                            </div>
-                            <div class="estimator-line">
-                                <span data-en="Net Trade Price (Excl. GST):" data-ko="할인 적용 공급가액 (GST 별도):">Net Trade Price (Excl. GST):</span>
-                                <strong id="estNetSubtotal">$0.00</strong>
-                            </div>
-                            <div class="estimator-line">
-                                <span data-en="Australian GST (10%):" data-ko="호주 부가세 GST (10%):">Australian GST (10%):</span>
-                                <span id="estGstAmount">$0.00</span>
-                            </div>
-                            <div class="estimator-line total-row">
-                                <span data-en="Total Estimated Order (Incl. 10% GST):" data-ko="최종 예상 결제 금액 (10% GST 포함):">Total Estimated Order (Incl. 10% GST):</span>
-                                <span id="estTotalPayable" style="color:#1d4ed8;">$0.00 AUD</span>
-                            </div>
-                        </div>
-
-                        <button type="submit" class="btn-submit-order" id="btnSubmitPortalOrder">
-                            <i data-lucide="send"></i>
-                            <span data-en="Submit Online Order to GSWORLD ERP" data-ko="GSWORLD ERP로 온라인 주문서 전송">Submit Online Order to GSWORLD ERP</span>
-                        </button>
-                    </form>
-                </div>
-            </section>
-
-            <!-- RIGHT PANEL: Real-Time Order & Factory Production Status Tracker -->
-            <section class="portal-card" id="portalTrackerSection">
-                <div class="portal-card-header">
-                    <h3>
-                        <i data-lucide="factory"></i>
-                        <span data-en="Real-Time Order & 8-Stage Factory Production Tracker" data-ko="실시간 주문 및 8단계 공장 생산 진행 현황">Real-Time Order & 8-Stage Factory Production Tracker</span>
-                    </h3>
-                    <div style="display:flex;align-items:center;gap:8px;" id="portalShowAllOrdersWrap">
-                        <label style="font-size:11.5px;color:#475569;display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
-                            <input type="checkbox" id="chkShowAllCustomerOrders">
-                            <span data-en="Show All Portal & Customer Orders" data-ko="전체 고객 주문 표시">Show All Portal & Customer Orders</span>
-                        </label>
-                    </div>
-                </div>
-
-                <div class="portal-card-body">
-                    <div class="tracker-toolbar">
-                        <div class="tracker-filter-pills" id="portalTrackerFilters">
-                            <button type="button" class="tracker-pill active" data-track-filter="ALL" data-en="All Orders" data-ko="전체 주문">All Orders</button>
-                            <button type="button" class="tracker-pill" data-track-filter="Pending Approval" data-en="Order Submitted (Pending Office)" data-ko="접수 대기 (승인 전)">Order Submitted (Pending Office)</button>
-                            <button type="button" class="tracker-pill" data-track-filter="In Production" data-en="In Factory Production (6 Stages)" data-ko="공장 제작 중 (6단계)">In Factory Production (6 Stages)</button>
-                            <button type="button" class="tracker-pill" data-track-filter="Dispatch" data-en="Dispatch / Ready" data-ko="출고 / 픽업 준비 완료">Dispatch / Ready</button>
-                        </div>
-
-                        <div style="font-size:11.5px;color:#64748b;" id="portalTrackerSummaryText" data-en="Showing live status synced with Factory Work Status Board" data-ko="공장 작업현황(Work Status) 보드와 실시간 연동됨">
-                            Showing live status synced with Factory Work Status Board
-                        </div>
-                    </div>
-
-                    <div class="tracker-orders-list" id="portalOrdersTrackerList">
-                        <!-- Dynamically populated by js/portal.js -->
-                    </div>
-                </div>
-            </section>
-        </div>
+        </section>
     </main>
 
     <!-- Modal / Gate: Customer Portal Login by Contact Card ID & Password -->
@@ -1363,13 +1640,12 @@
 
                 <div id="portalLoginError" class="hidden" style="background:#fef2f2;border:1px solid #fecaca;color:#dc2626;font-size:12px;font-weight:700;padding:9px 12px;border-radius:7px;"></div>
 
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;padding-top:10px;border-top:1px solid #e2e8f0;">
-                    <a href="index.html" id="portalLoginBackErpLink" style="font-size:12px;font-weight:600;color:#64748b;text-decoration:none;" data-en="← Back to Internal ERP" data-ko="← 내부 ERP로 돌아가기">← Back to Internal ERP</a>
+                <div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-top:6px;padding-top:10px;border-top:1px solid #e2e8f0;">
                     <div style="display:flex;gap:8px;margin-left:auto;">
-                        <button type="button" class="btn btn-secondary hidden" id="btnCancelPortalLogin" data-en="Cancel" data-ko="취소">Cancel</button>
+                        <button type="button" class="btn btn-secondary hidden" id="btnCancelPortalLogin">Cancel</button>
                         <button type="submit" class="btn btn-primary" style="background:#2563eb;color:#fff;padding:9px 18px;font-weight:700;border-radius:7px;border:none;cursor:pointer;display:inline-flex;align-items:center;gap:6px;">
                             <i data-lucide="log-in" style="width:15px;height:15px;"></i>
-                            <span data-en="Sign In to Portal" data-ko="포탈 로그인">Sign In to Portal</span>
+                            <span>Sign In to Portal</span>
                         </button>
                     </div>
                 </div>
@@ -1383,11 +1659,18 @@
         <span id="portalToastText">Order submitted successfully!</span>
     </div>
 
-    <!-- Scripts: Config, Bilingual i18n, Shared ERP State, Portal Logic & Theme Motion -->
-    <script src="js/config.js?v=89"></script>
-    <script src="js/i18n.js?v=89"></script>
-    <script src="js/state.js?v=89"></script>
-    <script src="js/portal.js?v=90"></script>
-    <script src="js/theme-motion.js?v=100"></script>
+    <!-- Scripts: Config, Shared ERP State, Full ERP Sales Order Configurator & Portal Logic -->
+    <script src="js/config.js?v=100"></script>
+    <script src="js/faa-arm-table.js?v=2"></script>
+    <script src="js/wd-mapping.js?v=2"></script>
+    <script src="js/state.js?v=125"></script>
+    <script src="js/parts-master-data.js?v=108"></script>
+    <script src="js/price-data.js?v=97"></script>
+    <script src="js/upgrade-data.js?v=1"></script>
+    <script src="js/part-catalog.js?v=2"></script>
+    <script src="js/work-direction.js?v=158"></script>
+    <script src="js/orders.js?v=159"></script>
+    <script src="js/portal.js?v=94"></script>
+    <script src="js/theme-motion.js?v=115"></script>
 </body>
 </html>

@@ -93,6 +93,7 @@
             const q = new URLSearchParams(window.location.search || '');
             const st = String(q.get('subtab') || '').trim().toLowerCase();
             if (st === 'staff' || st === 'employees' || st === 'employee-details') return 'staff';
+            if (st === 'approvals' || st === 'approval' || st === 'requests') return 'approvals';
         } catch (_) {}
         return 'attendance';
     }
@@ -1133,7 +1134,10 @@
                 }
             }
             uiState.cloudHydrated = true;
-            if (showFeedback) showToast(tHr('✓ HR & Attendance synced with cloud', '✓ HR 직원정보 및 출퇴근 기록이 클라우드와 동기화되었습니다'));
+            if (window.HRApprovalsModule && typeof window.HRApprovalsModule.syncFromCloud === 'function') {
+                await window.HRApprovalsModule.syncFromCloud(false);
+            }
+            if (showFeedback) showToast(tHr('✓ HR & Attendance synced with cloud', '✓ HR 직원정보 · 출퇴근 · 전자결재가 클라우드와 동기화되었습니다'));
             renderHrModule();
         } catch (err) {
             console.warn('[HRModule] Cloud sync error:', err.message || err);
@@ -1899,12 +1903,21 @@
                                     </select>
                                 </div>
                             </div>
-                            <div class="field-row" style="margin-bottom:0;">
+                            <div class="field-row">
                                 <label for="hrEmpPassword">ERP Password</label>
                                 <div class="input-with-btn">
                                     <input type="password" id="hrEmpPassword" placeholder="${tHr('ERP Login Password', 'ERP 비밀번호')}">
                                     <button type="button" class="btn-mini" id="btnToggleHrEmpPw">Show Password</button>
                                 </div>
+                            </div>
+                            <div class="field-row" style="margin-bottom:0; margin-top:8px; padding-top:8px; border-top:1px dashed rgba(59,130,246,0.28);">
+                                <label for="hrEmpApprovalGrade">${tHr('Approval Grade', '전자결재 등급')}</label>
+                                <select id="hrEmpApprovalGrade" style="font-weight:700; color:#6d28d9;">
+                                    <option value="A">A — ${tHr('Final Approver (최고 결재권자)', '최고 결재권자 (Final Approver)')}</option>
+                                    <option value="B">B — ${tHr('Middle Manager (중간 관리자)', '중간 관리자 (Middle Manager)')}</option>
+                                    <option value="C">C — ${tHr('Factory Manager (공장 매니저)', '공장 매니저 (Factory Manager)')}</option>
+                                    <option value="D" selected>D — ${tHr('Requester Only (결재 기안만 하는 사람)', '결재 기안만 하는 사람 (Requester Only)')}</option>
+                                </select>
                             </div>
                         </div>
 
@@ -2060,6 +2073,7 @@
                 return;
             }
             const levelVal = document.getElementById('hrEmpLevel').value || 'Level C';
+            const approvalGradeVal = (document.getElementById('hrEmpApprovalGrade')?.value || 'D').trim().toUpperCase();
             const startDateVal = normalizeStartDate(document.getElementById('hrEmpStartDate').value);
             const active = getActiveEmployee();
 
@@ -2070,6 +2084,10 @@
                     date: formatAuDateTime()
                 });
             }
+
+            const discountsObj = {};
+            if (startDateVal) discountsObj._emp_start_date = startDateVal;
+            discountsObj._approval_grade = approvalGradeVal;
 
             const payload = {
                 card_id: document.getElementById('hrEmpCardId').value.trim() || generateNextEmployeeCardId(),
@@ -2082,7 +2100,8 @@
                 login_password: document.getElementById('hrEmpPassword').value,
                 is_admin: levelVal === 'Level A',
                 role: levelVal,
-                discounts: startDateVal ? { _emp_start_date: startDateVal } : {},
+                approval_grade: approvalGradeVal,
+                discounts: discountsObj,
                 discount_rate: 0,
                 discount_note: levelVal,
                 start_date: startDateVal,
@@ -2107,6 +2126,9 @@
 
             try {
                 await saveEmployeeCard(payload, editId || null);
+                if (window.HRApprovalsModule && typeof window.HRApprovalsModule.setEmployeeApprovalGrade === 'function') {
+                    window.HRApprovalsModule.setEmployeeApprovalGrade(payload, approvalGradeVal, true);
+                }
                 close();
                 showToast(editId
                     ? tHr('✓ Employee HR card updated', '✓ 직원 정보가 수정되었습니다')
@@ -2181,6 +2203,13 @@
             document.getElementById('hrEmpLoginId').value = emp.login_id || '';
             document.getElementById('hrEmpPassword').value = emp.login_password || '';
             document.getElementById('hrEmpLevel').value = resolveEmployeeLevel(emp);
+            const aprGradeEl = document.getElementById('hrEmpApprovalGrade');
+            if (aprGradeEl) {
+                const resolvedAprG = (window.HRApprovalsModule && typeof window.HRApprovalsModule.getEmployeeApprovalGrade === 'function')
+                    ? window.HRApprovalsModule.getEmployeeApprovalGrade(emp)
+                    : (emp.approval_grade || emp.discounts?._approval_grade || 'D');
+                aprGradeEl.value = resolvedAprG || 'D';
+            }
             const sd = getEmployeeStartDate(emp);
             document.getElementById('hrEmpStartDate').value = sd;
             document.getElementById('hrEmpTenureDisplay').value = sd ? formatEmploymentTenure(sd) : '';
@@ -2202,6 +2231,8 @@
             document.getElementById('hrEmpCardId').value = nextId;
             document.getElementById('hrEmpCardType').value = HR_CARD_TYPES[0];
             document.getElementById('hrEmpLevel').value = 'Level C';
+            const aprGradeEl = document.getElementById('hrEmpApprovalGrade');
+            if (aprGradeEl) aprGradeEl.value = 'D';
             document.getElementById('hrEmpState').value = 'NSW';
             document.getElementById('hrEmpStatus').value = 'Active';
             document.getElementById('hrEmpStartDate').value = formatLocalYmd(new Date());
@@ -2783,6 +2814,78 @@
                 border-color: var(--primary);
                 background: rgba(37, 99, 235, 0.07);
             }
+            .hr-staff-singleline-table th,
+            .hr-staff-singleline-table td {
+                white-space: nowrap;
+                vertical-align: middle;
+                padding: 9px 10px !important;
+                font-size: 12.5px;
+            }
+            .hr-staff-role-cell {
+                max-width: 175px;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                color: var(--text-secondary);
+                font-size: 12px;
+            }
+            .hr-staff-contact-cell {
+                max-width: 210px;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                color: var(--text-secondary);
+                font-size: 12px;
+            }
+            .hr-status-toggle-wrap {
+                display: inline-flex;
+                align-items: center;
+                gap: 7px;
+                cursor: pointer;
+                user-select: none;
+            }
+            .hr-status-toggle-wrap input {
+                position: absolute;
+                opacity: 0;
+                width: 0;
+                height: 0;
+                pointer-events: none;
+            }
+            .hr-status-toggle-track {
+                position: relative;
+                width: 38px;
+                height: 21px;
+                border-radius: 999px;
+                background: #cbd5e1;
+                transition: background 0.18s ease, box-shadow 0.18s ease;
+                flex-shrink: 0;
+                box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.18);
+            }
+            .hr-status-toggle-track::after {
+                content: '';
+                position: absolute;
+                top: 2px;
+                left: 2px;
+                width: 17px;
+                height: 17px;
+                border-radius: 50%;
+                background: #ffffff;
+                box-shadow: 0 1px 3px rgba(15, 23, 42, 0.28);
+                transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
+            }
+            .hr-status-toggle-wrap input:checked + .hr-status-toggle-track {
+                background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+                box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.18);
+            }
+            .hr-status-toggle-wrap input:checked + .hr-status-toggle-track::after {
+                transform: translateX(17px);
+            }
+            .hr-status-toggle-text {
+                font-size: 11.5px;
+                font-weight: 800;
+                min-width: 48px;
+                text-align: left;
+            }
+            .hr-status-toggle-text.is-active { color: #059669; }
+            .hr-status-toggle-text.is-inactive { color: #64748b; }
         `;
         document.head.appendChild(style);
     }
@@ -3561,31 +3664,28 @@
         const adminCount = employees.filter(e => resolveEmployeeLevel(e) === 'Level A').length;
 
         const rowsHtml = filtered.length === 0
-            ? `<tr><td colspan="9" style="text-align:center; padding:28px; color:var(--text-muted);">${tHr('No employees match the current filter.', '조건에 맞는 직원이 없습니다.')}</td></tr>`
+            ? `<tr><td colspan="11" style="text-align:center; padding:28px; color:var(--text-muted);">${tHr('No employees match the current filter.', '조건에 맞는 직원이 없습니다.')}</td></tr>`
             : filtered.map(e => {
                 const lv = resolveEmployeeLevel(e);
                 const lvStyle = getLevelStyle(lv);
+                const aprBadgeHtml = (window.HRApprovalsModule && typeof window.HRApprovalsModule.getEmployeeApprovalGrade === 'function' && typeof window.HRApprovalsModule.buildApprovalGradeBadgeHtml === 'function')
+                    ? window.HRApprovalsModule.buildApprovalGradeBadgeHtml(window.HRApprovalsModule.getEmployeeApprovalGrade(e), true)
+                    : '<span class="badge badge-others">-</span>';
                 const sd = getEmployeeStartDate(e);
                 const tenure = formatEmploymentTenure(sd);
                 const isInactive = (e.status || 'Active') === 'Inactive';
+                const emailText = String(e.email || '').trim() || '-';
                 return `
-                    <tr data-emp-id="${esc(e.id)}" style="${isInactive ? 'opacity:0.65;' : ''} cursor:pointer;">
+                    <tr data-emp-id="${esc(e.id)}" style="${isInactive ? 'opacity:0.62;' : ''} cursor:pointer;">
                         <td class="mono" style="font-weight:700; color:var(--primary-light);">${esc(e.card_id || '-')}</td>
-                        <td>
-                            <strong style="color:var(--text-primary);">${esc(e.name || '-')}</strong>
-                            <small style="color:var(--text-muted); display:block;">${esc(e.card_type || '-')}</small>
-                        </td>
+                        <td><strong style="color:var(--text-primary);">${esc(e.name || '-')}</strong></td>
+                        <td class="hr-staff-role-cell" title="${esc(e.card_type || '-')}">${esc(e.card_type || '-')}</td>
                         <td class="text-center">
                             <span class="badge" style="background:${lvStyle.bg}; color:${lvStyle.fg}; border:1px solid ${lvStyle.fg}33; font-weight:800;">${esc(lv)}</span>
                         </td>
-                        <td class="mono" style="font-weight:700;">
-                            ${esc(e.login_id || '-')}
-                            ${e.login_password ? `<small style="color:#059669; display:block; font-weight:600;">✓ PW Set</small>` : `<small style="color:#d97706; display:block;">No PW</small>`}
-                        </td>
-                        <td>
-                            <div>${esc(e.phone || e.contact_phone || '-')}</div>
-                            <small style="color:var(--text-muted);">${esc(e.email || '-')}</small>
-                        </td>
+                        <td class="text-center">${aprBadgeHtml}</td>
+                        <td class="mono" style="font-weight:700; color:var(--text-primary);">${esc(e.login_id || '-')}</td>
+                        <td class="hr-staff-contact-cell" title="${esc(emailText)}">${esc(emailText)}</td>
                         <td class="text-center mono" style="font-weight:600;">${esc(sd || '-')}</td>
                         <td class="text-center">
                             <span class="badge" style="${sd ? 'background:#ecfdf5; color:#047857; border:1px solid #a7f3d0;' : 'background:#f1f5f9; color:#64748b; border:1px solid #e2e8f0;'} font-weight:700;">
@@ -3593,7 +3693,11 @@
                             </span>
                         </td>
                         <td class="text-center">
-                            <span class="badge ${isInactive ? 'badge-danger' : 'badge-success'}">${esc(e.status || 'Active')}</span>
+                            <label class="hr-status-toggle-wrap" title="${tHr('Toggle Active / Inactive', '재직(Active) / 비활성(Inactive) 전환')}">
+                                <input type="checkbox" class="hr-emp-status-toggle" data-emp-id="${esc(e.id)}" ${isInactive ? '' : 'checked'}>
+                                <span class="hr-status-toggle-track"></span>
+                                <span class="hr-status-toggle-text ${isInactive ? 'is-inactive' : 'is-active'}">${isInactive ? 'Inactive' : 'Active'}</span>
+                            </label>
                         </td>
                         <td class="text-right">
                             <div class="row-actions">
@@ -3658,19 +3762,21 @@
                     </div>
                 </div>
 
-                <div class="table-container">
-                    <table class="data-table">
+                <div class="table-container" style="overflow-x:auto;">
+                    <table class="data-table hr-staff-singleline-table">
                         <thead>
                             <tr>
-                                <th style="width:110px;">Card ID</th>
-                                <th style="width:210px;">${tHr('Name / Role', '성명 / 직무')}</th>
-                                <th class="text-center" style="width:105px;">${tHr('ERP Level', '권한등급')}</th>
-                                <th style="width:140px;">${tHr('ERP Login ID', 'ERP 계정 ID')}</th>
-                                <th>${tHr('Phone / E-Mail', '연락처 / 이메일')}</th>
-                                <th class="text-center" style="width:110px;">${tHr('Start Date', '근무시작일')}</th>
-                                <th class="text-center" style="width:115px;">${tHr('Service Period', '근무년월')}</th>
-                                <th class="text-center" style="width:90px;">${tHr('Status', '상태')}</th>
-                                <th class="text-right" style="width:86px;">${tHr('Action', '관리')}</th>
+                                <th style="width:98px;">Card ID</th>
+                                <th style="width:140px;">${tHr('Name', '성명')}</th>
+                                <th style="width:165px;">${tHr('Role', '부서 / 직무')}</th>
+                                <th class="text-center" style="width:82px;">${tHr('ERP Level', 'ERP 등급')}</th>
+                                <th class="text-center" style="width:130px;">${tHr('Approval', '결재 등급')}</th>
+                                <th style="width:90px;">${tHr('Login ID', '로그인 ID')}</th>
+                                <th>${tHr('E-Mail', '이메일')}</th>
+                                <th class="text-center" style="width:96px;">${tHr('Start Date', '근무시작일')}</th>
+                                <th class="text-center" style="width:88px;">${tHr('Period', '근무년월')}</th>
+                                <th class="text-center" style="width:108px;">${tHr('Status', '상태')}</th>
+                                <th class="text-right" style="width:76px;">${tHr('Action', '관리')}</th>
                             </tr>
                         </thead>
                         <tbody id="hrStaffTableBody">${rowsHtml}</tbody>
@@ -3682,7 +3788,13 @@
 
     function setSubTab(subTabName, syncUrl = true) {
         const clean = String(subTabName || 'attendance').trim().toLowerCase();
-        uiState.subTab = (clean === 'staff' || clean === 'employees' || clean === 'employee-details') ? 'staff' : 'attendance';
+        if (clean === 'staff' || clean === 'employees' || clean === 'employee-details') {
+            uiState.subTab = 'staff';
+        } else if (clean === 'approvals' || clean === 'approval' || clean === 'requests') {
+            uiState.subTab = 'approvals';
+        } else {
+            uiState.subTab = 'attendance';
+        }
         if (syncUrl) {
             try {
                 const u = new URL(window.location.href);
@@ -3702,15 +3814,28 @@
         const activeEmp = getActiveEmployee();
         const employees = getEmployees();
         const allRecords = loadAttendanceRecords();
-        const adminMode = isHrAdmin(activeEmp);
         const isStaffView = uiState.subTab === 'staff';
+        const isApprovalsView = uiState.subTab === 'approvals';
+        const isTimesheetView = !isStaffView && !isApprovalsView;
+
+        const pageTitle = isStaffView
+            ? tHr('HR — Employee Details', 'HR — Employee Details (직원 신상 · ERP 계정)')
+            : (isApprovalsView
+                ? tHr('Approvals', '전자결재 (휴가 · 자재구매/발주)')
+                : tHr('HR — Timesheet', 'HR — Timesheet (출/퇴근 기록 관리)'));
+
+        const bodyHtml = isStaffView
+            ? buildStaffTabHtml(activeEmp, employees)
+            : (isApprovalsView
+                ? (window.HRApprovalsModule && typeof window.HRApprovalsModule.buildHtml === 'function'
+                    ? window.HRApprovalsModule.buildHtml(activeEmp, employees)
+                    : `<div class="panel-card" style="padding:24px; text-align:center;">Approvals module loading...</div>`)
+                : buildAttendanceTabHtml(activeEmp, allRecords, employees));
 
         container.innerHTML = `
-            <header class="page-header ${!isStaffView ? 'hr-timesheet-page-header' : ''}" style="margin-bottom:14px;">
+            <header class="page-header ${isTimesheetView ? 'hr-timesheet-page-header' : ''}" style="margin-bottom:14px;">
                 <div>
-                    <h2>${isStaffView
-                        ? tHr('HR — Employee Details', 'HR — Employee Details (직원 신상 · ERP 계정)')
-                        : tHr('HR — Timesheet', 'HR — Timesheet (출/퇴근 기록 관리)')}</h2>
+                    <h2>${pageTitle}</h2>
                 </div>
                 ${!isStaffView ? `
                 <div class="header-actions" style="display:flex; gap:8px; flex-wrap:wrap;">
@@ -3720,17 +3845,18 @@
                 </div>` : ''}
             </header>
 
-            ${!isStaffView ? buildClockHeroHtml(activeEmp, allRecords, employees) : ''}
+            ${isTimesheetView ? buildClockHeroHtml(activeEmp, allRecords, employees) : ''}
 
             <div id="hrSubTabBody">
-                ${isStaffView
-                    ? buildStaffTabHtml(activeEmp, employees)
-                    : buildAttendanceTabHtml(activeEmp, allRecords, employees)}
+                ${bodyHtml}
             </div>
         `;
 
         bindHrEvents(container, activeEmp, allRecords, employees);
-        if (!isStaffView) {
+        if (isApprovalsView && window.HRApprovalsModule && typeof window.HRApprovalsModule.bindEvents === 'function') {
+            window.HRApprovalsModule.bindEvents(container);
+        }
+        if (isTimesheetView) {
             startLiveClockTicker();
             const geoCfg = loadGeofenceConfig();
             if (geoCfg.enabled && geoCfg.lat !== null && geoCfg.lng !== null && uiState.geoState.status === 'idle') {
@@ -4035,10 +4161,31 @@
                 deleteEmployeeCardById(btn.dataset.empId);
             });
         });
+        container.querySelectorAll('.hr-emp-status-toggle').forEach(chk => {
+            chk.addEventListener('click', (e) => e.stopPropagation());
+            chk.addEventListener('change', async (e) => {
+                e.stopPropagation();
+                const emp = employees.find(x => String(x.id) === String(chk.dataset.empId));
+                if (!emp) return;
+                const nextStatus = chk.checked ? 'Active' : 'Inactive';
+                try {
+                    await saveEmployeeCard({ ...emp, status: nextStatus }, emp.id);
+                    showToast(tHr(
+                        `✓ ${emp.name}: Status set to ${nextStatus}`,
+                        `✓ ${emp.name}: 상태가 ${nextStatus === 'Active' ? '재직(Active)' : '비활성(Inactive)'}(으)로 변경되었습니다`
+                    ));
+                    renderHrModule(container);
+                } catch (err) {
+                    chk.checked = !chk.checked;
+                    alert(tHr('Failed to update status: ', '상태 변경 실패: ') + (err?.message || err));
+                }
+            });
+        });
+
         const staffTbody = container.querySelector('#hrStaffTableBody');
         if (staffTbody) {
             staffTbody.addEventListener('click', (e) => {
-                if (e.target.closest('button')) return;
+                if (e.target.closest('button, label.hr-status-toggle-wrap, input.hr-emp-status-toggle')) return;
                 const row = e.target.closest('tr[data-emp-id]');
                 if (!row) return;
                 const emp = employees.find(x => String(x.id) === String(row.dataset.empId));

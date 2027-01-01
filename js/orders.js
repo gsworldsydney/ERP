@@ -22,6 +22,21 @@ let editingOrderData = null;
 let editingItemIdx = null;
 let expandedSalesOrderIds = new Set();
 
+// Customer Online Portal embedded New Order builder context
+let portalOrderContext = {
+    customer: null,
+    editingDraftId: null,
+    editingDraftNo: '',
+    onSaveDraft: null,
+    onSubmitQuote: null,
+    onCancelDraftEdit: null
+};
+
+function isPortalOrderMode() {
+    const el = document.getElementById('view-orders');
+    return Boolean(el && el.getAttribute('data-portal-mode') === '1');
+}
+
 function stripAutoAppendedOrderNotes(rawNotes) {
     return String(rawNotes || '')
         .replace(/\s*\[Brackets:\s*[^\]]*\]/gi, '')
@@ -478,6 +493,82 @@ function startEditExistingOrder(orderId, focusItemIdx = 0) {
     window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
+function showSalesDeleteConfirmModal({ title, subtitle, summaryRows = [], warningText = '', confirmLabel = '', onConfirm }) {
+    const existing = document.getElementById('salesDeleteConfirmModal');
+    if (existing) existing.remove();
+
+    const modal = document.createElement('div');
+    modal.id = 'salesDeleteConfirmModal';
+    modal.className = 'modal-backdrop';
+    modal.style.zIndex = '2600';
+    modal.innerHTML = `
+        <div class="modal" style="max-width:480px; width:94vw; border:1.5px solid #fca5a5; border-radius:14px; overflow:hidden; box-shadow:0 24px 60px rgba(15,23,42,0.28);">
+            <div class="modal-header" style="background:linear-gradient(135deg, #fef2f2 0%, #fee2e2 100%); border-bottom:1px solid #fecaca; padding:14px 18px;">
+                <div style="display:flex; align-items:center; gap:10px;">
+                    <div style="width:34px; height:34px; border-radius:10px; background:#dc2626; color:#ffffff; display:flex; align-items:center; justify-content:center; font-size:17px; flex-shrink:0;">🗑️</div>
+                    <div>
+                        <h3 style="margin:0; font-size:15.5px; font-weight:800; color:#991b1b;">${escapeOrdersHtml(title || tOrders('Confirm Order Deletion', '작업(오더) 삭제 확인'))}</h3>
+                        ${subtitle ? `<div style="font-size:12px; color:#b91c1c; font-weight:600; margin-top:1px;">${escapeOrdersHtml(subtitle)}</div>` : ''}
+                    </div>
+                </div>
+                <button type="button" class="btn-close" id="btnCloseSalesDelModal" style="color:#991b1b;">✕</button>
+            </div>
+            <div class="modal-body" style="padding:16px 18px; display:flex; flex-direction:column; gap:12px;">
+                ${summaryRows.length > 0 ? `
+                    <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:9px; padding:11px 13px; display:flex; flex-direction:column; gap:6px; font-size:13px;">
+                        ${summaryRows.map(r => `
+                            <div style="display:flex; justify-content:space-between; align-items:baseline; gap:12px;">
+                                <span style="color:#64748b; font-weight:700; white-space:nowrap;">${escapeOrdersHtml(r.label)}</span>
+                                <strong style="color:${r.color || '#0f172a'}; text-align:right; word-break:break-word;">${escapeOrdersHtml(r.value)}</strong>
+                            </div>
+                        `).join('')}
+                    </div>
+                ` : ''}
+                ${warningText ? `
+                    <div style="background:#fff7ed; border:1px solid #fdba74; border-radius:8px; padding:10px 12px; font-size:12.5px; color:#9a3412; font-weight:700; line-height:1.45;">
+                        ⚠️ ${escapeOrdersHtml(warningText)}
+                    </div>
+                ` : ''}
+                <div style="font-size:12px; color:#64748b;">
+                    ${tOrders('This action cannot be undone.', '삭제된 내역은 복구할 수 없습니다.')}
+                </div>
+            </div>
+            <div class="modal-footer" style="padding:12px 18px; background:#f8fafc; border-top:1px solid #e2e8f0; display:flex; justify-content:flex-end; gap:8px;">
+                <button type="button" class="btn btn-secondary" id="btnCancelSalesDelModal" style="padding:8px 16px; font-weight:700;">
+                    ${tOrders('Cancel', '취소')}
+                </button>
+                <button type="button" class="btn" id="btnConfirmSalesDelModal" style="background:#dc2626; color:#ffffff; border:none; padding:8px 18px; font-weight:800; border-radius:8px; cursor:pointer; box-shadow:0 4px 12px rgba(220,38,38,0.28);">
+                    🗑️ ${escapeOrdersHtml(confirmLabel || tOrders('Delete Permanently', '삭제 확인'))}
+                </button>
+            </div>
+        </div>
+    `;
+
+    document.body.appendChild(modal);
+
+    const onKeyDown = (e) => {
+        if (e.key === 'Escape') close();
+    };
+    const close = () => {
+        document.removeEventListener('keydown', onKeyDown);
+        modal.remove();
+    };
+
+    document.addEventListener('keydown', onKeyDown);
+    modal.querySelector('#btnCloseSalesDelModal')?.addEventListener('click', close);
+    modal.querySelector('#btnCancelSalesDelModal')?.addEventListener('click', close);
+    modal.addEventListener('click', (e) => {
+        if (e.target === modal) close();
+    });
+    modal.querySelector('#btnConfirmSalesDelModal')?.addEventListener('click', () => {
+        close();
+        if (typeof onConfirm === 'function') onConfirm();
+    });
+
+    // Focus Cancel by default to prevent accidental Enter key deletion
+    setTimeout(() => modal.querySelector('#btnCancelSalesDelModal')?.focus(), 20);
+}
+
 function deleteLineItemFromSavedOrder(orderId, itemIdx) {
     const orders = getOrdersList();
     const target = orders.find(o => matchOrderRecord(o, orderId));
@@ -495,36 +586,59 @@ function deleteLineItemFromSavedOrder(orderId, itemIdx) {
         ));
         return;
     }
-    if (!confirm(tOrders(`Remove item #${itemIdx + 1} (${label}) from ${target.sales_no || target.order_no}?`, `${target.sales_no || target.order_no}에서 #${itemIdx + 1} (${label}) 항목을 삭제하시겠습니까?`))) {
-        return;
-    }
 
-    items.splice(itemIdx, 1);
-    const reindexed = items.map((it, i) => ({ ...it, item_no: i + 1 }));
-    const first = reindexed[0];
-    const sumSubtotal = Math.round(reindexed.reduce((s, it) => s + (Number(it.subtotal) || 0), 0) * 100) / 100;
-    const sumGst = Math.round(reindexed.reduce((s, it) => s + (Number(it.gst) || 0), 0) * 100) / 100;
-    const sumTotal = Math.round(reindexed.reduce((s, it) => s + (Number(it.total_amount) || 0), 0) * 100) / 100;
-    const sumQty = reindexed.reduce((s, it) => s + (Number(it.qty) || 1), 0);
+    const salesNo = target.sales_no || target.order_no || '-';
+    const fmt = (n) => Number(n || 0).toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    showSalesDeleteConfirmModal({
+        title: tOrders('Delete Order Line Item', '세부 품목 삭제 확인'),
+        subtitle: tOrders(`Remove Item #${itemIdx + 1} from ${salesNo}`, `${salesNo}의 #${itemIdx + 1}번 품목을 삭제합니다`),
+        summaryRows: [
+            { label: 'Sales#', value: salesNo, color: '#1d4ed8' },
+            { label: tOrders('Customer', '고객사'), value: target.customer_name || '-' },
+            { label: tOrders('Item', '삭제 품목'), value: `#${itemIdx + 1} ${label}` },
+            { label: tOrders('Amount', '금액'), value: `$${fmt(victim.total_amount)}` }
+        ],
+        warningText: victim.job_no
+            ? tOrders(`Linked Work Direction (${victim.job_no}) will also be unlinked from this order.`, `연결된 작업지시서(${victim.job_no}) 항목도 함께 제거됩니다.`)
+            : '',
+        confirmLabel: tOrders('Delete Item', '품목 삭제'),
+        onConfirm: () => {
+            const freshOrders = getOrdersList();
+            const freshTarget = freshOrders.find(o => matchOrderRecord(o, orderId));
+            if (!freshTarget) return;
+            const freshItems = (Array.isArray(freshTarget.items) && freshTarget.items.length > 0)
+                ? [...freshTarget.items]
+                : [freshTarget];
+            if (itemIdx < 0 || itemIdx >= freshItems.length || freshItems.length <= 1) return;
 
-    const updatedOrder = {
-        ...target,
-        items: reindexed,
-        product_code: first.product_code,
-        product_model: reindexed.length > 1
-            ? `${first.product_model} (+${reindexed.length - 1} more)`
-            : first.product_model,
-        qty: sumQty,
-        subtotal: sumSubtotal,
-        gst: sumGst,
-        total_amount: sumTotal,
-        updated_at: new Date().toISOString()
-    };
+            freshItems.splice(itemIdx, 1);
+            const reindexed = freshItems.map((it, i) => ({ ...it, item_no: i + 1 }));
+            const first = reindexed[0];
+            const sumSubtotal = Math.round(reindexed.reduce((s, it) => s + (Number(it.subtotal) || 0), 0) * 100) / 100;
+            const sumGst = Math.round(reindexed.reduce((s, it) => s + (Number(it.gst) || 0), 0) * 100) / 100;
+            const sumTotal = Math.round(reindexed.reduce((s, it) => s + (Number(it.total_amount) || 0), 0) * 100) / 100;
+            const sumQty = reindexed.reduce((s, it) => s + (Number(it.qty) || 1), 0);
 
-    const nextOrders = orders.map(o => matchOrderRecord(o, orderId) ? updatedOrder : o);
-    saveOrdersList(nextOrders);
-    syncOrderToSupabase(updatedOrder);
-    renderOrdersModule();
+            const updatedOrder = {
+                ...freshTarget,
+                items: reindexed,
+                product_code: first.product_code,
+                product_model: reindexed.length > 1
+                    ? `${first.product_model} (+${reindexed.length - 1} more)`
+                    : first.product_model,
+                qty: sumQty,
+                subtotal: sumSubtotal,
+                gst: sumGst,
+                total_amount: sumTotal,
+                updated_at: new Date().toISOString()
+            };
+
+            const nextOrders = freshOrders.map(o => matchOrderRecord(o, orderId) ? updatedOrder : o);
+            saveOrdersList(nextOrders);
+            syncOrderToSupabase(updatedOrder);
+            renderOrdersModule();
+        }
+    });
 }
 
 function cancelEditOrderMode() {
@@ -1017,6 +1131,9 @@ async function allocateSalesNumberFromCloudOrLocal(reserveNow = false) {
 }
 
 function getAllContactsForOrders() {
+    if (isPortalOrderMode() && portalOrderContext.customer) {
+        return [{ ...portalOrderContext.customer, category: 'Customer' }];
+    }
     let all = [];
     if (window.ContactsModule && typeof window.ContactsModule.getContacts === 'function') {
         all = window.ContactsModule.getContacts();
@@ -1034,10 +1151,16 @@ function getAllContactsForOrders() {
 }
 
 function getOnlyCustomerContacts() {
+    if (isPortalOrderMode() && portalOrderContext.customer) {
+        return [{ ...portalOrderContext.customer, category: 'Customer' }];
+    }
     return getAllContactsForOrders().filter(c => c.category === 'Customer' && c.status !== 'Inactive');
 }
 
 function findCustomerContactForOrder(cardId = '', customerName = '') {
+    if (isPortalOrderMode() && portalOrderContext.customer) {
+        return { ...portalOrderContext.customer, category: 'Customer' };
+    }
     const all = getAllContactsForOrders();
     if (all.length === 0) return null;
     const normId = String(cardId || '').trim().toLowerCase();
@@ -1398,6 +1521,39 @@ function performBomInventoryDeduction(job, order) {
 function renderOrdersModule() {
     const container = document.getElementById('view-orders');
     if (!container) return;
+
+    if (isPortalOrderMode()) {
+        activeOrdersTab = 'new-order';
+        calcSpecState.isAddNewOpened = true;
+        if (!calcSpecState.orderKind) {
+            calcSpecState.orderKind = 'full_set';
+        }
+        const portalCustomers = portalOrderContext.customer ? [{ ...portalOrderContext.customer, category: 'Customer' }] : [];
+        container.innerHTML = `<div id="ordersTabContent">${renderNewOrderTabHtml(portalCustomers)}</div>`;
+        bindOrdersEvents();
+        renderCalcSpecControls();
+        renderCalcBracketsBox();
+        if (calcSpecState.orderKind === 'others') {
+            renderOthersUpgradePickerSection();
+        } else if (calcSpecState.orderKind === 'parts') {
+            renderPartsPickerSection();
+        }
+        if (portalOrderContext.customer) {
+            applySelectedCustomerToOrderForm({ ...portalOrderContext.customer, category: 'Customer' }, editingOrderData);
+            if (editingOrderData) {
+                const shipEl = document.getElementById('ordShipTo');
+                if (shipEl && editingOrderData.ship_to) shipEl.value = editingOrderData.ship_to;
+                const orderByEl = document.getElementById('ordOrderBy');
+                if (orderByEl && editingOrderData.order_by) orderByEl.value = editingOrderData.order_by;
+                const poEl = document.getElementById('ordPoRef');
+                if (poEl && editingOrderData.po_reference !== undefined) poEl.value = editingOrderData.po_reference || '';
+            }
+        } else {
+            recalculateNewOrderForm();
+        }
+        if (window.lucide) lucide.createIcons();
+        return;
+    }
 
     const orders = getOrdersList();
     const pendingPortalOrders = orders.filter(o => o.source === 'Portal' && o.portal_status === 'Pending Approval');
@@ -2514,6 +2670,7 @@ function renderOthersUpgradePickerSection() {
     });
     const tier = calcSpecState.othersPriceTier === 'retail' ? 'retail' : 'whole';
     const isEdit = Boolean(editingOrderId && editingOrderData);
+    const isPortal = isPortalOrderMode();
     const fmt2 = (n) => Number(n || 0).toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
     const rowsHtml = filtered.length === 0
@@ -2541,11 +2698,13 @@ function renderOthersUpgradePickerSection() {
                     ${tOrders('Select any Upgrade item below (UG001~UG133). Price auto-loads from Whole / Retail Price and can be customized per line.', '아래 목록(UG001~UG133)에서 업그레이드 품목을 선택하면 도매/소매 단가가 자동 입력되며 필요 시 직접 수정할 수 있습니다.')}
                 </div>
             </div>
+            ${isPortal ? '' : `
             <div style="display:flex;align-items:center;gap:6px;">
                 <span style="font-size:11.5px;font-weight:700;color:#475569;">${tOrders('Price Tier:', '적용 단가:')}</span>
                 <button type="button" class="ord-pill-btn ord-others-tier-btn ${tier === 'whole' ? 'active' : ''}" data-tier="whole" style="padding:5px 12px;font-size:12px;">Whole Price</button>
                 <button type="button" class="ord-pill-btn ord-others-tier-btn ${tier === 'retail' ? 'active' : ''}" data-tier="retail" style="padding:5px 12px;font-size:12px;">Retail Price</button>
             </div>
+            `}
         </div>
 
         <div class="ord-spec-2col-grid">
@@ -2590,7 +2749,7 @@ function renderOthersUpgradePickerSection() {
                         </div>
                         <div>
                             <label style="display:block;font-size:11px;font-weight:700;color:#475569;margin-bottom:4px;">Unit Price ($ Ex-GST)</label>
-                            <input type="number" step="0.01" id="ordOthersUnitPrice" value="${Number(calcSpecState.othersUnitPrice || 0).toFixed(2)}" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;font-family:'JetBrains Mono','Consolas',monospace;font-weight:800;text-align:right;background:#fff;">
+                            <input type="number" step="0.01" id="ordOthersUnitPrice" ${isPortal ? 'readonly' : ''} value="${Number(calcSpecState.othersUnitPrice || 0).toFixed(2)}" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;font-family:'JetBrains Mono','Consolas',monospace;font-weight:800;text-align:right;background:${isPortal ? '#f1f5f9' : '#fff'};">
                         </div>
                         <div>
                             <label style="display:block;font-size:11px;font-weight:700;color:#475569;margin-bottom:4px;">Qty / m</label>
@@ -2598,7 +2757,7 @@ function renderOthersUpgradePickerSection() {
                         </div>
                         <div>
                             <label style="display:block;font-size:11px;font-weight:700;color:#475569;margin-bottom:4px;">Disc (%)</label>
-                            <input type="number" step="0.5" min="0" max="100" id="ordOthersDiscountPct" value="${Number(calcSpecState.othersDiscountPct || 0)}" style="width:100%;padding:8px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;font-family:'JetBrains Mono','Consolas',monospace;font-weight:800;text-align:center;background:#fff;">
+                            <input type="number" step="0.5" min="0" max="100" id="ordOthersDiscountPct" ${isPortal ? 'readonly' : ''} value="${Number(calcSpecState.othersDiscountPct || 0)}" style="width:100%;padding:8px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;font-family:'JetBrains Mono','Consolas',monospace;font-weight:800;text-align:center;background:${isPortal ? '#f1f5f9' : '#fff'};">
                         </div>
                     </div>
                 </div>
@@ -2631,11 +2790,22 @@ function renderOthersUpgradePickerSection() {
                 <div id="ordOthersLivePriceBox" style="background:#ffffff;border:1px solid #cbd5e1;border-radius:8px;padding:14px 16px;margin-bottom:10px;box-shadow:0 1px 2px rgba(15,23,42,0.04);">
                 </div>
                 <button type="button" class="btn btn-primary" id="btnAddOthersLineItem" style="width:100%;margin-bottom:10px;justify-content:center;padding:10px 14px;background:linear-gradient(180deg, #0ea5e9 0%, #0284c7 100%);border-color:#0284c7;font-size:13.5px;font-weight:700;">
-                    <span>+ ${tOrders('Add This Item to Current Sales# (Multi-Item Order)', '현재 Sales#에 이 항목 추가 (다중 품목 오더)')}</span>
+                    <span>+ ${isPortal ? 'Add This Item to Current Order (Multi-Item)' : tOrders('Add This Item to Current Sales# (Multi-Item Order)', '현재 Sales#에 이 항목 추가 (다중 품목 오더)')}</span>
                 </button>
-                <button type="button" class="btn btn-primary" id="btnSaveOthersOrderOnly" style="width:100%;justify-content:center;padding:10px 14px;background:#1d4ed8;font-size:13.5px;font-weight:700;">
-                    <span>${isEdit ? tOrders('Update Order', '오더 수정 저장') : tOrders('Save Order', '오더 저장')}</span>
-                </button>
+                ${isPortal ? `
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                        <button type="button" class="btn btn-secondary" id="btnPortalOthersSaveDraft" style="justify-content:center;padding:10px 10px;font-size:12.5px;font-weight:800;border:1.5px solid #7c3aed;color:#6d28d9;background:#f5f3ff;">
+                            💾 ${portalOrderContext.editingDraftId ? 'Update Draft' : 'Save Draft'}
+                        </button>
+                        <button type="button" class="btn btn-primary" id="btnPortalOthersSubmitQuote" style="justify-content:center;padding:10px 10px;font-size:12.5px;font-weight:800;background:linear-gradient(135deg,#059669,#10b981);border-color:#059669;">
+                            📨 Submit (Quote)
+                        </button>
+                    </div>
+                ` : `
+                    <button type="button" class="btn btn-primary" id="btnSaveOthersOrderOnly" style="width:100%;justify-content:center;padding:10px 14px;background:#1d4ed8;font-size:13.5px;font-weight:700;">
+                        <span>${isEdit ? tOrders('Update Order', '오더 수정 저장') : tOrders('Save Order', '오더 저장')}</span>
+                    </button>
+                `}
             </div>
         </div>
     `;
@@ -2754,6 +2924,8 @@ function renderOthersUpgradePickerSection() {
             createNewOrderRecord(false);
         });
     }
+    document.getElementById('btnPortalOthersSaveDraft')?.addEventListener('click', () => handlePortalOrderAction('draft'));
+    document.getElementById('btnPortalOthersSubmitQuote')?.addEventListener('click', () => handlePortalOrderAction('quote'));
 
     updateOthersLivePriceBox();
 }
@@ -2940,6 +3112,7 @@ function renderPartsPickerSection() {
     });
     const tier = calcSpecState.partsPriceTier === 'retail' ? 'retail' : 'whole';
     const isEdit = Boolean(editingOrderId && editingOrderData);
+    const isPortal = isPortalOrderMode();
     const fmt2 = (n) => Number(n || 0).toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
     const renderPartRows = (list) => list.length === 0
@@ -2966,11 +3139,13 @@ function renderPartsPickerSection() {
                     ${tOrders('Select any Part below (Part No. 1~760). Price auto-loads from Whole / Retail Price and can be customized per line.', '아래 파트 리스트(Part No. 1~760)에서 품목을 선택하면 도매/소매 단가가 자동 입력되며 필요 시 직접 수정할 수 있습니다.')}
                 </div>
             </div>
+            ${isPortal ? '' : `
             <div style="display:flex;align-items:center;gap:6px;">
                 <span style="font-size:11.5px;font-weight:700;color:#475569;">${tOrders('Price Tier:', '적용 단가:')}</span>
                 <button type="button" class="ord-pill-btn ord-parts-tier-btn ${tier === 'whole' ? 'active' : ''}" data-tier="whole" style="padding:5px 12px;font-size:12px;">Whole Price</button>
                 <button type="button" class="ord-pill-btn ord-parts-tier-btn ${tier === 'retail' ? 'active' : ''}" data-tier="retail" style="padding:5px 12px;font-size:12px;">Retail Price</button>
             </div>
+            `}
         </div>
 
         <div class="ord-spec-2col-grid">
@@ -3012,7 +3187,7 @@ function renderPartsPickerSection() {
                         </div>
                         <div>
                             <label style="display:block;font-size:11px;font-weight:700;color:#475569;margin-bottom:4px;">Unit Price ($ Ex-GST)</label>
-                            <input type="number" step="0.01" id="ordPartsUnitPrice" value="${Number(calcSpecState.partsUnitPrice || 0).toFixed(2)}" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;font-family:'JetBrains Mono','Consolas',monospace;font-weight:800;text-align:right;background:#fff;">
+                            <input type="number" step="0.01" id="ordPartsUnitPrice" ${isPortal ? 'readonly' : ''} value="${Number(calcSpecState.partsUnitPrice || 0).toFixed(2)}" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;font-family:'JetBrains Mono','Consolas',monospace;font-weight:800;text-align:right;background:${isPortal ? '#f1f5f9' : '#fff'};">
                         </div>
                         <div>
                             <label style="display:block;font-size:11px;font-weight:700;color:#475569;margin-bottom:4px;">Qty / m</label>
@@ -3020,7 +3195,7 @@ function renderPartsPickerSection() {
                         </div>
                         <div>
                             <label style="display:block;font-size:11px;font-weight:700;color:#475569;margin-bottom:4px;">Disc (%)</label>
-                            <input type="number" step="0.5" min="0" max="100" id="ordPartsDiscountPct" value="${Number(calcSpecState.partsDiscountPct || 0)}" style="width:100%;padding:8px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;font-family:'JetBrains Mono','Consolas',monospace;font-weight:800;text-align:center;background:#fff;">
+                            <input type="number" step="0.5" min="0" max="100" id="ordPartsDiscountPct" ${isPortal ? 'readonly' : ''} value="${Number(calcSpecState.partsDiscountPct || 0)}" style="width:100%;padding:8px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;font-family:'JetBrains Mono','Consolas',monospace;font-weight:800;text-align:center;background:${isPortal ? '#f1f5f9' : '#fff'};">
                         </div>
                     </div>
                 </div>
@@ -3050,11 +3225,22 @@ function renderPartsPickerSection() {
                 <div id="ordPartsLivePriceBox" style="background:#ffffff;border:1px solid #cbd5e1;border-radius:8px;padding:14px 16px;margin-bottom:10px;box-shadow:0 1px 2px rgba(15,23,42,0.04);">
                 </div>
                 <button type="button" class="btn btn-primary" id="btnAddPartsLineItem" style="width:100%;margin-bottom:10px;justify-content:center;padding:10px 14px;background:linear-gradient(180deg, #0ea5e9 0%, #0284c7 100%);border-color:#0284c7;font-size:13.5px;font-weight:700;">
-                    <span>+ ${tOrders('Add This Part to Current Sales# (Multi-Item Order)', '현재 Sales#에 이 파트 추가 (다중 품목 오더)')}</span>
+                    <span>+ ${isPortal ? 'Add This Part to Current Order (Multi-Item)' : tOrders('Add This Part to Current Sales# (Multi-Item Order)', '현재 Sales#에 이 파트 추가 (다중 품목 오더)')}</span>
                 </button>
-                <button type="button" class="btn btn-primary" id="btnSavePartsOrderOnly" style="width:100%;justify-content:center;padding:10px 14px;background:#1d4ed8;font-size:13.5px;font-weight:700;">
-                    <span>${isEdit ? tOrders('Update Order', '오더 수정 저장') : tOrders('Save Order', '오더 저장')}</span>
-                </button>
+                ${isPortal ? `
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                        <button type="button" class="btn btn-secondary" id="btnPortalPartsSaveDraft" style="justify-content:center;padding:10px 10px;font-size:12.5px;font-weight:800;border:1.5px solid #7c3aed;color:#6d28d9;background:#f5f3ff;">
+                            💾 ${portalOrderContext.editingDraftId ? 'Update Draft' : 'Save Draft'}
+                        </button>
+                        <button type="button" class="btn btn-primary" id="btnPortalPartsSubmitQuote" style="justify-content:center;padding:10px 10px;font-size:12.5px;font-weight:800;background:linear-gradient(135deg,#059669,#10b981);border-color:#059669;">
+                            📨 Submit (Quote)
+                        </button>
+                    </div>
+                ` : `
+                    <button type="button" class="btn btn-primary" id="btnSavePartsOrderOnly" style="width:100%;justify-content:center;padding:10px 14px;background:#1d4ed8;font-size:13.5px;font-weight:700;">
+                        <span>${isEdit ? tOrders('Update Order', '오더 수정 저장') : tOrders('Save Order', '오더 저장')}</span>
+                    </button>
+                `}
             </div>
         </div>
     `;
@@ -3160,6 +3346,8 @@ function renderPartsPickerSection() {
             createNewOrderRecord(false);
         });
     }
+    document.getElementById('btnPortalPartsSaveDraft')?.addEventListener('click', () => handlePortalOrderAction('draft'));
+    document.getElementById('btnPortalPartsSubmitQuote')?.addEventListener('click', () => handlePortalOrderAction('quote'));
 
     updatePartsLivePriceBox();
 }
@@ -3245,26 +3433,45 @@ function getActiveSensorsForCalc(product, motorKey) {
 }
 
 function renderNewOrderTabHtml(customers) {
-    const isEdit = Boolean(editingOrderId && editingOrderData);
-    const todayStr = isEdit && editingOrderData.order_date
+    const isPortal = isPortalOrderMode();
+    const isEdit = !isPortal && Boolean(editingOrderId && editingOrderData);
+    const isPortalDraftEdit = isPortal && Boolean(portalOrderContext.editingDraftId);
+    const portalCust = isPortal ? portalOrderContext.customer : null;
+    const todayStr = (isEdit && editingOrderData.order_date)
         ? editingOrderData.order_date
         : formatAuDateDDMMYYYY(new Date());
-    const salesNo = isEdit
-        ? (editingOrderData.sales_no || editingOrderData.order_no)
-        : (currentDraftSalesNo || computeNextSalesNumber(false));
-    const currentDocType = isEdit ? (editingOrderData.doc_type || 'QUOTE') : 'QUOTE';
+    const salesNo = isPortal
+        ? (isPortalDraftEdit ? (portalOrderContext.editingDraftNo || 'DRAFT') : 'NEW QUOTE')
+        : (isEdit
+            ? (editingOrderData.sales_no || editingOrderData.order_no)
+            : (currentDraftSalesNo || computeNextSalesNumber(false)));
+    const currentDocType = isPortal ? 'QUOTE' : (isEdit ? (editingOrderData.doc_type || 'QUOTE') : 'QUOTE');
     const docTheme = getDocTypeTheme(currentDocType);
-    const poRefVal = isEdit ? (editingOrderData.po_reference || '') : '';
-    const orderByVal = isEdit ? (editingOrderData.order_by || '') : '';
-    const editCustNameVal = isEdit ? (editingOrderData.customer_name || '') : '';
-    const editCustCardIdVal = isEdit ? (editingOrderData.customer_card_id || '') : '';
-    const editAddrTypeVal = isEdit ? (editingOrderData.address_type || '') : '';
-    const editShipToVal = isEdit ? (editingOrderData.ship_to || '') : '';
-    const editEmailVal = isEdit ? (editingOrderData.customer_email || '') : '';
+    const poRefVal = (isEdit || isPortalDraftEdit) ? ((editingOrderData && editingOrderData.po_reference) || '') : '';
+    const orderByVal = (isEdit || isPortalDraftEdit)
+        ? ((editingOrderData && editingOrderData.order_by) || (portalCust?.contact_name || ''))
+        : (portalCust?.contact_name || '');
+    const editCustNameVal = isPortal ? (portalCust?.name || '') : (isEdit ? (editingOrderData.customer_name || '') : '');
+    const editCustCardIdVal = isPortal ? (portalCust?.card_id || '') : (isEdit ? (editingOrderData.customer_card_id || '') : '');
+    const editAddrTypeVal = isPortal ? (portalCust?.address_type || 'Office') : (isEdit ? (editingOrderData.address_type || '') : '');
+    const editShipToVal = (isEdit || isPortalDraftEdit)
+        ? ((editingOrderData && editingOrderData.ship_to) || '')
+        : (isPortal ? [portalCust?.street, [portalCust?.suburb, portalCust?.state, portalCust?.postcode].filter(Boolean).join(' ')].filter(Boolean).join(', ') : '');
+    const editEmailVal = isPortal ? (portalCust?.email || '') : (isEdit ? (editingOrderData.customer_email || '') : '');
     const invDateVal = currentDocType === 'INVOICE' ? todayStr : '-';
 
     return `
         <form id="newOrderForm" style="display:flex; flex-direction:column; gap:16px;">
+            ${isPortalDraftEdit ? `
+                <div style="background:#f5f3ff; border:2px solid #7c3aed; border-radius:8px; padding:12px 16px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+                    <div style="font-size:13.5px; color:#5b21b6; font-weight:800;">
+                        ✏️ Editing Private Draft: ${escapeOrdersHtml(portalOrderContext.editingDraftNo || '')} — Update specs/items below and click [Update Draft] or [Submit (Quote)].
+                    </div>
+                    <button type="button" class="btn-mini" id="btnPortalCancelDraftEdit" style="background:#fff; color:#dc2626; border-color:#fca5a5; font-weight:800; padding:6px 12px;">
+                        ✕ Cancel Draft Edit
+                    </button>
+                </div>
+            ` : ''}
             ${isEdit ? `
                 <div style="background:#eff6ff; border:2px solid #2563eb; border-radius:8px; padding:12px 16px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
                     <div style="font-size:13.5px; color:#1e3a8a; font-weight:800;">
@@ -3282,33 +3489,38 @@ function renderNewOrderTabHtml(customers) {
             <div style="display:grid; grid-template-columns: minmax(0, 1.75fr) minmax(260px, 0.95fr); gap:16px; align-items:stretch;">
             <!-- Left Box: Compact Multi-Column Customer Order Entry Box (2~3 items per row) -->
             <div class="panel-card order-customer-entry-box" style="background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; padding:16px 20px; box-shadow:0 1px 3px rgba(15,23,42,0.06);">
-                <input type="hidden" id="ordCustomerSelect" value="${isEdit ? escapeOrdersHtml(editingOrderData.customer_card_id || '') : ''}">
+                <input type="hidden" id="ordCustomerSelect" value="${escapeOrdersHtml(editCustCardIdVal)}">
 
                 <!-- Row 1: Order Type (PENDING / QUOTE / ORDER / INVOICE) | Sales# | Credit Limit | Balance -->
                 <div style="display:grid; grid-template-columns: 1.1fr 1.1fr 1fr 1fr; gap:14px; align-items:center; padding-bottom:12px; margin-bottom:12px; border-bottom:1px solid #f1f5f9;">
                     <div style="display:flex; align-items:center; gap:8px;">
-                        <span style="font-weight:700; color:#475569; font-size:13px;">1</span>
-                        <select id="ordDocType" style="flex:1; padding:6px 10px; border:1.5px solid ${docTheme.border}; border-radius:4px; font-weight:800; font-size:13px; color:${docTheme.fg}; background:${docTheme.bg};">
-                            <option value="PENDING" ${currentDocType === 'PENDING' ? 'selected' : ''}>PENDING</option>
-                            <option value="QUOTE" ${currentDocType === 'QUOTE' ? 'selected' : ''}>QUOTE</option>
-                            <option value="ORDER" ${currentDocType === 'ORDER' ? 'selected' : ''}>ORDER</option>
-                            <option value="INVOICE" ${currentDocType === 'INVOICE' ? 'selected' : ''}>INVOICE</option>
-                        </select>
+                        ${isPortal ? `
+                            <input type="hidden" id="ordDocType" value="QUOTE">
+                            <span style="flex:1; padding:6px 10px; border:1.5px solid #c084fc; border-radius:4px; font-weight:800; font-size:12.5px; color:#6b21a8; background:#f3e8ff; text-align:center;">ONLINE QUOTE</span>
+                        ` : `
+                            <span style="font-weight:700; color:#475569; font-size:13px;">1</span>
+                            <select id="ordDocType" style="flex:1; padding:6px 10px; border:1.5px solid ${docTheme.border}; border-radius:4px; font-weight:800; font-size:13px; color:${docTheme.fg}; background:${docTheme.bg};">
+                                <option value="PENDING" ${currentDocType === 'PENDING' ? 'selected' : ''}>PENDING</option>
+                                <option value="QUOTE" ${currentDocType === 'QUOTE' ? 'selected' : ''}>QUOTE</option>
+                                <option value="ORDER" ${currentDocType === 'ORDER' ? 'selected' : ''}>ORDER</option>
+                                <option value="INVOICE" ${currentDocType === 'INVOICE' ? 'selected' : ''}>INVOICE</option>
+                            </select>
+                        `}
                     </div>
 
                     <div style="display:flex; align-items:center; gap:8px;">
-                        <label for="ordSalesNo" style="font-weight:700; color:#334155; font-size:13px; white-space:nowrap; min-width:55px;">Sales#</label>
+                        <label for="ordSalesNo" style="font-weight:700; color:#334155; font-size:13px; white-space:nowrap; min-width:55px;">${isPortal ? 'Ref#' : 'Sales#'}</label>
                         <input type="text" id="ordSalesNo" value="${escapeOrdersHtml(salesNo)}" readonly style="flex:1; padding:6px 10px; border:1px solid #cbd5e1; border-radius:4px; font-size:13px; font-weight:700; background:#e9ecef; color:#1e293b;">
                     </div>
 
                     <div style="display:flex; align-items:center; gap:8px;">
                         <label for="ordCreditLimit" style="font-weight:600; color:#475569; font-size:12.5px; white-space:nowrap;">Credit Limit:</label>
-                        <input type="text" id="ordCreditLimit" value="0" readonly style="flex:1; width:100%; padding:6px 10px; border:1px solid #94a3b8; border-radius:4px; font-size:13px; color:#0f172a; background:#f8fafc;">
+                        <input type="text" id="ordCreditLimit" value="${isPortal ? Number(portalCust?.credit_limit || 0) : 0}" readonly style="flex:1; width:100%; padding:6px 10px; border:1px solid #94a3b8; border-radius:4px; font-size:13px; color:#0f172a; background:#f8fafc;">
                     </div>
 
                     <div style="display:flex; align-items:center; gap:8px;">
                         <label for="ordBalance" style="font-weight:600; color:#475569; font-size:12.5px; white-space:nowrap;">Balance:</label>
-                        <input type="text" id="ordBalance" value="0" readonly style="flex:1; width:100%; padding:6px 10px; border:1px solid #94a3b8; border-radius:4px; font-size:13px; color:#0f172a; background:#f8fafc;">
+                        <input type="text" id="ordBalance" value="${isPortal ? Number(portalCust?.ar_balance || 0) : 0}" readonly style="flex:1; width:100%; padding:6px 10px; border:1px solid #94a3b8; border-radius:4px; font-size:13px; color:#0f172a; background:#f8fafc;">
                     </div>
                 </div>
 
@@ -3317,12 +3529,14 @@ function renderNewOrderTabHtml(customers) {
                     <div style="display:flex; align-items:center; gap:8px; position:relative;">
                         <label for="ordCustomerSearchInput" style="font-weight:600; color:#334155; font-size:13px; white-space:nowrap; min-width:72px;">Customer:</label>
                         <div style="position:relative; flex:1;">
-                            <input type="text" id="ordCustomerSearchInput" autocomplete="off" value="${escapeOrdersHtml(editCustNameVal)}" placeholder="${tOrders('Type Customer Name or click Find...', '고객사명 검색 또는 Find 클릭...')}" style="width:100%; padding:6px 10px; border:1px solid #64748b; border-radius:4px; font-size:13px;">
+                            <input type="text" id="ordCustomerSearchInput" autocomplete="off" ${isPortal ? 'readonly' : ''} value="${escapeOrdersHtml(editCustNameVal)}" placeholder="${tOrders('Type Customer Name or click Find...', '고객사명 검색 또는 Find 클릭...')}" style="width:100%; padding:6px 10px; border:1px solid ${isPortal ? '#cbd5e1' : '#64748b'}; border-radius:4px; font-size:13px; ${isPortal ? 'background:#f8fafc; font-weight:700; color:#0f172a;' : ''}">
+                            ${isPortal ? '' : `
                             <div id="ordCustomerAutocompleteList" class="hidden" style="position:absolute; top:100%; left:0; right:0; z-index:350; background:#fff; border:1px solid #64748b; border-radius:4px; max-height:220px; overflow-y:auto; box-shadow:0 8px 20px rgba(15,23,42,0.18); margin-top:2px;">
                                 <!-- Live matching Customer contacts -->
                             </div>
+                            `}
                         </div>
-                        <button type="button" id="btnFindCustomer" style="background:#006994; color:#ffffff; border:none; border-radius:4px; padding:6px 14px; font-size:13px; font-weight:700; cursor:pointer; white-space:nowrap;">Find</button>
+                        ${isPortal ? '' : `<button type="button" id="btnFindCustomer" style="background:#006994; color:#ffffff; border:none; border-radius:4px; padding:6px 14px; font-size:13px; font-weight:700; cursor:pointer; white-space:nowrap;">Find</button>`}
                     </div>
 
                     <div style="display:flex; align-items:center; gap:8px;">
@@ -3345,7 +3559,7 @@ function renderNewOrderTabHtml(customers) {
 
                     <div style="display:flex; align-items:center; gap:8px; padding-top:2px;">
                         <label for="ordDateInput" style="font-weight:600; color:#334155; font-size:13px; white-space:nowrap; min-width:50px;">Date:</label>
-                        <input type="text" id="ordDateInput" value="${escapeOrdersHtml(todayStr)}" style="flex:1; width:100%; padding:6px 10px; border:1px solid #94a3b8; border-radius:4px; font-size:13px; color:#0f172a;">
+                        <input type="text" id="ordDateInput" value="${escapeOrdersHtml(todayStr)}" ${isPortal ? 'readonly' : ''} style="flex:1; width:100%; padding:6px 10px; border:1px solid #94a3b8; border-radius:4px; font-size:13px; color:#0f172a; ${isPortal ? 'background:#f8fafc;' : ''}">
                     </div>
 
                     <div style="display:flex; align-items:center; gap:8px; padding-top:6px;">
@@ -3355,7 +3569,7 @@ function renderNewOrderTabHtml(customers) {
                 </div>
 
                 <!-- Row 4: Customer PO# | Order by | Invoice Date & [Add New] Button -->
-                <div style="display:grid; grid-template-columns: 1.2fr 1fr 0.8fr auto; gap:14px; align-items:center;">
+                <div style="display:grid; grid-template-columns: ${isPortal ? '1.2fr 1fr auto' : '1.2fr 1fr 0.8fr auto'}; gap:14px; align-items:center;">
                     <div style="display:flex; align-items:center; gap:8px;">
                         <label for="ordPoRef" style="font-weight:600; color:#334155; font-size:13px; white-space:nowrap; min-width:72px;">Customer PO#</label>
                         <input type="text" id="ordPoRef" value="${escapeOrdersHtml(poRefVal)}" placeholder="${tOrders('PO Reference', '고객 PO 번호')}" style="flex:1; width:100%; padding:6px 10px; border:1px solid #cbd5e1; border-radius:4px; font-size:13px;">
@@ -3366,14 +3580,16 @@ function renderNewOrderTabHtml(customers) {
                         <input type="text" id="ordOrderBy" value="${escapeOrdersHtml(orderByVal)}" placeholder="${tOrders('Contact person', '주문자명')}" style="flex:1; width:100%; padding:6px 10px; border:1px solid #cbd5e1; border-radius:4px; font-size:13px;">
                     </div>
 
+                    ${isPortal ? '' : `
                     <div style="display:flex; align-items:center; gap:6px;">
                         <label style="font-weight:600; color:#334155; font-size:13px; white-space:nowrap;">Invoice Date:</label>
                         <span id="ordInvoiceDateDisplay" style="font-size:13px; font-weight:600; color:#0f172a;">${escapeOrdersHtml(invDateVal)}</span>
                     </div>
+                    `}
 
                     <div style="display:flex; align-items:center; gap:10px; justify-content:flex-end;">
-                        <small id="ordSelectedCustomerHint" style="color:#64748b; font-size:12px; white-space:nowrap;">${(isEdit && (editCustNameVal || editCustCardIdVal)) ? `<span style="color:#059669; font-weight:700;">✓ ${escapeOrdersHtml(editCustNameVal)}${editCustCardIdVal ? ` (${escapeOrdersHtml(editCustCardIdVal)})` : ''}</span>` : tOrders('Select a Customer above', '상단에서 고객 선택')}</small>
-                        <button type="button" id="btnAddNewOrder" class="btn-jelly-add-new">Add New</button>
+                        <small id="ordSelectedCustomerHint" style="color:#64748b; font-size:12px; white-space:nowrap;">${(isPortal || (isEdit && (editCustNameVal || editCustCardIdVal))) ? `<span style="color:#059669; font-weight:700;">✓ ${escapeOrdersHtml(editCustNameVal)}${editCustCardIdVal ? ` (${escapeOrdersHtml(editCustCardIdVal)})` : ''}</span>` : tOrders('Select a Customer above', '상단에서 고객 선택')}</small>
+                        ${isPortal ? '' : `<button type="button" id="btnAddNewOrder" class="btn-jelly-add-new">Add New</button>`}
                     </div>
                 </div>
             </div>
@@ -3496,7 +3712,7 @@ function renderNewOrderTabHtml(customers) {
                     <!-- Right Column: Sticky Customer Info, Discount Rate, Live Price Breakdown & Save Actions -->
                     <div id="ordStickyRightSidebar" class="ord-sticky-sidebar">
                         <!-- Customer Info & Registered Product Discounts Card -->
-                        <div id="ordCustomerDiscountBanner" style="background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; padding:12px 14px; margin-bottom:12px; font-size:12px; box-shadow:0 1px 2px rgba(15,23,42,0.04);">
+                        <div id="ordCustomerDiscountBanner" style="${isPortal ? 'display:none;' : ''}background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; padding:12px 14px; margin-bottom:12px; font-size:12px; box-shadow:0 1px 2px rgba(15,23,42,0.04);">
                             <!-- Populated dynamically -->
                         </div>
 
@@ -3509,15 +3725,26 @@ function renderNewOrderTabHtml(customers) {
 
                         <!-- Add Product to Current Sales# Button (Supports multiple products per single Sales#) -->
                         <button type="button" class="btn btn-primary" id="btnAddProductLineItem" style="width:100%; margin-bottom:10px; justify-content:center; padding:10px 14px; background:linear-gradient(180deg, #0ea5e9 0%, #0284c7 100%); border-color:#0284c7; font-size:13.5px; font-weight:700;">
-                            <span>+ ${tOrders('Add This Product to Current Sales# (Multi-Product Order)', '현재 Sales#에 이 제품 추가 (다중 제품 오더)')}</span>
+                            <span>+ ${isPortal ? 'Add This Product to Current Order (Multi-Product)' : tOrders('Add This Product to Current Sales# (Multi-Product Order)', '현재 Sales#에 이 제품 추가 (다중 제품 오더)')}</span>
                         </button>
 
-                        <div style="display:flex;">
-                            <button type="button" class="btn btn-primary" id="btnSaveOrderOnly" style="width:100%; justify-content:center; padding:10px 14px; background:#1d4ed8; font-size:13.5px; font-weight:700;">
-                                <i data-lucide="save"></i>
-                                <span>${isEdit ? tOrders('Update Order', '오더 수정 저장') : tOrders('Save Order', '오더 저장')}</span>
-                            </button>
-                        </div>
+                        ${isPortal ? `
+                            <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                                <button type="button" class="btn btn-secondary" id="btnPortalErpSaveDraft" style="justify-content:center; padding:10px 10px; font-size:12.5px; font-weight:800; border:1.5px solid #7c3aed; color:#6d28d9; background:#f5f3ff;">
+                                    💾 ${isPortalDraftEdit ? 'Update Draft' : 'Save as Draft'}
+                                </button>
+                                <button type="button" class="btn btn-primary" id="btnPortalErpSubmitQuote" style="justify-content:center; padding:10px 10px; font-size:12.5px; font-weight:800; background:linear-gradient(135deg,#059669,#10b981); border-color:#059669;">
+                                    📨 Submit (Quote)
+                                </button>
+                            </div>
+                        ` : `
+                            <div style="display:flex;">
+                                <button type="button" class="btn btn-primary" id="btnSaveOrderOnly" style="width:100%; justify-content:center; padding:10px 14px; background:#1d4ed8; font-size:13.5px; font-weight:700;">
+                                    <i data-lucide="save"></i>
+                                    <span>${isEdit ? tOrders('Update Order', '오더 수정 저장') : tOrders('Save Order', '오더 저장')}</span>
+                                </button>
+                            </div>
+                        `}
                     </div>
                 </div>
             </div>
@@ -4327,8 +4554,8 @@ function renderPortalOrdersTabHtml(orders) {
                     <small>Card ID: ${escapeOrdersHtml(o.customer_card_id)} · PO: ${escapeOrdersHtml(o.po_reference || '-')}</small>
                 </td>
                 <td class="primary-cell">
-                    <strong style="color:#1d4ed8;">${escapeOrdersHtml(o.product_code)} — ${o.width_mm}mm (W) × ${o.drop_mm}mm (D) × ${o.qty}EA</strong>
-                    <small>${escapeOrdersHtml(o.frame_color)} | ${escapeOrdersHtml(o.fabric_spec)} | ${escapeOrdersHtml(o.motor_type)}</small>
+                    <strong style="color:#1d4ed8;">${escapeOrdersHtml(o.product_model || o.product_code)}${(Number(o.width_mm) > 0 && Number(o.drop_mm) > 0) ? ` — ${o.width_mm}mm (W) × ${o.drop_mm}mm (D)` : ''} × ${o.qty}EA</strong>
+                    <small>${escapeOrdersHtml(o.frame_color || '-')} | ${escapeOrdersHtml(o.fabric_spec || '-')} | ${escapeOrdersHtml(o.motor_type || '-')}${o.dispatch_type ? ` | Dispatch: ${escapeOrdersHtml(o.dispatch_type)}` : ''}</small>
                     ${o.notes ? `<small style="color:#b45309; font-weight:600;">${tOrders('Note:', '요청사항:')} ${escapeOrdersHtml(o.notes)}</small>` : ''}
                 </td>
                 <td class="text-center">
@@ -7719,7 +7946,7 @@ function recalculateNewOrderForm(triggerSource = '') {
             ${liveModuleSizeLineHtml}
             ${liveHeightLineHtml}
             <div style="display:flex; justify-content:space-between; margin-bottom:4px; font-size:12.5px; color:#1d4ed8; font-weight:700;">
-                <span>Base Discount (${res.totalDiscountRate}% OFF):</span>
+                <span>Base Discount (${isPortalOrderMode() ? `${res.totalDiscountRate}` : `${res.totalDiscountRate}% OFF`}):</span>
                 <span>-$${fmt(res.discountAmount)}</span>
             </div>
             <div style="display:flex; justify-content:space-between; margin-bottom:4px; font-size:12.5px;">
@@ -7834,13 +8061,17 @@ function recalculateNewOrderForm(triggerSource = '') {
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px; font-size:12.5px;">
                     <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                         <span>Base System Price (${res.matchedWidth}×${res.matchedProj}):</span>
-                        <span id="ordManualBaseAutoHint" style="display:${res.isManualBasePrice ? 'inline-block' : 'none'}; font-size:11px; font-weight:700; color:#b45309; background:#fef3c7; border:1px solid #fcd34d; border-radius:4px; padding:0 5px;">${res.isManualBasePrice ? `Auto: $${fmt(res.autoBasePrice)}` : ''}</span>
+                        ${isPortalOrderMode() ? '' : `<span id="ordManualBaseAutoHint" style="display:${res.isManualBasePrice ? 'inline-block' : 'none'}; font-size:11px; font-weight:700; color:#b45309; background:#fef3c7; border:1px solid #fcd34d; border-radius:4px; padding:0 5px;">${res.isManualBasePrice ? `Auto: $${fmt(res.autoBasePrice)}` : ''}</span>`}
                     </div>
+                    ${isPortalOrderMode() ? `
+                        <strong style="font-family:Consolas,monospace; font-size:13px; font-weight:800; color:#0f172a;">$${fmt(res.autoBasePrice)}</strong>
+                    ` : `
                     <div style="display:inline-flex; align-items:center; gap:4px; flex-shrink:0;">
                         <button type="button" id="btnResetManualBasePrice" title="${tOrders(`Reset to table price ($${fmt(res.autoBasePrice)})`, `기본 테이블 가격($${fmt(res.autoBasePrice)})으로 복원`)}" style="display:${res.isManualBasePrice ? 'inline-flex' : 'none'}; align-items:center; justify-content:center; width:22px; height:26px; border-radius:5px; border:1px solid #fcd34d; background:#fef3c7; color:#b45309; font-weight:800; font-size:12px; cursor:pointer; padding:0;">↺</button>
                         <span style="font-weight:800; color:#334155;">$</span>
                         <input type="number" id="ordManualBasePriceInput" step="0.01" min="0" value="${res.basePrice.toFixed(2)}" title="${tOrders('Click to override Base System Price', '클릭하여 시스템 기본 가격을 임의 수정')}" style="width:104px; padding:3px 7px; border:1.5px solid ${res.isManualBasePrice ? '#f59e0b' : '#cbd5e1'}; border-radius:6px; font-family:Consolas,monospace; font-size:13px; font-weight:800; text-align:right; color:${res.isManualBasePrice ? '#b45309' : '#0f172a'}; background:${res.isManualBasePrice ? '#fffbeb' : '#ffffff'};">
                     </div>
+                    `}
                 </div>
                 <div id="ordLivePriceBreakdownBody">
                     ${breakdownHtml}
@@ -9713,6 +9944,15 @@ function bindOrdersEvents() {
         });
     }
 
+    document.getElementById('btnPortalErpSaveDraft')?.addEventListener('click', () => handlePortalOrderAction('draft'));
+    document.getElementById('btnPortalErpSubmitQuote')?.addEventListener('click', () => handlePortalOrderAction('quote'));
+    document.getElementById('btnPortalCancelDraftEdit')?.addEventListener('click', () => {
+        resetPortalBuilderState();
+        if (typeof portalOrderContext.onCancelDraftEdit === 'function') {
+            portalOrderContext.onCancelDraftEdit();
+        }
+    });
+
     if (custSelect) custSelect.addEventListener('change', () => recalculateNewOrderForm('customer'));
 
     container.querySelectorAll('.calc-cat-btn').forEach(btn => {
@@ -9745,6 +9985,10 @@ function bindOrdersEvents() {
     if (newOrderForm) {
         newOrderForm.addEventListener('submit', (e) => {
             e.preventDefault();
+            if (isPortalOrderMode()) {
+                handlePortalOrderAction('quote');
+                return;
+            }
             createNewOrderRecord(false);
         });
     }
@@ -9909,51 +10153,97 @@ function bindOrdersEvents() {
     }
 
     container.querySelectorAll('.btn-delete-order').forEach(btn => {
-        btn.addEventListener('click', () => {
-            if (!confirm(tOrders('Are you sure you want to delete this order? Linked Work Directions / Job Status items will also be deleted.', '이 오더를 삭제하시겠습니까? 연결된 작업지시서(Job Status)도 함께 삭제됩니다.'))) return;
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
             const orderId = btn.dataset.orderId;
             const targetOrd = getOrdersList().find(o => matchOrderRecord(o, orderId));
             const targetOrderNo = targetOrd ? (targetOrd.order_no || targetOrd.sales_no) : '';
 
-            // Collect all linked job_no values before deleting
-            const jobNoSet = new Set();
+            // Collect all linked job_no values for clear display in confirmation modal
+            const previewJobNoSet = new Set();
             if (targetOrd) {
                 if (targetOrd.job_no) {
-                    String(targetOrd.job_no).split(',').map(s => s.trim()).filter(Boolean).forEach(jn => jobNoSet.add(jn));
+                    String(targetOrd.job_no).split(',').map(s => s.trim()).filter(Boolean).forEach(jn => previewJobNoSet.add(jn));
                 }
                 if (Array.isArray(targetOrd.items)) {
                     targetOrd.items.forEach(it => {
-                        if (it && it.job_no) jobNoSet.add(String(it.job_no).trim());
+                        if (it && it.job_no) previewJobNoSet.add(String(it.job_no).trim());
                     });
                 }
             }
-            const remainingJobs = getJobsList().filter(j => {
-                if (!j) return false;
+            getJobsList().forEach(j => {
+                if (!j) return;
                 const cleanBaseNo = String(j.order_no || '').replace(/-#\d+$/i, '').trim();
                 const jSalesNo = String(j.sales_no || '').trim();
                 const isLinked =
                     (orderId && j.order_id === orderId) ||
                     (targetOrderNo && (cleanBaseNo === targetOrderNo || jSalesNo === targetOrderNo)) ||
-                    (j.job_no && jobNoSet.has(String(j.job_no).trim()));
-                if (isLinked && j.job_no) {
-                    jobNoSet.add(String(j.job_no).trim());
-                }
-                return !isLinked;
+                    (j.job_no && previewJobNoSet.has(String(j.job_no).trim()));
+                if (isLinked && j.job_no) previewJobNoSet.add(String(j.job_no).trim());
             });
 
-            if (window.ERPState && typeof window.ERPState.deleteOrder === 'function') {
-                window.ERPState.deleteOrder(orderId);
-            } else {
-                const list = getOrdersList().filter(o => o.id !== orderId);
-                saveOrdersList(list);
-            }
-            saveJobsList(remainingJobs);
+            const linkedJobsArr = Array.from(previewJobNoSet);
+            const fmt = (n) => Number(n || 0).toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            const itemCount = (targetOrd && Array.isArray(targetOrd.items) && targetOrd.items.length > 0) ? targetOrd.items.length : 1;
+            const productSummary = targetOrd
+                ? `${targetOrd.product_code || ''} ${targetOrd.product_model || ''}`.trim() + (itemCount > 1 ? ` (${itemCount} items)` : '')
+                : '-';
 
-            if (targetOrderNo || jobNoSet.size > 0) {
-                deleteOrderFromSupabase(targetOrderNo, Array.from(jobNoSet));
+            const summaryRows = [
+                { label: 'Sales#', value: `${targetOrderNo || orderId} (${String(targetOrd?.doc_type || 'ORDER').toUpperCase()})`, color: '#1d4ed8' },
+                { label: tOrders('Customer', '고객사'), value: targetOrd?.customer_name || '-' },
+                { label: tOrders('Product', '제품 내역'), value: productSummary },
+                { label: tOrders('Total Amount', '총 금액'), value: `$${fmt(targetOrd?.total_amount || 0)}` }
+            ];
+            if (linkedJobsArr.length > 0) {
+                summaryRows.push({ label: tOrders('Linked W/D (Job#)', '연결된 작업지시서'), value: linkedJobsArr.join(', '), color: '#b91c1c' });
             }
-            renderOrdersModule();
-            window.dispatchEvent(new CustomEvent('erp-data-changed', { detail: { source: 'orders' } }));
+
+            showSalesDeleteConfirmModal({
+                title: tOrders('Delete Sales Register Entry', 'Sales Register 작업 삭제 확인'),
+                subtitle: tOrders('Are you sure you want to permanently delete this order?', '선택한 오더(작업)를 정말 삭제하시겠습니까?'),
+                summaryRows,
+                warningText: linkedJobsArr.length > 0
+                    ? tOrders(
+                        `Linked Work Directions / Job Status items (${linkedJobsArr.join(', ')}) will also be deleted permanently.`,
+                        `연결된 작업지시서 및 Job Status 내역(${linkedJobsArr.join(', ')})도 함께 영구 삭제됩니다.`
+                    )
+                    : tOrders(
+                        'This order will be permanently removed from Sales Register and Supabase cloud.',
+                        '이 작업은 Sales Register 및 Supabase 클라우드 DB에서 영구 삭제됩니다.'
+                    ),
+                confirmLabel: tOrders('Delete Order', '삭제 확인'),
+                onConfirm: () => {
+                    const jobNoSet = new Set(linkedJobsArr);
+                    const remainingJobs = getJobsList().filter(j => {
+                        if (!j) return false;
+                        const cleanBaseNo = String(j.order_no || '').replace(/-#\d+$/i, '').trim();
+                        const jSalesNo = String(j.sales_no || '').trim();
+                        const isLinked =
+                            (orderId && j.order_id === orderId) ||
+                            (targetOrderNo && (cleanBaseNo === targetOrderNo || jSalesNo === targetOrderNo)) ||
+                            (j.job_no && jobNoSet.has(String(j.job_no).trim()));
+                        if (isLinked && j.job_no) {
+                            jobNoSet.add(String(j.job_no).trim());
+                        }
+                        return !isLinked;
+                    });
+
+                    if (window.ERPState && typeof window.ERPState.deleteOrder === 'function') {
+                        window.ERPState.deleteOrder(orderId);
+                    } else {
+                        const list = getOrdersList().filter(o => !matchOrderRecord(o, orderId));
+                        saveOrdersList(list);
+                    }
+                    saveJobsList(remainingJobs);
+
+                    if (targetOrderNo || jobNoSet.size > 0) {
+                        deleteOrderFromSupabase(targetOrderNo, Array.from(jobNoSet));
+                    }
+                    renderOrdersModule();
+                    window.dispatchEvent(new CustomEvent('erp-data-changed', { detail: { source: 'orders' } }));
+                }
+            });
         });
     });
 }
@@ -10012,12 +10302,15 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     setTimeout(() => {
-        syncContactsFromSupabaseForOrders();
-        loadOrdersFromSupabase();
+        if (!isPortalOrderMode()) {
+            syncContactsFromSupabaseForOrders();
+            loadOrdersFromSupabase();
+        }
     }, 400);
 
     window.addEventListener('erp-data-changed', (e) => {
         if (e.detail && e.detail.source === 'orders') return;
+        if (isPortalOrderMode()) return;
         renderOrdersModule();
     });
 
@@ -10045,6 +10338,259 @@ function escapeOrdersHtml(str) {
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#039;');
+}
+
+// ============================================================
+// Customer Online Portal Embedded Builder API
+// ============================================================
+function buildPortalOrderSubmissionPayload(mode = 'quote') {
+    const isDraft = mode === 'draft';
+    const isOthersMode = calcSpecState.orderKind === 'others';
+    const isPartsMode = calcSpecState.orderKind === 'parts';
+
+    if (!isOthersMode && !isPartsMode) {
+        const wStr = String(document.getElementById('ordWidthMm')?.value || '').trim();
+        const dStr = String(document.getElementById('ordDropMm')?.value || '').trim();
+        const hasPartialInput = Boolean((wStr && !dStr) || (!wStr && dStr));
+        if (currentSalesOrderItems.length === 0 || editingItemIdx !== null || hasPartialInput) {
+            if (!validateRequiredDimensionsWithModal()) return null;
+            if (!validateOztechModuleWidths()) return null;
+            if (!isDraft && !validateOztechRequiredCodes()) return null;
+        }
+    }
+
+    const calc = isPartsMode
+        ? buildCurrentPartsOrderItem()
+        : (isOthersMode ? buildCurrentOthersOrderItem() : recalculateNewOrderForm('submit'));
+    if (!calc && currentSalesOrderItems.length === 0) return null;
+
+    if (!isDraft && (!calcSpecState.dispatchType || !['Delivery', 'Pick Up'].includes(calcSpecState.dispatchType))) {
+        alert('Please select [Delivery] or [Pick Up] above Notes before submitting your Quote.');
+        const dispBox = document.getElementById(isPartsMode ? 'ordPartsDispatchBox' : (isOthersMode ? 'ordOthersDispatchBox' : 'ordDispatchTypeBox'));
+        if (dispBox) {
+            dispBox.style.borderColor = '#ef4444';
+            dispBox.style.boxShadow = '0 0 0 3px rgba(239,68,68,0.18)';
+            dispBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        return null;
+    }
+
+    const cust = portalOrderContext.customer;
+    if (!cust) return null;
+
+    const workingItems = Array.isArray(currentSalesOrderItems) ? currentSalesOrderItems.map(it => ({ ...it })) : [];
+    if (calc && editingItemIdx !== null && workingItems[editingItemIdx]) {
+        const targetEditItem = workingItems[editingItemIdx];
+        const targetBucket = (String(targetEditItem.product_code || '').toUpperCase() === 'PARTS' || String(targetEditItem.order_kind || '').toLowerCase() === 'parts')
+            ? 'parts'
+            : ((String(targetEditItem.product_code || '').toUpperCase() === 'OTHERS' || String(targetEditItem.order_kind || '').toLowerCase() === 'others') ? 'others' : 'awning');
+        const calcBucket = (String(calc.product_code || '').toUpperCase() === 'PARTS' || String(calc.order_kind || '').toLowerCase() === 'parts')
+            ? 'parts'
+            : ((String(calc.product_code || '').toUpperCase() === 'OTHERS' || String(calc.order_kind || '').toLowerCase() === 'others') ? 'others' : 'awning');
+        if (targetBucket === calcBucket) {
+            workingItems[editingItemIdx] = {
+                ...targetEditItem,
+                ...calc,
+                order_kind: calc.order_kind || calcSpecState.orderKind || 'full_set',
+                dispatch_type: calcSpecState.dispatchType || ''
+            };
+        }
+    }
+
+    const itemsToSave = workingItems.length > 0
+        ? workingItems.map((it, idx) => ({
+            ...it,
+            item_no: idx + 1,
+            dispatch_type: calcSpecState.dispatchType || it.dispatch_type || '',
+            job_no: '',
+            production_stage: 'Pending'
+        }))
+        : [{
+            ...calc,
+            item_no: 1,
+            order_kind: calc.order_kind || calcSpecState.orderKind || 'full_set',
+            dispatch_type: calcSpecState.dispatchType || '',
+            job_no: '',
+            production_stage: 'Pending'
+        }];
+
+    const firstItem = itemsToSave[0];
+    const sumSubtotal = Math.round(itemsToSave.reduce((s, it) => s + (Number(it.subtotal) || 0), 0) * 100) / 100;
+    const sumGst = Math.round(itemsToSave.reduce((s, it) => s + (Number(it.gst) || 0), 0) * 100) / 100;
+    const sumTotal = Math.round(itemsToSave.reduce((s, it) => s + (Number(it.total_amount) || 0), 0) * 100) / 100;
+    const sumQty = itemsToSave.reduce((s, it) => s + (Number(it.qty) || 1), 0);
+
+    return {
+        customer_id: cust.id || cust.card_id,
+        customer_card_id: cust.card_id,
+        customer_name: cust.name,
+        customer_email: cust.email || '',
+        address_type: cust.address_type || 'Office',
+        ship_to: document.getElementById('ordShipTo')?.value || '',
+        order_date: document.getElementById('ordDateInput')?.value || formatAuDateDDMMYYYY(new Date()),
+        order_by: document.getElementById('ordOrderBy')?.value || cust.contact_name || '',
+        po_reference: document.getElementById('ordPoRef')?.value.trim() || '',
+        order_kind: firstItem.order_kind || 'full_set',
+        product_code: firstItem.product_code,
+        product_model: itemsToSave.length > 1
+            ? `${firstItem.product_model} (+${itemsToSave.length - 1} more)`
+            : firstItem.product_model,
+        width_mm: Number(firstItem.width_mm) || 0,
+        drop_mm: Number(firstItem.drop_mm) || 0,
+        front_height_mm: firstItem.front_height_mm ?? null,
+        back_height_mm: firstItem.back_height_mm ?? null,
+        height_mm: firstItem.height_mm ?? null,
+        height_summary: firstItem.height_summary || '',
+        oztech_module: firstItem.oztech_module || '',
+        oztech_module_size_mode: firstItem.oztech_module_size_mode || '',
+        oztech_module_widths: Array.isArray(firstItem.oztech_module_widths) ? [...firstItem.oztech_module_widths] : [],
+        oztech_module_widths_summary: firstItem.oztech_module_widths_summary || '',
+        excluded_post_qty: Number(firstItem.excluded_post_qty ?? 0) || 0,
+        overhang_left_mm: firstItem.overhang_left_mm ?? 0,
+        overhang_right_mm: firstItem.overhang_right_mm ?? 0,
+        overhang_summary: firstItem.overhang_summary || '',
+        arm_length_mm: firstItem.arm_length_mm ?? null,
+        arm_length_summary: firstItem.arm_length_summary || '',
+        wa_arm_mm: firstItem.wa_arm_mm ?? null,
+        wa_shape: firstItem.wa_shape || '',
+        wa_top_type: firstItem.wa_top_type || '',
+        wa_j_bar: firstItem.wa_j_bar || '',
+        wa_options: firstItem.wa_options || '',
+        wa_spec_summary: firstItem.wa_spec_summary || '',
+        skin_lighting: firstItem.skin_lighting || '',
+        skin_back_flap: firstItem.skin_back_flap || '',
+        skin_genius_type: firstItem.skin_genius_type || '',
+        skin_options: firstItem.skin_options || '',
+        skin_spec_summary: firstItem.skin_spec_summary || '',
+        valance_enabled: Boolean(firstItem.valance_enabled),
+        valance_type: firstItem.valance_type || 'No Valance',
+        valance_length_mm: firstItem.valance_length_mm || '',
+        valance_summary: firstItem.valance_summary || '',
+        fabric_tray: firstItem.fabric_tray || '',
+        fabric_tray_summary: firstItem.fabric_tray_summary || '',
+        dispatch_type: calcSpecState.dispatchType || firstItem.dispatch_type || '',
+        frame_color: firstItem.frame_color || '-',
+        fabric_spec: firstItem.fabric_spec || '-',
+        motor_type: firstItem.motor_type || '-',
+        control_side: firstItem.control_side || 'Right',
+        selected_brackets: firstItem.selected_brackets || [],
+        brackets_summary: firstItem.brackets_summary || '',
+        sensors_summary: firstItem.sensors_summary || '',
+        led_summary: firstItem.led_summary || '',
+        qty: sumQty,
+        unit_price: Number(firstItem.unit_price || 0),
+        discount_percent: Number(firstItem.discount_percent || 0),
+        discount_amount: Number(itemsToSave.reduce((s, it) => s + (Number(it.discount_amount) || 0), 0).toFixed(2)),
+        subtotal: sumSubtotal,
+        gst: sumGst,
+        total_amount: sumTotal,
+        notes: firstItem.notes || '',
+        items: itemsToSave,
+        editingDraftId: portalOrderContext.editingDraftId || null,
+        editingDraftNo: portalOrderContext.editingDraftNo || ''
+    };
+}
+
+async function handlePortalOrderAction(mode = 'quote') {
+    const payload = buildPortalOrderSubmissionPayload(mode);
+    if (!payload) return;
+    if (mode === 'draft') {
+        if (typeof portalOrderContext.onSaveDraft === 'function') {
+            await portalOrderContext.onSaveDraft(payload);
+        }
+    } else {
+        if (typeof portalOrderContext.onSubmitQuote === 'function') {
+            await portalOrderContext.onSubmitQuote(payload);
+        }
+    }
+}
+
+function resetPortalBuilderState() {
+    portalOrderContext.editingDraftId = null;
+    portalOrderContext.editingDraftNo = '';
+    editingOrderId = null;
+    editingOrderData = null;
+    editingItemIdx = null;
+    currentSalesOrderItems = [];
+    calcSpecState.isAddNewOpened = true;
+    calcSpecState.orderKind = 'full_set';
+    calcSpecState.widthMm = '';
+    calcSpecState.dropMm = '';
+    calcSpecState.qty = 1;
+    calcSpecState.dispatchType = '';
+    calcSpecState.selectedBrackets = {};
+    calcSpecState.selectedSensors = {};
+    calcSpecState.faaLed = 'none';
+    calcSpecState.fabricTray = 'no';
+    calcSpecState.manualBasePrice = null;
+    calcSpecState.faaValance = false;
+    calcSpecState.oztechOverhang = false;
+    calcSpecState.oztechOverhangLeftMm = 0;
+    calcSpecState.oztechOverhangRightMm = 0;
+    calcSpecState.oztechModuleSizeMode = 'EVEN';
+    calcSpecState.oztechModuleWidths = [];
+    calcSpecState.louvreNoPosts = false;
+    calcSpecState.louvreNoPostQty = 0;
+    calcSpecState.fabricCode = '';
+    calcSpecState.pcOtherCode = '';
+    if (isPortalOrderMode()) {
+        renderOrdersModule();
+    }
+}
+
+function loadPortalDraftForEdit(draftObj) {
+    if (!draftObj) return;
+    portalOrderContext.editingDraftId = draftObj.id || null;
+    portalOrderContext.editingDraftNo = draftObj.draft_no || '';
+    editingOrderId = null;
+    editingOrderData = JSON.parse(JSON.stringify(draftObj));
+
+    const existingItems = (Array.isArray(draftObj.items) && draftObj.items.length > 0)
+        ? JSON.parse(JSON.stringify(draftObj.items))
+        : [JSON.parse(JSON.stringify(draftObj))];
+    currentSalesOrderItems = existingItems.map((it, idx) => ({ ...it, item_no: idx + 1 }));
+    editingItemIdx = 0;
+    calcSpecState.isAddNewOpened = true;
+    calcSpecState.dispatchType = draftObj.dispatch_type || existingItems[0]?.dispatch_type || '';
+    hydrateCalcSpecStateFromOrderItem(existingItems[0], draftObj);
+    if (isPortalOrderMode()) {
+        renderOrdersModule();
+    }
+}
+
+function selectPortalProductShortcut(productCode) {
+    const codeUp = String(productCode || '').trim().toUpperCase();
+    calcSpecState.isAddNewOpened = true;
+    calcSpecState.orderKind = 'full_set';
+    calcSpecState.supplyType = 'complete';
+    calcSpecState.widthMm = '';
+    calcSpecState.dropMm = '';
+    calcSpecState.selectedSensors = {};
+    calcSpecState.selectedBrackets = {};
+
+    if (codeUp === 'FAA') {
+        calcSpecState.category = 'FAA';
+    } else if (codeUp === 'WA') {
+        calcSpecState.category = 'WINDOW AWNINGS';
+    } else if (codeUp === 'OZTECH') {
+        calcSpecState.category = 'OZTECH';
+    } else if (codeUp === 'LOUVRE') {
+        calcSpecState.category = 'LOUVRE';
+    } else if (codeUp === 'TRUSCREEN') {
+        calcSpecState.category = 'DROP A';
+        calcSpecState.dropAGroup = 'TRUSCREEN';
+        const db = getCalcDb();
+        calcSpecState.dropAModel = db?.dropAModels?.TRUSCREEN?.[0]?.key || 'truscreen_zip';
+    } else if (codeUp === 'GENIUS') {
+        calcSpecState.category = 'DROP A';
+        calcSpecState.dropAGroup = 'GENIUS';
+        const db = getCalcDb();
+        calcSpecState.dropAModel = db?.dropAModels?.GENIUS?.[0]?.key || 'genius_zip';
+    }
+
+    if (isPortalOrderMode()) {
+        renderOrdersModule();
+    }
 }
 
 window.OrdersModule = {
@@ -10075,5 +10621,26 @@ window.OrdersModule = {
             window.history.replaceState(null, '', `orders.html?tab=${tabName}`);
         } catch (_) {}
         renderOrdersModule();
-    }
+    },
+    initPortalBuilder: (opts = {}) => {
+        portalOrderContext = {
+            ...portalOrderContext,
+            customer: opts.customer || portalOrderContext.customer,
+            onSaveDraft: opts.onSaveDraft || portalOrderContext.onSaveDraft,
+            onSubmitQuote: opts.onSubmitQuote || portalOrderContext.onSubmitQuote,
+            onCancelDraftEdit: opts.onCancelDraftEdit || portalOrderContext.onCancelDraftEdit
+        };
+        if (isPortalOrderMode()) {
+            renderOrdersModule();
+        }
+    },
+    setPortalCustomer: (customer) => {
+        portalOrderContext.customer = customer || null;
+        if (isPortalOrderMode()) {
+            renderOrdersModule();
+        }
+    },
+    selectPortalProductShortcut,
+    loadPortalDraftForEdit,
+    resetPortalBuilder: resetPortalBuilderState
 };

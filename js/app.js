@@ -110,7 +110,9 @@
             const tab = paramsObj.tab || activeShellSubTabs.schedule || 'schedule';
             if (tab === 'hr') {
                 const st = paramsObj.subtab || activeShellSubTabs.hr || 'attendance';
-                return st === 'staff' ? 'HR · Employee Details' : 'HR · Clock In / Out';
+                if (st === 'staff') return 'HR · Employee Details';
+                if (st === 'approvals') return 'Approvals';
+                return 'HR · Clock In / Out';
             }
             return 'Schedule & Chat';
         }
@@ -762,12 +764,47 @@
 
             const navHr = document.getElementById('navBadgeHr');
             const navHrEmp = document.getElementById('navBadgeHrEmployees');
-            if (navHr || navHrEmp) {
+            const navHrApr = document.getElementById('navBadgeHrApprovals');
+            let pendingMyApprovals = 0;
+            try {
+                const rawApr = JSON.parse(localStorage.getItem('gsworld_erp_hr_approvals_v1') || '[]');
+                if (Array.isArray(rawApr) && activeEmployee) {
+                    const clean = (v) => String(v || '').trim().toLowerCase();
+                    const eCard = clean(activeEmployee.card_id);
+                    const eLogin = clean(activeEmployee.login_id);
+                    const eName = clean(activeEmployee.name);
+                    const matchMe = (ref) => {
+                        if (!ref) return false;
+                        const tCard = clean(ref.card_id);
+                        const tLogin = clean(ref.login_id);
+                        const tName = clean(ref.name);
+                        return (tCard && eCard && tCard === eCard)
+                            || (tLogin && eLogin && tLogin === eLogin)
+                            || (tCard && eLogin && tCard === eLogin)
+                            || (tLogin && eCard && tLogin === eCard)
+                            || (tName && eName && tName === eName);
+                    };
+                    pendingMyApprovals = rawApr.filter(r =>
+                        r && (
+                            (r.status === 'PENDING_MIDDLE' && matchMe(r.middle_approver)) ||
+                            (r.status === 'PENDING_FINAL' && matchMe(r.final_approver))
+                        )
+                    ).length;
+                }
+            } catch (_) {}
+            if (navHr || navHrEmp || navHrApr) {
                 const activeEmps = (contacts || []).filter(c =>
                     c && String(c.category || '').trim().toLowerCase() === 'employee' && (c.status || 'Active') !== 'Inactive'
                 );
-                if (navHr) navHr.textContent = String(activeEmps.length);
+                if (navHr) {
+                    navHr.textContent = String(activeEmps.length);
+                    navHr.className = 'nav-badge';
+                }
                 if (navHrEmp) navHrEmp.textContent = String(activeEmps.length);
+                if (navHrApr) {
+                    navHrApr.textContent = String(pendingMyApprovals);
+                    navHrApr.className = pendingMyApprovals > 0 ? 'nav-badge badge-alert' : 'nav-badge';
+                }
             }
 
             const navOrders = document.getElementById('navBadgeOrders');
@@ -1102,8 +1139,9 @@
             }
             if (mod === activeModule) {
                 if (mod === 'schedule' && navEl.dataset.schedTab) {
-                    const curSchedTab = activeShellSubTabs.schedule || 'schedule';
-                    navEl.classList.toggle('active', navEl.dataset.schedTab === curSchedTab);
+                    const isAprTop = activeShellSubTabs.schedule === 'hr' && activeShellSubTabs.hr === 'approvals';
+                    const activeTopKey = isAprTop ? 'approvals' : (activeShellSubTabs.schedule || 'schedule');
+                    navEl.classList.toggle('active', navEl.dataset.schedTab === activeTopKey);
                 } else {
                     navEl.classList.add('active');
                 }
@@ -1124,7 +1162,7 @@
                 hrSubmenu.style.display = 'none';
             } else {
                 hrSubmenu.style.display = '';
-                hrSubmenu.classList.toggle('expanded', activeModule === 'schedule' && activeShellSubTabs.schedule === 'hr');
+                hrSubmenu.classList.toggle('expanded', activeModule === 'schedule' && activeShellSubTabs.schedule === 'hr' && activeShellSubTabs.hr !== 'approvals');
             }
         }
 
@@ -1249,14 +1287,17 @@
                 ? tabVal
                 : (activeShellSubTabs.schedule || 'schedule');
             activeShellSubTabs.schedule = effective;
-            document.querySelectorAll('#sidebarNavMenu .nav-item[data-module="schedule"][data-sched-tab]').forEach(el => {
-                el.classList.toggle('active', el.dataset.schedTab === effective);
-            });
+            const hrEffective = (subtabVal === 'staff' || subtabVal === 'attendance' || subtabVal === 'approvals')
+                ? subtabVal
+                : (activeShellSubTabs.hr || 'attendance');
             if (effective === 'hr') {
-                const hrEffective = (subtabVal === 'staff' || subtabVal === 'attendance')
-                    ? subtabVal
-                    : (activeShellSubTabs.hr || 'attendance');
                 activeShellSubTabs.hr = hrEffective;
+            }
+            const activeTopKey = (effective === 'hr' && hrEffective === 'approvals') ? 'approvals' : effective;
+            document.querySelectorAll('#sidebarNavMenu .nav-item[data-module="schedule"][data-sched-tab]').forEach(el => {
+                el.classList.toggle('active', el.dataset.schedTab === activeTopKey);
+            });
+            if (effective === 'hr' && hrEffective !== 'approvals') {
                 if (hrSubmenu) hrSubmenu.classList.add('expanded');
                 document.querySelectorAll('#navSubmenuHr .nav-subitem[data-hr-tab]').forEach(el => {
                     el.classList.toggle('active', el.getAttribute('data-hr-tab') === hrEffective);
@@ -1314,7 +1355,7 @@
             }
         });
         q.set('embed', '1');
-        q.set('v', '232');
+        q.set('v', '239');
         return `${baseFile}?${q.toString()}`;
     }
 
@@ -1336,7 +1377,9 @@
             if (mod === 'schedule' && paramsObj && paramsObj.tab === 'hr') {
                 document.title = paramsObj.subtab === 'staff'
                     ? 'HR · Employee Details — GSWORLD TOTAL ERP SYSTEM'
-                    : 'HR · Timesheet — GSWORLD TOTAL ERP SYSTEM';
+                    : (paramsObj.subtab === 'approvals'
+                        ? 'HR · Approvals (전자결재) — GSWORLD TOTAL ERP SYSTEM'
+                        : 'HR · Timesheet — GSWORLD TOTAL ERP SYSTEM');
             } else if (MODULE_TITLES[mod]) {
                 document.title = MODULE_TITLES[mod];
             }
@@ -1484,7 +1527,7 @@
             resolvedParams.tab = (resolvedParams.tab === 'hr') ? 'hr' : (resolvedParams.tab === 'schedule' ? 'schedule' : (activeShellSubTabs.schedule || 'schedule'));
             activeShellSubTabs.schedule = resolvedParams.tab;
             if (resolvedParams.tab === 'hr') {
-                resolvedParams.subtab = (resolvedParams.subtab === 'staff' || resolvedParams.subtab === 'attendance')
+                resolvedParams.subtab = (resolvedParams.subtab === 'staff' || resolvedParams.subtab === 'attendance' || resolvedParams.subtab === 'approvals')
                     ? resolvedParams.subtab
                     : (activeShellSubTabs.hr || 'attendance');
                 activeShellSubTabs.hr = resolvedParams.subtab;
@@ -1508,7 +1551,9 @@
         } else if (cleanMod === 'schedule' && resolvedParams.tab === 'hr') {
             document.title = resolvedParams.subtab === 'staff'
                 ? 'HR · Employee Details — GSWORLD TOTAL ERP SYSTEM'
-                : 'HR · Timesheet — GSWORLD TOTAL ERP SYSTEM';
+                : (resolvedParams.subtab === 'approvals'
+                    ? 'HR · Approvals (전자결재) — GSWORLD TOTAL ERP SYSTEM'
+                    : 'HR · Timesheet — GSWORLD TOTAL ERP SYSTEM');
         } else if (MODULE_TITLES[cleanMod]) {
             document.title = MODULE_TITLES[cleanMod];
         }
@@ -1746,7 +1791,10 @@
                     e.preventDefault();
                     if (mod === 'schedule' && navEl.dataset.schedTab) {
                         const targetTab = navEl.dataset.schedTab;
-                        if (activeModule === 'schedule' && activeShellSubTabs.schedule === targetTab) {
+                        const currentTopKey = (activeShellSubTabs.schedule === 'hr' && activeShellSubTabs.hr === 'approvals')
+                            ? 'approvals'
+                            : activeShellSubTabs.schedule;
+                        if (activeModule === 'schedule' && currentTopKey === targetTab) {
                             if (targetTab === 'hr') {
                                 document.getElementById('navSubmenuHr')?.classList.toggle('expanded');
                                 if (window.GSThemeMotion && typeof window.GSThemeMotion.positionNavPill === 'function') {
@@ -1755,8 +1803,11 @@
                             }
                             return;
                         }
-                        if (targetTab === 'hr') {
-                            navigateShell('schedule', { tab: 'hr', subtab: activeShellSubTabs.hr || 'attendance' });
+                        if (targetTab === 'approvals') {
+                            navigateShell('schedule', { tab: 'hr', subtab: 'approvals' });
+                        } else if (targetTab === 'hr') {
+                            const nextHrSub = (activeShellSubTabs.hr === 'staff') ? 'staff' : 'attendance';
+                            navigateShell('schedule', { tab: 'hr', subtab: nextHrSub });
                         } else {
                             navigateShell('schedule', { tab: 'schedule' });
                         }
@@ -2199,6 +2250,52 @@
         } catch (_) {}
     }
 
+    async function syncGlobalHrApprovalsOnStartup() {
+        try {
+            const sbClient = window.erpSupabaseClient;
+            if (!sbClient) return;
+            const { data, error } = await sbClient
+                .from('erp_settings')
+                .select('setting_key, setting_value, updated_at')
+                .in('setting_key', ['erp_hr_approvals_v1', 'erp_hr_approval_config_v1']);
+            if (error || !Array.isArray(data)) return;
+            const appRow = data.find(d => d && d.setting_key === 'erp_hr_approvals_v1');
+            if (appRow && appRow.setting_value && Array.isArray(appRow.setting_value.records)) {
+                const remoteRecs = appRow.setting_value.records;
+                const remoteDel = Array.isArray(appRow.setting_value.deleted_ids) ? appRow.setting_value.deleted_ids : [];
+                let localRecs = [];
+                let localDel = [];
+                try { localRecs = JSON.parse(localStorage.getItem('gsworld_erp_hr_approvals_v1') || '[]'); } catch (_) {}
+                try { localDel = JSON.parse(localStorage.getItem('gsworld_erp_hr_approvals_deleted_v1') || '[]'); } catch (_) {}
+                const delSet = new Set([...(Array.isArray(localDel) ? localDel : []), ...remoteDel]);
+                const byId = new Map();
+                const ingest = (arr) => {
+                    (Array.isArray(arr) ? arr : []).forEach(rec => {
+                        if (!rec || !rec.id || delSet.has(rec.id)) return;
+                        const prev = byId.get(rec.id);
+                        if (!prev) {
+                            byId.set(rec.id, rec);
+                        } else {
+                            const tA = new Date(prev.updated_at || prev.created_at || 0).getTime();
+                            const tB = new Date(rec.updated_at || rec.created_at || 0).getTime();
+                            byId.set(rec.id, tB >= tA ? rec : prev);
+                        }
+                    });
+                };
+                ingest(remoteRecs);
+                ingest(localRecs);
+                const merged = Array.from(byId.values()).sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
+                localStorage.setItem('gsworld_erp_hr_approvals_v1', JSON.stringify(merged));
+                localStorage.setItem('gsworld_erp_hr_approvals_deleted_v1', JSON.stringify(Array.from(delSet).slice(-300)));
+                updateGlobalSidebarBadges();
+            }
+            const cfgRow = data.find(d => d && d.setting_key === 'erp_hr_approval_config_v1');
+            if (cfgRow && cfgRow.setting_value && typeof cfgRow.setting_value === 'object') {
+                localStorage.setItem('gsworld_erp_hr_approval_config_v1', JSON.stringify(cfgRow.setting_value));
+            }
+        } catch (_) {}
+    }
+
     async function syncGlobalOrdersFromSupabaseOnStartup() {
         try {
             if (!window.ERPState) return;
@@ -2371,6 +2468,7 @@
             // Background cloud syncs update badges & employee permissions smoothly without blocking UI
             syncGlobal3dInventoryOnStartup();
             syncGlobalOrdersFromSupabaseOnStartup();
+            syncGlobalHrApprovalsOnStartup();
             await Promise.all([syncEmployeeContactsFromSupabase(), syncEmployeeLevelsFromSupabase()]);
             activeEmployee = getEmployeeAccount(restoredAuth.login_id || restoredAuth.card_id || restoredAuth.email, restoredAuth);
             adminOverride = Boolean(activeEmployee.is_admin);
